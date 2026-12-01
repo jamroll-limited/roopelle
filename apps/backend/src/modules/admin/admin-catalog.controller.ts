@@ -1,0 +1,213 @@
+import { BadRequestException, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Put, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { attributeInputSchema, brandInputSchema, categoryInputSchema, PERMISSIONS as P, productInputSchema, slugify, stockAdjustmentSchema, type ProductInput } from '@roopelle/shared';
+import { z } from 'zod';
+import { RequirePermission, type AppRequest } from '../../common/auth.js';
+import { AuditService } from '../../common/audit.service.js';
+import { ZBody, ZQuery } from '../../common/zod.js';
+import { Prisma } from '../../generated/prisma/client.js';
+import { PrismaService } from '../../infra/prisma.service.js';
+import { RedisService } from '../../infra/redis.service.js';
+import { StorageService } from '../../infra/storage.service.js';
+import { AggregateService } from '../catalog/aggregate.service.js';
+import { imageUpload } from '../content/content.controller.js';
+import { OrdersService } from '../orders/orders.service.js';
+import { adminProductInclude, ProductsService } from './products.service.js';
+
+export const pageQuery = z.object({ q: z.string().trim().max(120).optional(), page: z.coerce.number().int().min(1).default(1), perPage: z.coerce.number().int().min(1).max(100).default(25), status: z.string().max(30).optional() });
+export type PageQuery = z.infer<typeof pageQuery>;
+const productQuery = pageQuery.extend({ type: z.enum(['SIMPLE', 'VARIABLE']).optional().catch(undefined), brandId: z.string().max(64).optional(), categoryId: z.string().max(64).optional() });
+const lookupQuery = z.object({ q: z.string().trim().max(120).optional(), ids: z.string().max(4000).transform((v) => v.split(',').filter(Boolean)).pipe(z.array(z.string()).max(100)).optional() });
+const bulkSchema = z.object({ ids: z.array(z.string()).min(1).max(200), action: z.enum(['activate', 'draft', 'archive', 'feature', 'unfeature']) });
+const productStatus = z.enum(['DRAFT', 'ACTIVE', 'ARCHIVED']);
+
+@Controller('admin')
+export class AdminCatalogController {
+  constructor(private readonly db: PrismaService, private readonly products: ProductsService, private readonly audit: AuditService, private readonly storage: StorageService, private readonly aggregates: AggregateService, private readonly orders: OrdersService, private readonly redis: RedisService) {}
+
+  private hideCost<T extends { variants: { costPrice: unknown }[] }>(p: T, req: AppRequest): T {
+    if (!req.user!.permissions.includes(P.PRODUCT_COST_VIEW)) p.variants.forEach((v) => { v.costPrice = null; });
+    return p;
+  }
+  private guardCost(b: ProductInput, req: AppRequest) {
+    if (!req.user!.permissions.includes(P.PRODUCT_COST_VIEW)) b.variants.forEach((v) => { delete v.costPrice; });
+    return b;
+  }
+
+  @RequirePermission(P.PRODUCT_READ) @Get('products')
+  async list(@ZQuery(productQuery) q: z.infer<typeof productQuery>, @Req() req: AppRequest) {
+    // A category filter includes its subcategories.
+    const cat = q.categoryId ? await this.db.category.findUnique({ where: { id: q.categoryId }, select: { path: true } }) : null;
+    const st = productStatus.safeParse(q.status);
+    const where: Prisma.ProductWhereInput = { deletedAt: null, ...(st.success ? { status: st.data } : {}), ...(q.type ? { type: q.type } : {}), ...(q.brandId ? { brandId: q.brandId } : {}), ...(q.categoryId ? { categories: { some: { category: cat ? { OR: [{ path: cat.path }, { path: { startsWith: `${cat.path}/` } }] } : { id: q.categoryId } } } } : {}), ...(q.q ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { variants: { some: { sku: { contains: q.q, mode: 'insensitive' } } } }] } : {}) };
+    const [total, items] = await Promise.all([this.db.product.count({ where }), this.db.product.findMany({ where, orderBy: { updatedAt: 'desc' }, skip: (q.page - 1) * q.perPage, take: q.perPage, include: { brand: { select: { name: true } }, categories: { select: { categoryId: true, isPrimary: true, category: { select: { name: true } } } }, images: { take: 1, orderBy: { position: 'asc' } }, variants: { where: { isActive: true }, include: { inventory: true } } } })]);
+    return { items: items.map((i) => ({ ...this.hideCost(i, req), categoryNames: i.categories.map((c) => c.category.name), variationCount: i.variants.length })), total, page: q.page, perPage: q.perPage, totalPages: Math.ceil(total / q.perPage) };
+  }
+  /** Short rows for product pickers: search by name or SKU, or resolve saved ids. */
+  @RequirePermission(P.PRODUCT_READ) @Get('products/lookup')
+  async lookup(@ZQuery(lookupQuery) { q, ids }: z.infer<typeof lookupQuery>) {
+    const rows = await this.db.product.findMany({
+      where: { deletedAt: null, ...(ids ? { id: { in: ids } } : q ? { OR: [{ name: { contains: q, mode: 'insensitive' } }, { variants: { some: { sku: { contains: q, mode: 'insensitive' } } } }] } : {}) },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }], take: ids ? 100 : 20, select: { id: true, name: true, sku: true, status: true, variants: { take: 1, select: { sku: true } } },
+    });
+    return rows.map(({ variants, ...p }) => ({ ...p, sku: p.sku ?? variants[0]?.sku ?? null }));
+  }
+  @RequirePermission(P.PRODUCT_READ) @Get('products/:id')
+  async get(@Param('id') id: string, @Req() req: AppRequest) {
+    const p = await this.db.product.findFirst({ where: { id, deletedAt: null }, include: adminProductInclude });
+    if (!p) throw new NotFoundException();
+    return this.hideCost(p, req);
+  }
+  @RequirePermission(P.PRODUCT_WRITE) @Post('products')
+  async create(@ZBody(productInputSchema) b: ProductInput, @Req() req: AppRequest) {
+    const p = await this.products.saveAndPublish(this.guardCost(b, req), null, req.user!.id);
+    await this.audit.log(req.user!.id, 'product.create', 'Product', p.id, undefined, { name: p.name, sku: p.sku }, req.ip);
+    return this.hideCost(p, req);
+  }
+  @RequirePermission(P.PRODUCT_WRITE) @Put('products/:id')
+  async update(@Param('id') id: string, @ZBody(productInputSchema) b: ProductInput, @Req() req: AppRequest) {
+    const before = await this.db.product.findUnique({ where: { id }, include: { variants: true } });
+    const p = await this.products.saveAndPublish(this.guardCost(b, req), id, req.user!.id);
+    await this.audit.log(req.user!.id, 'product.update', 'Product', id, before, p, req.ip);
+    return this.hideCost(p, req);
+  }
+  @RequirePermission(P.PRODUCT_DELETE) @HttpCode(204) @Delete('products/:id')
+  async remove(@Param('id') id: string, @Req() req: AppRequest) {
+    const r = await this.db.product.updateMany({ where: { id, deletedAt: null }, data: { deletedAt: new Date(), status: 'ARCHIVED' } });
+    if (!r.count) throw new NotFoundException();
+    await this.audit.log(req.user!.id, 'product.delete', 'Product', id, undefined, undefined, req.ip);
+    await this.products.changed();
+  }
+  @RequirePermission(P.PRODUCT_WRITE) @HttpCode(200) @Post('products/bulk')
+  async bulk(@ZBody(bulkSchema) b: z.infer<typeof bulkSchema>, @Req() req: AppRequest) {
+    const data = { activate: { status: 'ACTIVE' as const }, draft: { status: 'DRAFT' as const }, archive: { status: 'ARCHIVED' as const }, feature: { isFeatured: true }, unfeature: { isFeatured: false } }[b.action];
+    if (b.action === 'activate') await this.db.product.updateMany({ where: { id: { in: b.ids }, publishedAt: null }, data: { publishedAt: new Date() } });
+    const r = await this.db.product.updateMany({ where: { id: { in: b.ids }, deletedAt: null }, data });
+    await this.audit.log(req.user!.id, `product.bulk.${b.action}`, 'Product', null, undefined, b.ids, req.ip);
+    await this.products.changed();
+    return { updated: r.count };
+  }
+  @RequirePermission(P.PRODUCT_WRITE) @Post('products/:id/images') @UseInterceptors(imageUpload())
+  async image(@Param('id') id: string, @UploadedFile() f?: Express.Multer.File) {
+    if (!f) throw new BadRequestException('No image uploaded');
+    const p = await this.db.product.findFirst({ where: { id, deletedAt: null }, include: { _count: { select: { images: true } } } });
+    if (!p) throw new NotFoundException();
+    const s = await this.storage.putImage(f.buffer, 'products');
+    const img = await this.db.productImage.create({ data: { productId: id, url: s.url, storageKey: s.storageKey, width: s.width, height: s.height, alt: p.name, position: p._count.images } });
+    await this.redis.invalidate('products');
+    return img;
+  }
+  @RequirePermission(P.PRODUCT_WRITE) @HttpCode(204) @Delete('products/:id/images/:imageId')
+  async removeImage(@Param('id') id: string, @Param('imageId') imageId: string) {
+    const r = await this.db.productImage.deleteMany({ where: { id: imageId, productId: id } });
+    if (!r.count) throw new NotFoundException();
+    await this.redis.invalidate('products'); // file is kept: past order items may show it
+  }
+
+  /* ---------- inventory ---------- */
+  @RequirePermission(P.PRODUCT_READ) @Get('inventory/low-stock')
+  lowStock() {
+    return this.db.$queryRaw(Prisma.sql`SELECT v.id AS "variantId", v.sku, p.id AS "productId", p.name, i.quantity, coalesce(i."lowStockThreshold", 5) AS threshold FROM "Inventory" i JOIN "ProductVariant" v ON v.id = i."variantId" AND v."isActive" JOIN "Product" p ON p.id = v."productId" AND p."deletedAt" IS NULL AND p.status = 'ACTIVE' WHERE i."trackInventory" AND i.quantity <= coalesce(i."lowStockThreshold", 5) ORDER BY i.quantity, p.name LIMIT 1000`);
+  }
+  @RequirePermission(P.PRODUCT_READ) @Get('inventory/:variantId/movements')
+  movements(@Param('variantId') variantId: string) { return this.db.inventoryMovement.findMany({ where: { variantId }, orderBy: { createdAt: 'desc' }, take: 100 }); }
+  @RequirePermission(P.INVENTORY_WRITE) @HttpCode(200) @Post('inventory/adjust')
+  async adjust(@ZBody(stockAdjustmentSchema) b: z.infer<typeof stockAdjustmentSchema>, @Req() req: AppRequest) {
+    const productId = await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT 1 FROM "Inventory" WHERE "variantId" = ${b.variantId} FOR UPDATE`);
+      const inv = await tx.inventory.findUnique({ where: { variantId: b.variantId }, include: { variant: true } });
+      if (!inv) throw new NotFoundException();
+      if (b.mode === 'set' && b.quantity < 0) throw new BadRequestException('Stock cannot be negative');
+      const delta = b.mode === 'set' ? b.quantity - inv.quantity : b.quantity;
+      if (delta !== 0) await this.orders.moveStock(tx, b.variantId, delta, 'ADJUSTMENT', undefined, req.user!.id, b.note);
+      return inv.variant.productId;
+    });
+    await this.aggregates.refreshProduct(productId);
+    await this.redis.invalidate('products');
+    return this.db.inventory.findUnique({ where: { variantId: b.variantId } });
+  }
+
+  /* ---------- taxonomy ---------- */
+  @RequirePermission(P.PRODUCT_READ) @Get('categories') categories() { return this.db.category.findMany({ orderBy: [{ path: 'asc' }] }); }
+  @RequirePermission(P.CATALOG_WRITE) @Post('categories') createCategory(@ZBody(categoryInputSchema) b: z.infer<typeof categoryInputSchema>, @Req() req: AppRequest) { return this.saveCategory(null, b, req); }
+  @RequirePermission(P.CATALOG_WRITE) @Put('categories/:id') updateCategory(@Param('id') id: string, @ZBody(categoryInputSchema) b: z.infer<typeof categoryInputSchema>, @Req() req: AppRequest) { return this.saveCategory(id, b, req); }
+  private async saveCategory(id: string | null, b: z.infer<typeof categoryInputSchema>, req: AppRequest) {
+    try {
+      const saved = await this.db.$transaction(async (tx) => {
+        const existing = id ? await tx.category.findUnique({ where: { id } }) : null;
+        if (id && !existing) throw new NotFoundException();
+        const parent = b.parentId ? await tx.category.findUnique({ where: { id: b.parentId } }) : null;
+        if (b.parentId && !parent) throw new BadRequestException('Parent category does not exist');
+        if (existing && parent && (parent.id === existing.id || parent.path.startsWith(`${existing.path}/`))) throw new BadRequestException('A category cannot be moved inside itself');
+        const slug = b.slug ?? slugify(b.name);
+        const path = parent ? `${parent.path}/${slug}` : slug;
+        const data = { ...b, parentId: b.parentId ?? null, slug, path, depth: parent ? parent.depth + 1 : 0 };
+        const c = existing ? await tx.category.update({ where: { id: existing.id }, data }) : await tx.category.create({ data });
+        if (existing && existing.path !== path) {
+          const kids = await tx.category.findMany({ where: { path: { startsWith: `${existing.path}/` } } });
+          for (const k of kids) { const np = path + k.path.slice(existing.path.length); await tx.category.update({ where: { id: k.id }, data: { path: np, depth: np.split('/').length - 1 } }); }
+        }
+        return c;
+      });
+      await this.audit.log(req.user!.id, id ? 'category.update' : 'category.create', 'Category', saved.id, undefined, saved, req.ip);
+      await this.products.changed();
+      return saved;
+    } catch (e) { throw dup(e); }
+  }
+  @RequirePermission(P.CATALOG_WRITE) @HttpCode(204) @Delete('categories/:id')
+  async deleteCategory(@Param('id') id: string, @Req() req: AppRequest) {
+    if (await this.db.category.count({ where: { parentId: id } })) throw new ConflictException('Move or delete the subcategories first');
+    const r = await this.db.category.deleteMany({ where: { id } });
+    if (!r.count) throw new NotFoundException();
+    await this.audit.log(req.user!.id, 'category.delete', 'Category', id, undefined, undefined, req.ip);
+    await this.products.changed();
+  }
+  @RequirePermission(P.PRODUCT_READ) @Get('brands') brands() { return this.db.brand.findMany({ orderBy: { name: 'asc' } }); }
+  @RequirePermission(P.CATALOG_WRITE) @Post('brands') createBrand(@ZBody(brandInputSchema) b: z.infer<typeof brandInputSchema>, @Req() req: AppRequest) { return this.saveBrand(null, b, req); }
+  @RequirePermission(P.CATALOG_WRITE) @Put('brands/:id') updateBrand(@Param('id') id: string, @ZBody(brandInputSchema) b: z.infer<typeof brandInputSchema>, @Req() req: AppRequest) { return this.saveBrand(id, b, req); }
+  private async saveBrand(id: string | null, b: z.infer<typeof brandInputSchema>, req: AppRequest) {
+    try {
+      const data = { ...b, slug: b.slug ?? slugify(b.name) };
+      const saved = id ? await this.db.brand.update({ where: { id }, data }) : await this.db.brand.create({ data });
+      await this.audit.log(req.user!.id, id ? 'brand.update' : 'brand.create', 'Brand', saved.id, undefined, saved, req.ip);
+      await this.products.changed();
+      return saved;
+    } catch (e) { throw dup(e); }
+  }
+  @RequirePermission(P.CATALOG_WRITE) @HttpCode(204) @Delete('brands/:id')
+  async deleteBrand(@Param('id') id: string, @Req() req: AppRequest) {
+    if (await this.db.product.count({ where: { brandId: id, deletedAt: null } })) throw new ConflictException('This brand still has products');
+    await this.db.brand.deleteMany({ where: { id } });
+    await this.audit.log(req.user!.id, 'brand.delete', 'Brand', id, undefined, undefined, req.ip);
+    await this.redis.invalidate('taxonomy');
+  }
+  @RequirePermission(P.PRODUCT_READ) @Get('attributes') attributes() { return this.db.productAttribute.findMany({ orderBy: { sortOrder: 'asc' }, include: { values: { orderBy: { sortOrder: 'asc' } } } }); }
+  @RequirePermission(P.CATALOG_WRITE) @Post('attributes') async createAttribute(@ZBody(attributeInputSchema) b: z.infer<typeof attributeInputSchema>) {
+    try {
+      return await this.db.productAttribute.create({ data: { name: b.name, slug: b.slug ?? slugify(b.name), type: b.type, isFilterable: b.isFilterable, sortOrder: b.sortOrder, values: { create: b.values.map((v, i) => ({ value: v.value, slug: v.slug ?? slugify(v.value), colorHex: v.colorHex, sortOrder: i })) } }, include: { values: true } });
+    } catch (e) { throw dup(e); }
+  }
+  /** Adds and renames values. Values in use are never removed implicitly. */
+  @RequirePermission(P.CATALOG_WRITE) @Put('attributes/:id') async updateAttribute(@Param('id') id: string, @ZBody(attributeInputSchema) b: z.infer<typeof attributeInputSchema>) {
+    try {
+      await this.db.$transaction(async (tx) => {
+        await tx.productAttribute.update({ where: { id }, data: { name: b.name, type: b.type, isFilterable: b.isFilterable, sortOrder: b.sortOrder } });
+        for (const [i, v] of b.values.entries()) {
+          // An id means rename in place: the slug stays, so products and filter links keep working.
+          if (v.id) { const r = await tx.productAttributeValue.updateMany({ where: { id: v.id, attributeId: id }, data: { value: v.value, colorHex: v.colorHex, sortOrder: i } }); if (!r.count) throw new BadRequestException('Unknown attribute value'); continue; }
+          const slug = v.slug ?? slugify(v.value);
+          await tx.productAttributeValue.upsert({ where: { attributeId_slug: { attributeId: id, slug } }, create: { attributeId: id, value: v.value, slug, colorHex: v.colorHex, sortOrder: i }, update: { value: v.value, colorHex: v.colorHex, sortOrder: i } });
+        }
+      });
+      await this.redis.invalidate('products');
+      return this.db.productAttribute.findUnique({ where: { id }, include: { values: true } });
+    } catch (e) { throw dup(e); }
+  }
+}
+export function dup(e: unknown) {
+  if (e instanceof Prisma.PrismaClientKnownRequestError) {
+    if (e.code === 'P2002') return new ConflictException('That name, slug or code is already in use');
+    if (e.code === 'P2025') return new NotFoundException();
+    if (e.code === 'P2003') return new BadRequestException('A referenced record does not exist');
+  }
+  return e;
+}

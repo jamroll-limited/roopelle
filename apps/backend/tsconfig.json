@@ -1,0 +1,9 @@
+{
+  "extends": "../../packages/config/tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext", "moduleResolution": "NodeNext", "types": ["node"],
+    "experimentalDecorators": true, "emitDecoratorMetadata": true, "isolatedModules": false,
+    "outDir": "dist", "rootDir": ".", "noEmit": true, "declaration": false
+  },
+  "include": ["src", "test", "prisma/*.ts", "prisma.config.ts"]
+}

@@ -1,0 +1,4 @@
+import { chromium } from '@playwright/test';
+const out = process.argv[2]; const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
+await p.goto('http://localhost:3101/'); await p.getByLabel('Email').fill('admin@e2e.local'); await p.getByLabel('Password').fill('E2eAdmin123'); await p.getByRole('button', { name: 'Log in' }).click(); await p.getByText('Sales by day').waitFor(); await p.waitForTimeout(800); await p.screenshot({ path: out + '/a-dash.png' });
+await p.goto('http://localhost:3101/products?q=Barrier'); await p.waitForLoadState('networkidle'); await p.getByRole('link', { name: 'Barrier Cream No. 11', exact: true }).first().click(); await p.getByTestId('variant').first().waitFor(); await p.waitForTimeout(600); await p.screenshot({ path: out + '/a-prod.png', fullPage: true }); await b.close();

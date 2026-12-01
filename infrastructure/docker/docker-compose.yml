@@ -1,0 +1,17 @@
+# Development services. Apps run on the host with pnpm.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: roopelle, POSTGRES_PASSWORD: roopelle, POSTGRES_DB: roopelle_dev }
+    ports: ['5432:5432']
+    volumes: ['pgdata:/var/lib/postgresql/data']
+    healthcheck: { test: ['CMD-SHELL', 'pg_isready -U roopelle'], interval: 5s, retries: 10 }
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    ports: ['6379:6379']
+    volumes: ['redisdata:/data']
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports: ['1025:1025', '8025:8025']
+volumes: { pgdata: {}, redisdata: {} }

@@ -1,0 +1,19 @@
+# docker build -f infrastructure/docker/Dockerfile.next --build-arg APP=storefront --build-arg PORT=3000 .
+FROM node:22-slim AS build
+ARG APP
+ARG API_INTERNAL_URL=http://backend:4000
+ARG NEXT_PUBLIC_SITE_URL=http://localhost:3000
+ENV API_INTERNAL_URL=$API_INTERNAL_URL NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
+WORKDIR /app
+RUN corepack enable
+COPY . .
+RUN pnpm install --frozen-lockfile && pnpm --filter @roopelle/shared build && pnpm --filter @roopelle/$APP build
+FROM node:22-slim
+ARG APP
+ARG PORT=3000
+ENV NODE_ENV=production PORT=$PORT APP=$APP
+WORKDIR /app
+COPY --from=build --chown=node:node /app ./
+USER node
+WORKDIR /app/apps/$APP
+CMD ["sh", "-c", "npx next start -p $PORT"]

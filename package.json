@@ -1,0 +1,37 @@
+{
+  "name": "roopelle",
+  "private": true,
+  "packageManager": "pnpm@10.18.3",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "eslint .",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,css}\"",
+    "db:migrate": "pnpm --filter @roopelle/backend prisma:migrate",
+    "db:seed": "pnpm --filter @roopelle/backend seed",
+    "e2e:up": "./scripts/e2e-up.sh --build",
+    "e2e": "pnpm --filter @roopelle/e2e e2e --workers=1",
+    "perf": "node scripts/perf.mjs",
+    "format:check": "prettier --check \"**/*.{json,yml}\""
+  },
+  "devDependencies": {
+    "prettier": "^3.6.2",
+    "turbo": "^2.11.13",
+    "typescript": "6.0.3",
+    "eslint": "^9.39.0",
+    "typescript-eslint": "^8.60.0",
+    "eslint-plugin-react-hooks": "^7.0.0",
+    "@eslint/js": "^9.39.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "effect@<=3.22.0": "^3.22.1",
+      "exceljs>uuid": "^11.1.1"
+    }
+  }
+}

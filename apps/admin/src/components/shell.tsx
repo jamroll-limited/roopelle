@@ -1,0 +1,100 @@
+'use client';
+import { PERMISSIONS as P } from '@roopelle/shared/enums';
+import type { SessionUserDTO } from '@roopelle/shared';
+import { Bell, ChevronDown, ExternalLink, LayoutDashboard, LifeBuoy, LogOut, Megaphone, Menu, Monitor, Package, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, ShoppingBag, UserRound, Users, X, type LucideIcon } from 'lucide-react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { api } from '@/lib/client';
+import { Login } from './login';
+import { unsaved } from './ui';
+import { Logo, Mark } from './logo';
+
+export interface Overview { customers: { total: number; recent: number; top: { name: string; orders: number }[] | null }; products: { active: number; drafts: number }; categories: { total: number; inMenu: number }; brands: { total: number; featured: number }; payments: { method: string; revenue: string; orders: number }[] | null; rating: { average: number | null; count: number }; todo: { pendingOrders: number | null; lowStock: number | null; requests: number | null; reviews: number | null }; emailReady: boolean }
+const Ctx = createContext<{ user: SessionUserDTO; can: (p: string) => boolean; notify: (m: string) => void; overview: Overview | null; overviewError: string; reloadOverview: () => void } | null>(null);
+export const useAdmin = () => { const c = useContext(Ctx); if (!c) throw new Error('Shell missing'); return c; };
+type NavLink = [label: string, href: string, permission: string];
+const NAV: [label: string, icon: LucideIcon, links: NavLink[]][] = [
+  ['Dashboard', LayoutDashboard, [['Dashboard', '/', P.DASHBOARD_VIEW]]],
+  ['Orders', ShoppingBag, [['Orders', '/orders', P.ORDER_READ]]],
+  ['Products', Package, [['All products', '/products', P.PRODUCT_READ], ['Add product', '/products/new', P.PRODUCT_WRITE], ['Categories', '/categories', P.PRODUCT_READ], ['Brands', '/brands', P.PRODUCT_READ], ['Attributes', '/attributes', P.PRODUCT_READ], ['Low stock', '/low-stock', P.PRODUCT_READ], ['Product migration', '/product-migration', P.IMPORT_RUN]]],
+  ['Customers', Users, [['Customers', '/customers', P.CUSTOMER_READ]]],
+  ['Support', LifeBuoy, [['Requests', '/requests', P.REQUEST_MANAGE], ['Reviews', '/reviews', P.REQUEST_MANAGE]]],
+  ['Marketing', Megaphone, [['Coupons', '/coupons', P.PROMOTION_WRITE], ['Promotions', '/promotions', P.PROMOTION_WRITE]]],
+  ['Website setup', Monitor, [['Homepage', '/homepage', P.CONTENT_WRITE], ['Banners', '/banners', P.CONTENT_WRITE], ['Pages', '/pages', P.CONTENT_WRITE]]],
+  ['Setup', Settings, [['Store', '/settings', P.SETTINGS_WRITE], ['Shipping', '/shipping', P.SETTINGS_WRITE], ['Packaging', '/packaging', P.SETTINGS_WRITE], ['Staff', '/staff', P.STAFF_MANAGE], ['Audit log', '/audit', P.AUDIT_VIEW]]],
+];
+const QUICK: NavLink[] = [['Dashboard', '/', P.DASHBOARD_VIEW], ['Orders', '/orders', P.ORDER_READ], ['Products', '/products', P.PRODUCT_READ], ['Homepage settings', '/homepage', P.CONTENT_WRITE]];
+const ADD: NavLink[] = [['Product', '/products/new', P.PRODUCT_WRITE], ['Coupon', '/coupons?new', P.PROMOTION_WRITE], ['Promotion', '/promotions?new', P.PROMOTION_WRITE], ['Banner', '/banners?new', P.CONTENT_WRITE], ['Page', '/pages?new', P.CONTENT_WRITE]];
+const STORE = process.env.NEXT_PUBLIC_STOREFRONT_URL ?? 'http://localhost:3000';
+const isOn = (path: string, h: string) => (h === '/' ? path === '/' : path === h || (path.startsWith(`${h}/`) && !(h === '/products' && path === '/products/new')));
+export const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((x) => x[0]?.toUpperCase() ?? '').join('') || '?';
+export const Avatar = ({ name, className = 'size-10' }: { name: string; className?: string }) => <span aria-hidden data-avatar className={`grid shrink-0 place-items-center rounded-full bg-soft text-sm font-semibold text-brand-dark ${className}`}>{initials(name)}</span>;
+
+/** Button with a small panel. Closes on Escape, outside click and navigation. */
+function Pop({ label, button, className, left, children }: { left?: boolean; /** Leave out when the button's own text names it. */ label?: string; button: React.ReactNode; className: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false); const box = useRef<HTMLDivElement>(null); const btn = useRef<HTMLButtonElement>(null); const id = useId(); const path = usePathname();
+  useEffect(() => setOpen(false), [path]);
+  useEffect(() => { if (!open) return; const off = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }; const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); btn.current?.focus(); } }; document.addEventListener('pointerdown', off); document.addEventListener('keydown', esc); return () => { document.removeEventListener('pointerdown', off); document.removeEventListener('keydown', esc); }; }, [open]);
+  return <div ref={box} className="relative"><button ref={btn} type="button" aria-label={label} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className={className}>{button}</button>{open && <div id={id} onClick={(e) => { if ((e.target as HTMLElement).closest('a')) setOpen(false); }} className={`absolute top-[calc(100%+10px)] z-50 min-w-56 animate-pop rounded-2xl border border-line bg-white p-2 shadow-xl ${left ? 'left-0 max-sm:-left-20' : 'right-0'}`}>{children}</div>}</div>;
+}
+const item = 'flex min-h-10 items-center gap-3 rounded-xl px-3 hover:bg-tint hover:text-brand';
+
+/** Covers the page completely until the person signs in again. */
+function Expired({ open, onSignedIn }: { open: boolean; onSignedIn: () => Promise<void> }) {
+  const ref = useRef<HTMLDialogElement>(null); useEffect(() => { const d = ref.current; if (!d) return; if (open && !d.open) d.showModal(); if (!open && d.open) { d.close(); if (document.activeElement === document.body) ([...document.querySelectorAll('dialog[open]')].pop()?.querySelector<HTMLElement>('input,select,textarea,button') ?? document.getElementById('main'))?.focus(); } }, [open]);
+  return <dialog ref={ref} data-chrome aria-label="Sign in again" onKeyDown={(e) => { if (e.key === 'Escape') e.preventDefault(); }} onCancel={(e) => e.preventDefault()} onClose={() => { if (open) ref.current?.showModal(); }} className="m-0 h-dvh max-h-none w-screen max-w-none bg-white p-0 text-body">{open && <Login expired onSignedIn={onSignedIn} />}</dialog>;
+}
+export function Shell({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<SessionUserDTO | null | undefined>(undefined); const [open, setOpen] = useState(false); const [slim, setSlim] = useState(false); const [msg, setMsg] = useState(''); const [down, setDown] = useState(false); const [groups, setGroups] = useState<Record<string, boolean>>({}); const [find, setFind] = useState(''); const [overview, setOverview] = useState<Overview | null>(null); const [overviewError, setOverviewError] = useState(''); const [expired, setExpired] = useState(false); const menuBtn = useRef<HTMLButtonElement>(null); const closeBtn = useRef<HTMLButtonElement>(null); const asked = useRef(0); const signedIn = useRef(false); const path = usePathname();
+  const load = useCallback(() => api<{ user: SessionUserDTO | null }>('/auth/me').then((r) => { setUser(r.user); setDown(false); }, () => setDown(true)), []);
+  useEffect(() => { signedIn.current = !!user; }, [user]);
+  const staff = !!user?.isStaff; const mayView = staff && user.permissions.includes(P.DASHBOARD_VIEW);
+  const reloadOverview = useCallback(() => { if (!mayView) return; asked.current = Date.now(); api<Overview>('/admin/overview').then((o) => { setOverview(o); setOverviewError(''); }, (e: Error) => setOverviewError(e.message)); }, [mayView]);
+  useEffect(() => { load(); const out = () => { if (signedIn.current) setExpired(true); }; window.addEventListener('admin:signed-out', out); return () => window.removeEventListener('admin:signed-out', out); }, [load]);
+  useEffect(() => { setOpen(false); if (path === '/' || Date.now() - asked.current > 20_000) reloadOverview(); }, [path, reloadOverview]);
+  useEffect(() => { if (!open) return; closeBtn.current?.focus(); const back = menuBtn.current; const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); }; const wide = window.matchMedia('(min-width: 64rem)'); const grow = () => wide.matches && setOpen(false); document.addEventListener('keydown', esc); wide.addEventListener('change', grow); return () => { document.removeEventListener('keydown', esc); wide.removeEventListener('change', grow); back?.focus(); }; }, [open]);
+  useEffect(() => { try { setSlim(localStorage.getItem('admin:slim') === '1'); } catch { /* private window */ } }, []);
+  useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(''), 5000); return () => clearTimeout(t); }, [msg]);
+  const ctx = useMemo(() => (user ? { user, can: (p: string) => user.permissions.includes(p), notify: setMsg, overview, overviewError, reloadOverview } : null), [user, overview, overviewError, reloadOverview]);
+  if (down) return <main className="grid min-h-dvh place-content-center gap-4 text-center"><h1>The admin can’t reach the store API</h1><button type="button" className="btn" onClick={load}>Try again</button></main>;
+  if (user === undefined) return <div aria-busy className="min-h-dvh" />;
+  if (!staff || !user) return <Login notStaff={user?.email} onSignedIn={load} />;
+  // Signing in again after the session ends keeps the open page, so nothing typed is lost. Another person starts fresh.
+  const signedInAgain = async () => { const r = await api<{ user: SessionUserDTO | null }>('/auth/me'); if (r.user?.id !== user.id) { window.location.assign('/'); return; } setUser(r.user); setExpired(false); reloadOverview(); window.dispatchEvent(new Event('admin:signed-in')); };
+  const may = (l: NavLink) => user.permissions.includes(l[2]); const logout = () => { if (!unsaved.ask()) return; api('/auth/logout', 'POST').then(() => { signedIn.current = false; unsaved.on = false; asked.current = 0; setOverview(null); setUser(null); setExpired(false); }, (e: Error) => setMsg(e.message)); };
+  const slimmer = (v: boolean) => { setSlim(v); if (v) setFind(''); try { localStorage.setItem('admin:slim', v ? '1' : '0'); } catch { /* private window */ } };
+  const term = find.trim().toLowerCase(); const nav = NAV.map(([g, icon, links]) => [g, icon, links.filter((l) => may(l) && (!term || l[0].toLowerCase().includes(term) || g.toLowerCase().includes(term)))] as const).filter(([, , l]) => l.length);
+  const todo = overview?.todo; const alerts = ([['orders awaiting confirmation', todo?.pendingOrders, '/orders?status=PENDING'], ['products low in stock', todo?.lowStock, '/low-stock'], ['new requests', todo?.requests, '/requests'], ['reviews to approve', todo?.reviews, '/reviews']] as const).filter((a) => a[1]); const add = ADD.filter(may); const role = user.roles.map((r) => r.toLowerCase().replace(/_/g, ' ')).join(', ');
+  const hide = slim ? 'lg:hidden' : '';
+  return (
+    <Ctx value={ctx}><Expired open={expired} onSignedIn={signedInAgain} /><a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:z-[60] focus:bg-white focus:p-3">Skip to main content</a>
+      <div data-layout className={`lg:grid lg:min-h-dvh lg:transition-[grid-template-columns] lg:duration-300 ${slim ? 'lg:grid-cols-[84px_minmax(0,1fr)]' : 'lg:grid-cols-[256px_minmax(0,1fr)]'}`}>
+        {open && <div data-chrome aria-hidden className="fixed inset-0 z-40 animate-[rise_.2s] bg-night/45 lg:hidden" onClick={() => setOpen(false)} />}
+        <aside data-chrome className={`fixed inset-y-0 left-0 z-50 flex w-[min(280px,86vw)] flex-col bg-white transition-transform duration-300 ease-(--ease-soft) lg:sticky lg:top-0 lg:z-30 lg:h-dvh lg:w-auto lg:translate-x-0 lg:visible ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}>
+          <div className={`flex h-20 shrink-0 items-center justify-between px-5 ${slim ? 'lg:justify-center lg:px-0' : ''}`}><Link href="/" aria-label="Roopelle, dashboard" className="text-brand"><Logo className={`h-9 w-auto ${hide}`} />{slim && <Mark className="hidden h-9 w-auto lg:block" />}</Link><button ref={closeBtn} type="button" className="icon-btn lg:hidden" aria-label="Close menu" onClick={() => setOpen(false)}><X size={18} aria-hidden /></button></div>
+          <div className={`relative mx-4 mb-2 ${hide}`}><Search size={16} aria-hidden className="absolute top-1/2 left-3.5 -translate-y-1/2" /><input aria-label="Search in menu" placeholder="Search in menu" className="field border-line pl-10" value={find} onChange={(e) => setFind(e.target.value)} /></div>
+          <nav id="admin-nav" aria-label="Admin" className="min-h-0 flex-1 overflow-y-auto px-4 py-2"><ul className="grid gap-1">{nav.map(([g, Icon, links]) => { const single = NAV.find((n) => n[0] === g)![2].length === 1; const current = links.some((l) => isOn(path, l[1])); const shown = !!term || (groups[g] ?? current); const cls = `flex min-h-11 w-full items-center gap-3 rounded-full px-4 font-semibold transition-colors ${slim ? 'lg:justify-center lg:px-0' : ''} ${current ? 'bg-night text-white' : 'hover:bg-tint hover:text-brand'}`;
+            if (single) return <li key={g}><Link href={links[0][1]} aria-current={current ? 'page' : undefined} title={slim ? g : undefined} className={cls}><Icon size={19} strokeWidth={1.75} aria-hidden className="shrink-0" /><span className={slim ? 'lg:sr-only' : ''}>{g}</span></Link></li>;
+            return <li key={g}><button type="button" aria-expanded={shown && !slim} title={slim ? g : undefined} onClick={() => { if (slim) { slimmer(false); setGroups({ ...groups, [g]: true }); } else setGroups({ ...groups, [g]: !shown }); }} className={cls}><Icon size={19} strokeWidth={1.75} aria-hidden className="shrink-0" /><span className={`flex-1 text-left ${slim ? 'lg:sr-only' : ''}`}>{g}</span><ChevronDown size={16} aria-hidden className={`transition-transform duration-200 ${hide} ${shown ? 'rotate-180' : ''}`} /></button>
+              <div className={`grid transition-[grid-template-rows] duration-200 ${shown ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'} ${hide}`}><ul className={`overflow-hidden ${shown ? '' : 'invisible'}`}>{links.map(([t, h]) => { const on = isOn(path, h); return <li key={h}><Link href={h} aria-current={on ? 'page' : undefined} className={`ml-6 flex min-h-9 items-center gap-3 border-l-2 pl-5 transition-colors ${on ? 'border-brand font-semibold text-brand' : 'border-line hover:border-brand/50 hover:text-brand'}`}>{t}</Link></li>; })}</ul></div></li>; })}</ul>{!nav.length && <p className="px-4 py-3 text-sm">Nothing in the menu matches.</p>}</nav>
+          <div className="shrink-0 p-4"><button type="button" onClick={logout} className={`flex min-h-11 w-full items-center gap-3 rounded-full bg-page px-4 font-semibold hover:bg-soft hover:text-brand ${slim ? 'lg:justify-center lg:px-0' : ''}`}><LogOut size={18} aria-hidden /><span className={slim ? 'lg:sr-only' : ''}>Log out</span></button></div>
+        </aside>
+        <div inert={open} className="min-w-0 p-3 sm:p-4 lg:pl-5">
+          <header data-chrome className="sticky top-3 z-20 mb-4 flex h-15 items-center gap-2 rounded-full bg-white/95 px-3 shadow-[0_2px_14px_rgb(42_7_18/.06)] backdrop-blur sm:gap-3">
+            <button ref={menuBtn} type="button" className="icon-btn lg:hidden" aria-label="Open menu" aria-expanded={open} aria-controls="admin-nav" onClick={() => setOpen(true)}><Menu size={18} aria-hidden /></button>
+            <button type="button" className="icon-btn max-lg:hidden" aria-label={slim ? 'Widen menu' : 'Narrow menu'} onClick={() => slimmer(!slim)}>{slim ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}</button>
+            <a href={STORE} target="_blank" rel="noopener" className="icon-btn" aria-label="View store" title="View store"><ExternalLink size={17} aria-hidden /></a>
+            <nav aria-label="Quick links" className="hidden items-center gap-1 xl:flex">{QUICK.filter(may).map(([t, h]) => <Link key={h} href={h} aria-current={isOn(path, h) ? 'page' : undefined} className={`flex min-h-9 items-center rounded-full px-4 font-semibold transition-colors ${isOn(path, h) ? 'bg-brand text-white' : 'text-ink hover:bg-tint hover:text-brand'}`}>{t}</Link>)}</nav>
+            {add.length > 0 && <Pop left className="flex min-h-9 items-center gap-2 rounded-full bg-soft px-4 font-semibold text-brand-dark transition-colors hover:bg-[#f6dbe3]" button={<><span className="max-sm:sr-only">Add new</span><Plus size={16} aria-hidden /></>}>{add.map(([t, h]) => <Link key={h} href={h} className={item}>{t}</Link>)}</Pop>}
+            <div className="ml-auto flex items-center gap-2 sm:gap-3">
+              <Pop label={`Notifications, ${alerts.length} ${alerts.length === 1 ? 'topic' : 'topics'}`} className="icon-btn relative" button={<><Bell size={18} aria-hidden />{alerts.length > 0 && <span aria-hidden className="absolute top-1.5 right-2 size-2.5 rounded-full border-2 border-white bg-brand" />}</>}><p className="px-3 py-2 font-semibold text-ink">Needs attention</p>{alerts.length ? alerts.map(([t, n, h]) => <Link key={h} href={h} className={item}><span className="grid min-w-8 place-items-center rounded-full bg-soft px-2 py-0.5 text-sm font-semibold text-brand-dark tabular-nums">{n}</span>{t}</Link>) : <p className="px-3 pb-2">You’re all caught up.</p>}</Pop>
+              <Pop className="flex items-center gap-2.5 rounded-full p-1 pr-2 transition-colors hover:bg-tint" button={<><span className="sr-only">Account menu, </span><span className="hidden text-right leading-tight md:block"><span className="block max-w-40 truncate font-semibold text-ink">{user.name}</span><span className="block max-w-40 truncate text-xs">{role}</span></span><Avatar name={user.name} className="size-9" /></>}><p className="border-b border-line px-3 pt-1 pb-3 text-sm break-words"><b className="text-ink">{user.name}</b><br />{user.email}<br />{role}</p><Link href="/account" className={`${item} mt-1`}><UserRound size={17} aria-hidden />Your account</Link><button type="button" onClick={logout} className={`${item} w-full`}><LogOut size={17} aria-hidden />Sign out</button></Pop>
+            </div>
+          </header>
+          <main id="main" tabIndex={-1} className="min-w-0 outline-none"><div key={path} className="animate-rise">{children}</div></main>
+        </div>
+      </div>
+      <div data-chrome role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4">{msg && <p className="animate-pop rounded-full bg-night px-6 py-3 text-white shadow-xl">{msg}</p>}</div></Ctx>
+  );
+}

@@ -1,0 +1,1195 @@
+// Roopelle database schema. See docs/database-architecture.md
+// Conventions: cuid string ids, timestamps stored as timestamptz (UTC), money = Decimal(12,2).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/**
+ * ===================================================== identity & access
+ */
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+model User {
+  id              String     @id @default(cuid())
+  email           String     @unique
+  phone           String?
+  name            String
+  passwordHash    String?
+  status          UserStatus @default(ACTIVE)
+  isStaff         Boolean    @default(false)
+  emailVerifiedAt DateTime?  @db.Timestamptz(3)
+  lastLoginAt     DateTime?  @db.Timestamptz(3)
+  createdAt       DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
+
+  roles              UserRole[]
+  sessions           Session[]
+  tokens             VerificationToken[]
+  profile            CustomerProfile?
+  addresses          Address[]
+  cart               Cart?
+  wishlist           Wishlist?
+  orders             Order[]
+  reviews            ProductReview[]
+  auditLogs          AuditLog[]
+  importJobs         ImportJob[]
+  inventoryMovements InventoryMovement[]
+  couponUsages       CouponUsage[]
+
+  @@index([isStaff])
+  @@index([createdAt])
+  @@index([phone])
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  name        String           @unique
+  description String?
+  isSystem    Boolean          @default(false)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  permissions RolePermission[]
+  users       UserRole[]
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  key         String           @unique
+  description String?
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  tokenHash  String   @unique
+  expiresAt  DateTime @db.Timestamptz(3)
+  lastUsedAt DateTime @default(now()) @db.Timestamptz(3)
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+enum TokenType {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
+model VerificationToken {
+  id        String    @id @default(cuid())
+  userId    String
+  type      TokenType
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+model CustomerProfile {
+  userId         String    @id
+  dateOfBirth    DateTime? @db.Date
+  marketingOptIn Boolean   @default(false)
+  notes          String? // staff-only notes
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Address {
+  id                String   @id @default(cuid())
+  userId            String
+  label             String?
+  fullName          String
+  phone             String
+  line1             String
+  line2             String?
+  area              String?
+  city              String?
+  district          String
+  postcode          String?
+  country           String   @default("BD") @db.Char(2)
+  isDefaultShipping Boolean  @default(false)
+  isDefaultBilling  Boolean  @default(false)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/**
+ * ===================================================== catalogue
+ */
+
+model Brand {
+  id             String    @id @default(cuid())
+  name           String
+  slug           String    @unique
+  logoUrl        String?
+  description    String?
+  isFeatured     Boolean   @default(false)
+  isActive       Boolean   @default(true)
+  sortOrder      Int       @default(0)
+  seoTitle       String?
+  seoDescription String?
+  productCount   Int       @default(0) // denormalised, active products only
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+  products       Product[]
+
+  @@index([isActive, isFeatured, sortOrder])
+  @@index([name])
+}
+
+model Category {
+  id             String            @id @default(cuid())
+  parentId       String?
+  name           String
+  slug           String
+  /// Full slug path, e.g. "hair/shampoos" — unique, used in URLs.
+  path           String            @unique
+  depth          Int               @default(0)
+  description    String?
+  imageUrl       String?
+  sortOrder      Int               @default(0)
+  isActive       Boolean           @default(true)
+  showInMenu     Boolean           @default(false)
+  seoTitle       String?
+  seoDescription String?
+  productCount   Int               @default(0) // denormalised, includes descendants
+  createdAt      DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @db.Timestamptz(3)
+  parent         Category?         @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children       Category[]        @relation("CategoryTree")
+  products       ProductCategory[]
+
+  @@unique([parentId, slug])
+  @@index([parentId, sortOrder])
+  @@index([isActive, showInMenu])
+}
+
+model Tag {
+  id       String       @id @default(cuid())
+  name     String
+  slug     String       @unique
+  products ProductTag[]
+}
+
+enum ProductType {
+  SIMPLE
+  VARIABLE
+}
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+model Product {
+  id               String        @id @default(cuid())
+  type             ProductType   @default(SIMPLE)
+  status           ProductStatus @default(DRAFT)
+  name             String
+  slug             String        @unique
+  /// Parent SKU (optional for variable products; simple products mirror their variant SKU).
+  sku              String?       @unique
+  shortDescription String?
+  description      String?
+  brandId          String?
+  isFeatured       Boolean       @default(false)
+  isNew            Boolean       @default(false)
+  seoTitle         String?
+  seoDescription   String?
+  lengthMm         Int?
+  widthMm          Int?
+  heightMm         Int?
+
+  // ---- denormalised listing fields, maintained by ProductAggregateService ----
+  priceMin        Decimal                  @default(0) @db.Decimal(12, 2)
+  priceMax        Decimal                  @default(0) @db.Decimal(12, 2)
+  regularPriceMin Decimal                  @default(0) @db.Decimal(12, 2)
+  onSale          Boolean                  @default(false)
+  discountPercent Int                      @default(0)
+  inStock         Boolean                  @default(false)
+  salesCount      Int                      @default(0)
+  ratingAvg       Decimal                  @default(0) @db.Decimal(3, 2)
+  ratingCount     Int                      @default(0)
+  /// Full-text search document, maintained by DB trigger (see migration product_search).
+  searchVector    Unsupported("tsvector")?
+
+  publishedAt DateTime? @db.Timestamptz(3)
+  deletedAt   DateTime? @db.Timestamptz(3) // soft delete: keeps history for order/report links
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+
+  brand           Brand?                       @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  categories      ProductCategory[]
+  tags            ProductTag[]
+  variants        ProductVariant[]
+  images          ProductImage[]
+  attributes      ProductAttributeAssignment[]
+  migrations      ProductMigration[]
+  migrationImages MigrationImage[]
+  reviews         ProductReview[]
+  wishlistItems   WishlistItem[]
+  promotions      PromotionProduct[]
+
+  @@index([status, deletedAt, publishedAt(sort: Desc)])
+  @@index([status, priceMin])
+  @@index([status, salesCount(sort: Desc)])
+  @@index([status, isFeatured])
+  @@index([status, onSale])
+  @@index([brandId, status])
+  @@index([searchVector], type: Gin)
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_name_trgm_idx")
+}
+
+model ProductCategory {
+  productId  String
+  categoryId String
+  isPrimary  Boolean  @default(false)
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([productId, categoryId])
+  @@index([categoryId, productId])
+}
+
+model ProductTag {
+  productId String
+  tagId     String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([productId, tagId])
+  @@index([tagId])
+}
+
+enum AttributeType {
+  SELECT
+  COLOR
+  TEXT
+}
+
+/// Global attribute definition (Size, Shade, Skin Type...).
+model ProductAttribute {
+  id           String                       @id @default(cuid())
+  name         String
+  slug         String                       @unique
+  type         AttributeType                @default(SELECT)
+  isFilterable Boolean                      @default(true)
+  sortOrder    Int                          @default(0)
+  createdAt    DateTime                     @default(now()) @db.Timestamptz(3)
+  values       ProductAttributeValue[]
+  assignments  ProductAttributeAssignment[]
+  variantLinks ProductVariantAttribute[]
+}
+
+model ProductAttributeValue {
+  id           String                       @id @default(cuid())
+  attributeId  String
+  value        String
+  slug         String
+  colorHex     String?
+  sortOrder    Int                          @default(0)
+  attribute    ProductAttribute             @relation(fields: [attributeId], references: [id], onDelete: Cascade)
+  assignments  ProductAttributeAssignment[]
+  variantLinks ProductVariantAttribute[]
+
+  @@unique([attributeId, slug])
+}
+
+/// Which attribute values a product has (specs like Skin Type, and the option set for variations).
+model ProductAttributeAssignment {
+  productId        String
+  attributeId      String
+  valueId          String
+  usedForVariation Boolean               @default(false)
+  product          Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  attribute        ProductAttribute      @relation(fields: [attributeId], references: [id], onDelete: Cascade)
+  value            ProductAttributeValue @relation(fields: [valueId], references: [id], onDelete: Cascade)
+
+  @@id([productId, valueId])
+  @@index([attributeId, valueId])
+  @@index([valueId, productId])
+}
+
+/// Every product has >= 1 variant. Simple products have exactly one (isDefault).
+/// Price and stock live on the variant, so cart/order/inventory logic is uniform.
+model ProductVariant {
+  id           String    @id @default(cuid())
+  productId    String
+  sku          String?   @unique /// optional: imported products may have none
+  name         String?
+  regularPrice Decimal   @db.Decimal(12, 2)
+  salePrice    Decimal?  @db.Decimal(12, 2)
+  saleStartsAt DateTime? @db.Timestamptz(3)
+  saleEndsAt   DateTime? @db.Timestamptz(3)
+  costPrice    Decimal?  @db.Decimal(12, 2)
+  barcode      String?
+  weightGrams  Int?
+  imageId      String?
+  isDefault    Boolean   @default(false)
+  isActive     Boolean   @default(true)
+  position     Int       @default(0)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  product    Product                   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  image      ProductImage?             @relation("VariantImage", fields: [imageId], references: [id], onDelete: SetNull)
+  attributes ProductVariantAttribute[]
+  inventory  Inventory?
+  movements  InventoryMovement[]
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@index([productId, position])
+}
+
+model ProductVariantAttribute {
+  variantId   String
+  attributeId String
+  valueId     String
+  variant     ProductVariant        @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  attribute   ProductAttribute      @relation(fields: [attributeId], references: [id], onDelete: Cascade)
+  value       ProductAttributeValue @relation(fields: [valueId], references: [id], onDelete: Cascade)
+
+  @@id([variantId, attributeId])
+  @@index([valueId])
+}
+
+model ProductImage {
+  id         String           @id @default(cuid())
+  productId  String
+  url        String
+  storageKey String?
+  alt        String?
+  width      Int?
+  height     Int?
+  position   Int              @default(0)
+  sourceUrl  String? // original URL when imported
+  createdAt  DateTime         @default(now()) @db.Timestamptz(3)
+  product    Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variants   ProductVariant[] @relation("VariantImage")
+
+  @@index([productId, position])
+}
+
+model MediaAsset {
+  id          String   @id @default(cuid())
+  storageKey  String   @unique
+  url         String
+  mimeType    String
+  sizeBytes   Int
+  width       Int?
+  height      Int?
+  alt         String?
+  folder      String   @default("general")
+  createdById String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([folder, createdAt])
+}
+
+/**
+ * ===================================================== inventory
+ */
+
+enum StockStatus {
+  IN_STOCK
+  OUT_OF_STOCK
+  ON_BACKORDER
+}
+
+model Inventory {
+  variantId         String         @id
+  quantity          Int            @default(0)
+  trackInventory    Boolean        @default(true)
+  allowBackorder    Boolean        @default(false)
+  lowStockThreshold Int?
+  stockStatus       StockStatus    @default(OUT_OF_STOCK)
+  updatedAt         DateTime       @updatedAt @db.Timestamptz(3)
+  variant           ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([stockStatus])
+  @@index([quantity])
+}
+
+enum InventoryReason {
+  INITIAL
+  ADJUSTMENT
+  ORDER_PLACED
+  ORDER_CANCELLED
+  RETURN
+  IMPORT
+}
+
+model InventoryMovement {
+  id            String          @id @default(cuid())
+  variantId     String
+  delta         Int
+  quantityAfter Int
+  reason        InventoryReason
+  referenceType String?
+  referenceId   String?
+  note          String?
+  actorId       String?
+  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
+  variant       ProductVariant  @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  actor         User?           @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([variantId, createdAt(sort: Desc)])
+  @@index([referenceType, referenceId])
+}
+
+/**
+ * ===================================================== wishlist & cart
+ */
+
+model Wishlist {
+  id             String         @id @default(cuid())
+  userId         String?        @unique
+  guestTokenHash String?        @unique
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @db.Timestamptz(3)
+  user           User?          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items          WishlistItem[]
+}
+
+model WishlistItem {
+  id         String   @id @default(cuid())
+  wishlistId String
+  productId  String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  wishlist   Wishlist @relation(fields: [wishlistId], references: [id], onDelete: Cascade)
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([wishlistId, productId])
+}
+
+model Cart {
+  id                String     @id @default(cuid())
+  userId            String?    @unique
+  guestTokenHash    String?    @unique
+  couponCode        String?
+  district          String?
+  shippingMethodId  String?
+  packagingOptionId String?
+  expiresAt         DateTime?  @db.Timestamptz(3)
+  createdAt         DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime   @updatedAt @db.Timestamptz(3)
+  user              User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items             CartItem[]
+
+  @@index([updatedAt])
+}
+
+model CartItem {
+  id        String         @id @default(cuid())
+  cartId    String
+  variantId String
+  quantity  Int
+  createdAt DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime       @updatedAt @db.Timestamptz(3)
+  cart      Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, variantId])
+}
+
+/**
+ * ===================================================== orders
+ */
+
+enum OrderStatus {
+  PENDING
+  AWAITING_PAYMENT
+  PROCESSING
+  CONFIRMED
+  PACKED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+  FAILED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+model Order {
+  id                 String        @id @default(cuid())
+  /// Human order number, shown as RP-{number}. Sequence starts at 100001.
+  number             Int           @unique @default(autoincrement())
+  userId             String?
+  /// Optional: guests may order with a phone number only.
+  email              String?
+  phone              String
+  status             OrderStatus   @default(PENDING)
+  paymentStatus      PaymentStatus @default(UNPAID)
+  paymentMethod      String
+  currency           String        @default("BDT") @db.Char(3)
+  subtotal           Decimal       @db.Decimal(12, 2)
+  discountTotal      Decimal       @default(0) @db.Decimal(12, 2)
+  shippingTotal      Decimal       @default(0) @db.Decimal(12, 2)
+  taxTotal           Decimal       @default(0) @db.Decimal(12, 2)
+  grandTotal         Decimal       @db.Decimal(12, 2)
+  refundedTotal      Decimal       @default(0) @db.Decimal(12, 2)
+  couponCode         String?
+  shippingMethodId   String?
+  shippingMethodName String?
+  packagingName      String?
+  packagingTotal     Decimal       @default(0) @db.Decimal(12, 2)
+  termsAcceptedAt    DateTime?     @db.Timestamptz(3)
+  customerNote       String?
+  /// Hash of a random token given to guests so they can view their confirmation page.
+  accessTokenHash    String?       @unique
+  stockReleased      Boolean       @default(false)
+  ip                 String?
+  userAgent          String?
+  placedAt           DateTime      @default(now()) @db.Timestamptz(3)
+  cancelledAt        DateTime?     @db.Timestamptz(3)
+  updatedAt          DateTime      @updatedAt @db.Timestamptz(3)
+
+  user          User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items         OrderItem[]
+  addresses     OrderAddress[]
+  payments      Payment[]
+  shipments     Shipment[]
+  statusHistory OrderStatusHistory[]
+  notes         OrderNote[]
+  couponUsage   CouponUsage?
+
+  @@index([userId, placedAt(sort: Desc)])
+  @@index([status, placedAt(sort: Desc)])
+  @@index([paymentStatus])
+  @@index([placedAt])
+  @@index([email])
+  @@index([phone])
+}
+
+/// Snapshot of what was bought. Never joined back for price/name — product edits do not alter past orders.
+model OrderItem {
+  id           String          @id @default(cuid())
+  orderId      String
+  productId    String?
+  variantId    String?
+  sku          String?
+  productName  String
+  variantName  String?
+  attributes   Json            @default("{}")
+  imageUrl     String?
+  unitPrice    Decimal         @db.Decimal(12, 2)
+  regularPrice Decimal         @db.Decimal(12, 2)
+  quantity     Int
+  discount     Decimal         @default(0) @db.Decimal(12, 2)
+  lineTotal    Decimal         @db.Decimal(12, 2)
+  order        Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variant      ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([variantId])
+}
+
+enum AddressType {
+  SHIPPING
+  BILLING
+}
+
+model OrderAddress {
+  id       String      @id @default(cuid())
+  orderId  String
+  type     AddressType
+  fullName String
+  phone    String
+  line1    String
+  line2    String?
+  area     String?
+  city     String?
+  district String
+  postcode String?
+  country  String      @default("BD") @db.Char(2)
+  order    Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, type])
+}
+
+model OrderStatusHistory {
+  id         String       @id @default(cuid())
+  orderId    String
+  fromStatus OrderStatus?
+  toStatus   OrderStatus
+  note       String?
+  actorId    String?
+  createdAt  DateTime     @default(now()) @db.Timestamptz(3)
+  order      Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
+
+model OrderNote {
+  id         String   @id @default(cuid())
+  orderId    String
+  body       String
+  isCustomer Boolean  @default(false) // visible to customer
+  authorId   String?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+/**
+ * ===================================================== payments & shipping
+ */
+
+model Payment {
+  id           String               @id @default(cuid())
+  orderId      String
+  provider     String // cod | sslcommerz | stripe
+  status       PaymentStatus        @default(PENDING)
+  amount       Decimal              @db.Decimal(12, 2)
+  currency     String               @default("BDT") @db.Char(3)
+  providerRef  String? // provider session / transaction id
+  createdAt    DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime             @updatedAt @db.Timestamptz(3)
+  order        Order                @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  transactions PaymentTransaction[]
+
+  @@index([orderId])
+  @@index([provider, providerRef])
+}
+
+model PaymentTransaction {
+  id        String   @id @default(cuid())
+  paymentId String
+  type      String // INIT | CALLBACK | IPN | VALIDATE | REFUND
+  status    String
+  amount    Decimal? @db.Decimal(12, 2)
+  /// Raw provider payload with sensitive fields removed. Never contains card data.
+  payload   Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  payment   Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+}
+
+model ShippingZone {
+  id         String           @id @default(cuid())
+  name       String
+  /// District names covered. Empty + isFallback=true means "rest of country".
+  districts  String[]
+  isFallback Boolean          @default(false)
+  isActive   Boolean          @default(true)
+  sortOrder  Int              @default(0)
+  createdAt  DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime         @updatedAt @db.Timestamptz(3)
+  methods    ShippingMethod[]
+}
+
+model ShippingMethod {
+  id             String       @id @default(cuid())
+  zoneId         String
+  name           String
+  description    String?
+  cost           Decimal      @db.Decimal(12, 2)
+  freeOverAmount Decimal?     @db.Decimal(12, 2)
+  minOrderAmount Decimal?     @db.Decimal(12, 2)
+  codAllowed     Boolean      @default(true)
+  estimatedDays  String?
+  isActive       Boolean      @default(true)
+  sortOrder      Int          @default(0)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+  zone           ShippingZone @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+
+  @@index([zoneId, isActive])
+}
+
+model PackagingOption {
+  id             String   @id @default(cuid())
+  name           String   @unique
+  imageUrl       String?
+  price          Decimal  @default(0) @db.Decimal(12, 2)
+  freeOverAmount Decimal? @db.Decimal(12, 2)
+  features       String[]
+  isActive       Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+}
+
+enum ShipmentStatus {
+  PENDING
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  RETURNED
+  FAILED
+}
+
+model Shipment {
+  id             String             @id @default(cuid())
+  orderId        String
+  carrier        String
+  trackingNumber String?
+  trackingUrl    String?
+  status         ShipmentStatus     @default(PENDING)
+  shippedAt      DateTime?          @db.Timestamptz(3)
+  deliveredAt    DateTime?          @db.Timestamptz(3)
+  createdAt      DateTime           @default(now()) @db.Timestamptz(3)
+  order          Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  events         ShipmentTracking[]
+
+  @@index([orderId])
+  @@index([trackingNumber])
+}
+
+model ShipmentTracking {
+  id          String         @id @default(cuid())
+  shipmentId  String
+  status      ShipmentStatus
+  description String?
+  location    String?
+  occurredAt  DateTime       @default(now()) @db.Timestamptz(3)
+  shipment    Shipment       @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@index([shipmentId, occurredAt])
+}
+
+/**
+ * ===================================================== promotions
+ */
+
+enum CouponType {
+  PERCENT
+  FIXED
+  FREE_SHIPPING
+}
+
+model Coupon {
+  id                    String        @id @default(cuid())
+  code                  String        @unique // stored uppercase
+  description           String?
+  type                  CouponType
+  value                 Decimal       @default(0) @db.Decimal(12, 2)
+  minSubtotal           Decimal?      @db.Decimal(12, 2)
+  maxDiscount           Decimal?      @db.Decimal(12, 2)
+  startsAt              DateTime?     @db.Timestamptz(3)
+  endsAt                DateTime?     @db.Timestamptz(3)
+  usageLimit            Int?
+  usageLimitPerCustomer Int?
+  usedCount             Int           @default(0)
+  excludeSaleItems      Boolean       @default(false)
+  productIds            String[]
+  categoryIds           String[]
+  isActive              Boolean       @default(true)
+  createdAt             DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime      @updatedAt @db.Timestamptz(3)
+  usages                CouponUsage[]
+}
+
+model CouponUsage {
+  id        String   @id @default(cuid())
+  couponId  String
+  orderId   String   @unique
+  userId    String?
+  email     String?
+  phone     String?
+  discount  Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  coupon    Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([couponId, userId])
+  @@index([couponId, email])
+  @@index([couponId, phone])
+}
+
+/// Marketing campaign grouping products (e.g. Flash Sale). Prices themselves live on variants (salePrice + schedule).
+model Promotion {
+  id          String             @id @default(cuid())
+  name        String
+  slug        String             @unique
+  description String?
+  startsAt    DateTime?          @db.Timestamptz(3)
+  endsAt      DateTime?          @db.Timestamptz(3)
+  isActive    Boolean            @default(true)
+  createdAt   DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @db.Timestamptz(3)
+  products    PromotionProduct[]
+}
+
+model PromotionProduct {
+  promotionId String
+  productId   String
+  position    Int       @default(0)
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([promotionId, productId])
+  @@index([productId])
+}
+
+/**
+ * ===================================================== content
+ */
+
+enum BannerPlacement {
+  HERO
+  OFFER
+  STRIP
+  PROMO
+  CATEGORY
+}
+
+model Banner {
+  id             String          @id @default(cuid())
+  title          String?
+  subtitle       String?
+  eyebrow        String?
+  imageUrl       String
+  mobileImageUrl String?
+  linkUrl        String?
+  ctaLabel       String?
+  placement      BannerPlacement
+  position       Int             @default(0)
+  isActive       Boolean         @default(true)
+  startsAt       DateTime?       @db.Timestamptz(3)
+  endsAt         DateTime?       @db.Timestamptz(3)
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @db.Timestamptz(3)
+
+  @@index([placement, isActive, position])
+}
+
+enum HomepageSectionType {
+  HERO
+  STATS
+  CATEGORY_GRID
+  BANNER_GRID
+  PRODUCT_COLLECTION
+  FEATURE_LIST
+  PROMO_BANNER
+  BRAND_CAROUSEL
+  PRODUCT_REQUEST
+  CTA
+}
+
+model HomepageSection {
+  id        String              @id @default(cuid())
+  key       String?             @unique
+  type      HomepageSectionType
+  title     String?
+  subtitle  String?
+  eyebrow   String?
+  /// Type-specific settings validated by homepageSectionInputSchema (shared package).
+  config    Json                @default("{}")
+  position  Int                 @default(0)
+  isActive  Boolean             @default(true)
+  startsAt  DateTime?           @db.Timestamptz(3)
+  endsAt    DateTime?           @db.Timestamptz(3)
+  createdAt DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime            @updatedAt @db.Timestamptz(3)
+
+  @@index([isActive, position])
+}
+
+/// CMS pages: about, policies, terms...
+model Page {
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  title          String
+  content        String // sanitised HTML
+  seoTitle       String?
+  seoDescription String?
+  isPublished    Boolean  @default(true)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ProductReview {
+  id                 String       @id @default(cuid())
+  productId          String
+  userId             String?
+  name               String
+  email              String
+  rating             Int
+  title              String?
+  body               String
+  status             ReviewStatus @default(PENDING)
+  isVerifiedPurchase Boolean      @default(false)
+  createdAt          DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime     @updatedAt @db.Timestamptz(3)
+  product            Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user               User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([productId, status, createdAt(sort: Desc)])
+  @@index([status])
+}
+
+enum RequestStatus {
+  NEW
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+model ContactRequest {
+  id        String        @id @default(cuid())
+  name      String
+  email     String
+  phone     String
+  subject   String
+  message   String
+  status    RequestStatus @default(NEW)
+  ip        String?
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime      @updatedAt @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+}
+
+model ProductRequest {
+  id           String        @id @default(cuid())
+  productName  String
+  brandName    String
+  contact      String
+  referenceUrl String?
+  imageUrl     String?
+  status       RequestStatus @default(NEW)
+  staffNote    String?
+  ip           String?
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+}
+
+model NewsletterSubscription {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String?
+  isActive       Boolean   @default(true)
+  source         String?
+  unsubscribedAt DateTime? @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+}
+
+model SearchLog {
+  id           String   @id @default(cuid())
+  query        String
+  normalized   String
+  resultsCount Int
+  userId       String?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([normalized])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String // e.g. product.update
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+}
+
+/**
+ * ===================================================== imports & settings
+ */
+
+enum ImportStatus {
+  UPLOADED
+  VALIDATING
+  VALIDATED
+  QUEUED
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+  CANCELLED
+}
+
+model ImportJob {
+  id                String           @id @default(cuid())
+  type              String           @default("products")
+  status            ImportStatus     @default(UPLOADED)
+  fileName          String
+  storageKey        String
+  mapping           Json             @default("{}")
+  options           Json             @default("{}")
+  preview           Json? // validation summary + sample rows
+  totalRows         Int              @default(0)
+  processedRows     Int              @default(0)
+  createdCount      Int              @default(0)
+  updatedCount      Int              @default(0)
+  skippedCount      Int              @default(0)
+  failedCount       Int              @default(0)
+  variationsCreated Int              @default(0)
+  variationsUpdated Int              @default(0)
+  categoriesCreated Int              @default(0)
+  brandsCreated     Int              @default(0)
+  imagesCancelled   Boolean          @default(false)
+  /// Result of an uploaded image ZIP.
+  zip               Json?
+  startedAt         DateTime?        @db.Timestamptz(3)
+  finishedAt        DateTime?        @db.Timestamptz(3)
+  createdById       String?
+  createdAt         DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @db.Timestamptz(3)
+  createdBy         User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  errors            ImportError[]
+  images            MigrationImage[]
+
+  @@index([status, createdAt])
+}
+
+model ImportError {
+  id          String    @id @default(cuid())
+  jobId       String
+  rowNumber   Int
+  sku         String?
+  field       String?
+  category    String    @default("PRODUCT") /// VALIDATION | PRODUCT | IMAGE
+  level       String    @default("ERROR") /// ERROR | WARNING
+  sourceId    String?
+  productName String?
+  imageUrl    String?
+  message     String
+  raw         Json?
+  retriedAt   DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  job         ImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, rowNumber])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+
+/// Which source record became which product or variation. Makes repeated imports idempotent without needing SKUs.
+model ProductMigration {
+  id                String   @id @default(cuid())
+  source            String   @default("woocommerce")
+  sourceProductId   String
+  /// Empty for the product itself.
+  sourceVariationId String   @default("")
+  sourceSku         String?
+  productId         String
+  variantId         String?
+  /// The import that created it, and the last one that updated it.
+  jobId             String?
+  lastJobId         String?
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([source, sourceProductId, sourceVariationId])
+  @@index([productId])
+}
+
+enum MigrationImageStatus {
+  PENDING
+  STORED
+  FAILED
+  CANCELLED
+}
+
+/// One image to bring over for one product of one import.
+model MigrationImage {
+  id             String               @id @default(cuid())
+  jobId          String
+  productId      String
+  variantIds     String[] /// variations that use this image
+  sourceUrl      String
+  position       Int                  @default(0)
+  status         MigrationImageStatus @default(PENDING)
+  downloaded     Boolean              @default(false)
+  attempts       Int                  @default(0)
+  error          String?
+  productImageId String?
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime             @updatedAt @db.Timestamptz(3)
+  job            ImportJob            @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  product        Product              @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, productId, sourceUrl])
+  @@index([jobId, status])
+}
+
+/// A downloaded source image and where it is stored. The same URL or the same bytes are stored once.
+model ImportedImage {
+  sourceUrl   String   @id
+  contentHash String
+  storageKey  String
+  url         String
+  width       Int
+  height      Int
+  sizeBytes   Int
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([contentHash])
+}

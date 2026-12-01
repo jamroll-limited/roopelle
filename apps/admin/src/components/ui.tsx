@@ -1,0 +1,74 @@
+'use client';
+import { X } from 'lucide-react';
+import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '@/lib/client';
+
+export const label = (s: string) => s.toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+export const date = (s: string | null | undefined) => (s ? new Date(s).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Dhaka' }) : '—');
+
+/** Dates are entered and shown in Bangladesh time (UTC+6, no daylight saving) wherever the viewer is. */
+export const dhakaIso = (local: string) => new Date(`${local}+06:00`).toISOString();
+export const day = (s: string | null | undefined) => (s ? new Date(s).toLocaleDateString('en-GB', { dateStyle: 'medium', timeZone: 'Asia/Dhaka' }) : '—');
+/** ISO string to the value a datetime-local input expects. */
+export const localDate = (v: unknown) => { if (typeof v !== 'string' || !v) return ''; return new Date(new Date(v).getTime() + 6 * 3_600_000).toISOString().slice(0, 16); };
+
+export function useData<T>(path: string | null) {
+  // Results belong to the path they were asked for; the newest request wins, so an old answer never shows under a new heading.
+  const [got, setGot] = useState<{ path: string | null; data: T | null; error: string }>({ path: null, data: null, error: '' }); const turn = useRef(0);
+  const load = useCallback(async () => { if (!path) return; const t = ++turn.current; try { const data = await api<T>(path); if (t === turn.current) setGot({ path, data, error: '' }); } catch (e) { if (t === turn.current) setGot((g) => ({ path, data: g.path === path ? g.data : null, error: (e as Error).message })); } }, [path]);
+  useEffect(() => { const t = turn; void load(); return () => { t.current++; }; }, [load]);
+  const failed = useRef(false); useEffect(() => { failed.current = !!got.error; }, [got.error]);
+  useEffect(() => { const again = () => { if (failed.current) void load(); }; window.addEventListener('admin:signed-in', again); return () => window.removeEventListener('admin:signed-in', again); }, [load]);
+  const mine = got.path === path; return { data: mine ? got.data : null, error: mine ? got.error : '', reload: load };
+}
+export function State({ data, error, reload, children }: { data: unknown; error: string; reload: () => void; children: React.ReactNode }) {
+  const problem = error && <div className={`panel ${data ? 'mb-4' : ''}`} role="alert"><p className="mb-3 text-ink">{error}</p><button type="button" className="btn btn-outline" onClick={reload}>Try again</button></div>;
+  if (problem && !data) return problem;
+  if (!data) return <div aria-busy className="h-48 animate-pulse rounded-[18px] bg-white" />;
+  return <>{problem || null}{children}</>; // a failed refresh never throws away what is open
+}
+/** Set while a page holds unsaved work, so leaving by any route can ask first. */
+export const unsaved = { on: false, ask: () => !unsaved.on || confirm('Leave without saving your changes?') };
+/** Browser tab title. */
+export function useTitle(title: string) { useEffect(() => { document.title = `${title} | Roopelle admin`; }, [title]); }
+export function Head({ title, children }: { title: string; children?: React.ReactNode }) { useTitle(title); return <div className="mb-4 flex min-h-15 flex-wrap items-center justify-between gap-3 rounded-2xl bg-soft px-5 py-3"><h1 className="min-w-0 break-words">{title}</h1><div className="flex flex-wrap gap-2 no-print [&>.btn]:min-h-9 [&>.btn]:px-4 [&>.btn]:text-sm">{children}</div></div>; }
+export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'calm';
+export const TONE: Record<Tone, string> = { ok: 'bg-[#e3f5ec] text-ok', bad: 'bg-[#fde6ec] text-brand-dark', warn: 'bg-[#fff2d6] text-warn', info: 'bg-[#e5effc] text-[#17508f]', calm: 'bg-[#efe9fa] text-[#553089]' };
+export const toneOf = (v: string): Tone => (/^(CANCEL|FAIL|REJECT|DISABLED|OUT|ARCHIVED|UNPAID|REFUNDED)|ERRORS/.test(v) ? 'bad' : /ACTIVE|PAID|DELIVERED|APPROVED|COMPLETED$|IN_STOCK|RESOLVED/.test(v) ? 'ok' : /SHIPPED/.test(v) ? 'calm' : /PROCESSING|CONFIRMED|PACKED|QUEUED|IN_PROGRESS|VALIDATED/.test(v) ? 'info' : 'warn');
+export function Badge({ value }: { value: string }) { return <span className={`inline-flex min-h-7 items-center rounded-full px-3 text-sm font-semibold whitespace-nowrap ${TONE[toneOf(value)]}`}>{label(value)}</span>; }
+export function Table({ heads, children, empty }: { heads: React.ReactNode[]; children: React.ReactNode[]; empty: string }) {
+  if (!children.length) return <p className="panel py-10 text-center">{empty}</p>;
+  return <div className="relative max-w-full overflow-x-auto rounded-[18px] bg-white shadow-[0_1px_2px_rgb(42_7_18/.04)]" tabIndex={0} role="region" aria-label="Table, scrollable"><table className="tbl"><thead><tr>{heads.map((h, i) => <th key={i} scope="col">{h || <span className="sr-only">Actions</span>}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
+}
+export function Dialog({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const dirty = useRef(false); const leave = () => !dirty.current || confirm('Close without saving your changes?');
+  useEffect(() => { const d = ref.current; if (!d) return; dirty.current = false; if (open && !d.open) d.showModal(); if (!open && d.open) d.close(); }, [open]);
+  return <dialog ref={ref} aria-label={title} onClose={onClose} onInput={(e) => { if (!(e.target as HTMLElement).hasAttribute('data-picker-add')) dirty.current = true; }} onKeyDown={(e) => { if (e.key !== 'Escape' || e.nativeEvent.isComposing || (e.target as HTMLElement).closest('dialog') !== ref.current) return; e.preventDefault(); /* the browser stops asking after a few presses */ if (leave()) onClose(); }} onCancel={(e) => { if (e.target === ref.current && !leave()) e.preventDefault(); }} className={`modal m-auto max-h-[92dvh] w-[min(94vw,${wide ? '860px' : '600px'})] rounded-3xl bg-white p-0 text-body`}>{open && <><div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-white px-5 py-2"><h2 className="text-lg">{title}</h2><button type="button" onClick={() => leave() && onClose()} aria-label={`Close ${title.toLowerCase()}`} className="icon-btn"><X size={18} aria-hidden /></button></div><div className="p-5">{children}</div></>}</dialog>;
+}
+/** Panel that slides in from the right. Native <dialog>: focus trap, Escape and focus restore come from the browser. */
+export function Drawer({ open, onClose, title, subtitle, children }: { open: boolean; onClose: () => void; title: string; subtitle?: string; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const d = ref.current; if (!d) return; if (open && !d.open) d.showModal(); if (!open && d.open) d.close(); }, [open]);
+  return <dialog ref={ref} aria-label={title} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }} className="drawer mr-0 ml-auto h-dvh text-body max-h-none w-[min(460px,100vw)] max-w-none bg-white p-0 sm:rounded-l-3xl">{open && <div className="flex h-full flex-col"><div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4"><div className="min-w-0"><h2 className="truncate text-lg">{title}</h2>{subtitle && <p className="text-sm">{subtitle}</p>}</div><button type="button" onClick={onClose} aria-label="Close panel" className="icon-btn"><X size={18} aria-hidden /></button></div><div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div></div>}</dialog>;
+}
+/** List state lives in the URL so a page can be shared, reloaded and reached with Back. */
+export function useListState() {
+  const router = useRouter(); const path = usePathname(); const sp = useSearchParams();
+  const set = (patch: Record<string, string>) => { const q = new URLSearchParams(sp); if (!('page' in patch)) q.delete('page'); for (const [k, v] of Object.entries(patch)) { if (v) q.set(k, v); else q.delete(k); } router.replace(`${path}?${q}`, { scroll: false }); };
+  return { q: sp.get('q') ?? '', status: sp.get('status') ?? '', page: Number(sp.get('page') ?? 1), query: sp.toString(), get: (k: string) => sp.get(k) ?? '', set };
+}
+/** Text input that follows the URL without losing focus. */
+export function SyncInput({ value, ...rest }: { value: string } & React.InputHTMLAttributes<HTMLInputElement>) { const ref = useRef<HTMLInputElement>(null); useEffect(() => { if (ref.current) ref.current.value = value; }, [value]); return <input ref={ref} defaultValue={value} {...rest} />; }
+export function Filters({ statuses, placeholder, more = [] }: { statuses?: readonly string[]; placeholder: string; more?: [key: string, label: string, options: [string, string][]][] }) {
+  const s = useListState();
+  return <form role="search" className="panel mb-4 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); s.set({ q: String(new FormData(e.currentTarget).get('q') ?? '').trim() }); }}><div className="min-w-56 flex-1"><label className="label" htmlFor="list-q">Search</label><SyncInput id="list-q" name="q" value={s.q} placeholder={placeholder} className="field" /></div>{statuses && <div><label className="label" htmlFor="list-s">Status</label><select id="list-s" className="field" value={s.status} onChange={(e) => s.set({ status: e.target.value })}><option value="">All</option>{statuses.map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></div>}{more.map(([k, l, o]) => <div key={k} className="max-w-48"><label className="label" htmlFor={`list-${k}`}>{l}</label><select id={`list-${k}`} className="field" value={s.get(k)} onChange={(e) => s.set({ [k]: e.target.value })}><option value="">All</option>{o.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></div>)}<button className="btn btn-outline">Search</button></form>;
+}
+const PER = [10, 25, 50, 100];
+export function Pager({ page, totalPages, total, sizes }: { page: number; totalPages: number; total: number; sizes?: boolean }) {
+  const s = useListState(); const near = [...new Set([1, page - 1, page, page + 1, totalPages])].filter((n) => n >= 1 && n <= totalPages).sort((a, b) => a - b); const cls = 'grid size-10 place-items-center rounded-xl font-semibold transition-colors disabled:opacity-40';
+  return <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-3"><p role="status">{totalPages > 1 ? `Page ${page} of ${totalPages}, ` : ''}{total.toLocaleString('en')} total</p>{totalPages > 1 && <nav aria-label="Pagination" className="flex items-center gap-1.5"><button type="button" aria-label="Previous" className={`${cls} bg-white hover:bg-soft`} disabled={page <= 1} onClick={() => s.set({ page: String(page - 1) })}>‹</button>{near.map((n, i) => <span key={n} className="flex items-center gap-1.5">{i > 0 && n - near[i - 1] > 1 && <span aria-hidden>…</span>}<button type="button" aria-label={`Page ${n}`} aria-current={n === page ? 'page' : undefined} className={`${cls} ${n === page ? 'bg-night text-white' : 'bg-white hover:bg-soft'}`} onClick={() => s.set({ page: String(n) })}>{n}</button></span>)}<button type="button" aria-label="Next" className={`${cls} bg-white hover:bg-soft`} disabled={page >= totalPages} onClick={() => s.set({ page: String(page + 1) })}>›</button></nav>}{sizes && <label className="flex items-center gap-2 text-sm">Rows per page<select className="field w-20" value={s.get('perPage') || '25'} onChange={(e) => s.set({ perPage: e.target.value })}>{PER.map((n) => <option key={n}>{n}</option>)}</select></label>}</div>;
+}
+export const A = ({ href, children }: { href: string; children: React.ReactNode }) => <Link href={href} className="font-semibold text-brand underline underline-offset-2">{children}</Link>;

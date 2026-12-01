@@ -1,0 +1,20 @@
+import Link from 'next/link';
+import { FacebookIcon, InstagramIcon, LinkedInIcon, Logo, MailIcon, PhoneIcon, PinIcon, XIcon } from './design-icons';
+const SOCIAL: Record<string, typeof XIcon> = { Facebook: FacebookIcon, Instagram: InstagramIcon, X: XIcon, LinkedIn: LinkedInIcon };
+const QUICK: [string, string][] = [['Home', '/'], ['About Us', '/about-us'], ['New Arrivals', '/shop?sort=latest'], ['Flash Sales', '/shop?onSale=true'], ['Most Popular', '/shop?sort=popularity'], ['Top Rated', '/shop?sort=rating']];
+const USEFUL: [string, string][] = [['Contact Us', '/contact-us'], ['FAQ’s', '/faq'], ['Shipping & Delivery', '/shipping-delivery'], ['Refund & Return policy', '/refund-returns'], ['Track order', '/track-order']];
+export function Footer({ settings: s }: { settings: Record<string, unknown> }) {
+  const str = (k: string) => (typeof s[k] === 'string' ? (s[k] as string) : ''); const name = str('store.name') || 'Roopelle';
+  const social = Object.entries((s['store.social'] ?? {}) as Record<string, string>).filter(([, u]) => /^https:\/\//.test(u)); const contact = str('store.address') || str('store.phone') || str('store.email');
+  const col = (title: string, links: [string, string][], cls = '') => <nav aria-label={title} className={cls}><h2 className="mb-2 font-display text-2xl">{title}</h2><ul>{links.map(([l, h]) => <li key={h}><Link href={h} className="inline-flex min-h-10 items-center hover:text-brand">{l}</Link></li>)}</ul></nav>;
+  return (
+    <footer className="mt-20 bg-soft text-lg"><div className="wrap">
+      <div className="grid gap-10 pt-16 pb-8 sm:grid-cols-2 lg:grid-cols-[488fr_192fr_251fr_240fr] lg:gap-0 lg:pt-24">
+        <div className="flex flex-col lg:pr-24"><Link href="/" aria-label={`${name}, home`} className="w-fit text-brand"><Logo className="h-10 w-auto" /></Link><p className="mt-6 max-w-[38ch] leading-7">Clean, effective skincare products designed to nourish and enhance natural beauty.</p>{(str('store.company') || str('store.licence')) && <div className="mt-4 text-base leading-6">{str('store.company') && <p>{name} is a sister concern of <span className="text-brand">{str('store.company')}</span>.</p>}{str('store.licence') && <p className="font-medium">Trade Licence No: {str('store.licence')}</p>}</div>}{social.length > 0 && <div className="mt-8 lg:mt-auto"><h2 className="mb-2 font-display text-xl">Follow Us</h2><ul className="flex gap-2">{social.map(([n, u]) => { const I = SOCIAL[n]; return <li key={n}><a href={u} rel="noopener noreferrer" target="_blank" aria-label={`${name} on ${n}`} className="grid min-h-8 min-w-8 place-items-center hover:text-brand">{I ? <I className="size-[30px]" /> : n}</a></li>; })}</ul></div>}</div>
+        {col('Quick Links', QUICK, 'lg:border-r lg:border-black/10')}{col('Useful Links', USEFUL, 'lg:border-r lg:border-black/10 lg:pl-7')}
+        <div className="lg:pl-7">{contact && <><h2 className="mb-2 font-display text-2xl">Support</h2><address className="grid gap-4 text-base leading-6 not-italic">{str('store.address') && <p className="flex gap-2"><PinIcon className="mt-1 size-4 shrink-0 text-brand" /><span className="min-w-0 break-words">{str('store.address')}</span></p>}{str('store.phone') && <a href={`tel:${str('store.phone')}`} className="flex gap-2 hover:text-brand"><PhoneIcon className="mt-1 size-4 shrink-0 text-brand" />{str('store.phone')}</a>}{str('store.email') && <a href={`mailto:${str('store.email')}`} className="flex gap-2 hover:text-brand"><MailIcon className="mt-1 size-4 shrink-0 text-brand" /><span className="min-w-0 break-all">{str('store.email')}</span></a>}</address></>}</div>
+      </div>
+      <div className="flex flex-wrap justify-between gap-x-6 gap-y-2 border-t border-black/10 py-8"><p>© {new Date().getFullYear()} {name}. All rights reserved.</p><p className="flex flex-wrap gap-x-6"><Link href="/privacy-policy" className="text-brand hover:underline">Privacy Policy</Link><Link href="/terms-and-conditions" className="text-brand hover:underline">Terms and Conditions</Link></p></div>
+    </div></footer>
+  );
+}
