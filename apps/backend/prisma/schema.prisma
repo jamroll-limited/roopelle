@@ -238,6 +238,10 @@ model Product {
   lengthMm         Int?
   widthMm          Int?
   heightMm         Int?
+  /// This product's own returns text. Null: the store settings (store.returnWindow, store.returnRules) apply.
+  returnWindow     String?
+  /// One rule per line. Null: the store settings apply.
+  returnRules      String?
 
   // ---- denormalised listing fields, maintained by ProductAggregateService ----
   priceMin        Decimal                  @default(0) @db.Decimal(12, 2)

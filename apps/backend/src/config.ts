@@ -6,11 +6,15 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(4000),
   DATABASE_URL: z.string().min(1),
+  /** Connections per process. Supabase's session pooler allows few in total, shared by the API and the worker. */
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).default(15),
   REDIS_URL: z.string().default('redis://localhost:6379/7'),
   REDIS_PREFIX: z.string().default('roopelle:'),
   ALLOWED_ORIGINS: z.string().default('http://localhost:3000,http://localhost:3001').transform((v) => v.split(',').map((s) => s.trim())),
   STOREFRONT_URL: z.string().default('http://localhost:3000'),
   COOKIE_SECURE: bool.default(false),
+  /** Set to the shared parent domain (e.g. roopelle.com) so one staff sign-in works on both the admin and the storefront subdomains. Empty: each site signs in separately. */
+  COOKIE_DOMAIN: opt,
   TRUST_PROXY: z.coerce.number().default(1),
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   UPLOAD_DIR: z.string().default('./uploads'),

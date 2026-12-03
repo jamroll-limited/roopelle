@@ -1,5 +1,5 @@
-import { BadRequestException, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Put, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { attributeInputSchema, brandInputSchema, categoryInputSchema, PERMISSIONS as P, productInputSchema, slugify, stockAdjustmentSchema, type ProductInput } from '@roopelle/shared';
+import { BadRequestException, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { attributeInputSchema, brandInputSchema, categoryInputSchema, PERMISSIONS as P, productInputSchema, productPatchSchema, slugify, stockAdjustmentSchema, type ProductInput, type ProductPatch } from '@roopelle/shared';
 import { z } from 'zod';
 import { RequirePermission, type AppRequest } from '../../common/auth.js';
 import { AuditService } from '../../common/audit.service.js';
@@ -67,6 +67,14 @@ export class AdminCatalogController {
   async update(@Param('id') id: string, @ZBody(productInputSchema) b: ProductInput, @Req() req: AppRequest) {
     const before = await this.db.product.findUnique({ where: { id }, include: { variants: true } });
     const p = await this.products.saveAndPublish(this.guardCost(b, req), id, req.user!.id);
+    await this.audit.log(req.user!.id, 'product.update', 'Product', id, before, p, req.ip);
+    return this.hideCost(p, req);
+  }
+  /** Changes only the fields sent; everything else keeps its saved value. Used by the storefront's on-page editor. */
+  @RequirePermission(P.PRODUCT_WRITE) @Patch('products/:id')
+  async patch(@Param('id') id: string, @ZBody(productPatchSchema) b: ProductPatch, @Req() req: AppRequest) {
+    const before = await this.db.product.findUnique({ where: { id }, include: { variants: true } });
+    const p = await this.products.patchAndPublish(id, b, req.user!.id);
     await this.audit.log(req.user!.id, 'product.update', 'Product', id, before, p, req.ip);
     return this.hideCost(p, req);
   }

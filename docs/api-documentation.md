@@ -138,6 +138,7 @@ Base path `/api/v1`. JSON. Money is a string with two decimals, in BDT. This tab
 | GET | `/admin/products/lookup` | staff: `product.read` | `lookupQuery` |  |
 | GET | `/admin/products/:id` | staff: `product.read` |  |  |
 | PUT | `/admin/products/:id` | staff: `product.write` | `productInputSchema` |  |
+| PATCH | `/admin/products/:id` | staff: `product.write` | `productPatchSchema` | Changes only the fields sent (null clears). `variants`, when sent, is the full list to keep: items with an id change only what they name, items without one are new, saved ones left out stop being sold. Used by the storefront's on-page editor. |
 | POST | `/admin/products/:id/images` | staff: `product.write` |  |  |
 | DELETE | `/admin/products/:id/images/:imageId` | staff: `product.write` |  |  |
 | POST | `/admin/products/bulk` | staff: `product.write` | `bulkSchema` |  |

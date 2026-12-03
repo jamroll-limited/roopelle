@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { slugify, type ProductInput } from '@roopelle/shared';
+import { productInputSchema, slugify, type ProductInput, type ProductPatch } from '@roopelle/shared';
 import sanitizeHtml from 'sanitize-html';
+import type { z } from 'zod';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
 import { RedisService } from '../../infra/redis.service.js';
@@ -10,6 +11,32 @@ import { OrdersService } from '../orders/orders.service.js';
 export const cleanHtml = (h: string | null | undefined) => (h ? sanitizeHtml(h, { allowedTags: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'a', 'blockquote', 'table', 'thead', 'tbody', 'tr', 'td', 'th'], allowedAttributes: { a: ['href', 'title', 'rel'] }, allowedSchemes: ['http', 'https', 'mailto', 'tel'] }) : h);
 
 export const adminProductInclude = { brand: true, images: { orderBy: { position: 'asc' } }, categories: true, tags: { include: { tag: true } }, attributes: { include: { attribute: true, value: true } }, variants: { orderBy: { position: 'asc' }, include: { inventory: true, attributes: { include: { attribute: true, value: true } } } } } satisfies Prisma.ProductInclude;
+type AdminProduct = Prisma.ProductGetPayload<{ include: typeof adminProductInclude }>;
+type AdminVariant = AdminProduct['variants'][number];
+type RawInput = z.input<typeof productInputSchema>;
+type RawVariant = RawInput['variants'][number];
+const attrsOf = (v: AdminVariant) => Object.fromEntries(v.attributes.map((a) => [a.attribute.slug, a.value.slug]));
+const sameAttrs = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+/** Drops keys that were not sent, so they cannot overwrite saved values. Null stays: it clears. */
+const given = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined)) as Partial<T>;
+
+/** A saved variation as the editor would send it. Cost price is left out, so it never changes; stock only seeds new rows. */
+function variantToInput(v: AdminVariant, simple: boolean): RawVariant {
+  return { id: v.id, sku: v.sku, name: v.name ?? undefined, regularPrice: v.regularPrice.toFixed(2), salePrice: v.salePrice?.toFixed(2) ?? null, saleStartsAt: v.saleStartsAt, saleEndsAt: v.saleEndsAt, stockQuantity: 0, trackInventory: v.inventory?.trackInventory ?? true, allowBackorder: v.inventory?.allowBackorder ?? false, lowStockThreshold: v.inventory?.lowStockThreshold ?? null, weightGrams: v.weightGrams, imageId: v.imageId, isActive: v.isActive, attributes: simple ? {} : attrsOf(v) };
+}
+/** The saved product as a full save request, matching what the admin editor sends for it. */
+export function productToInput(p: AdminProduct): RawInput {
+  const simple = p.type === 'SIMPLE';
+  const kept = simple ? [p.variants.find((v) => v.isActive) ?? p.variants[0]].filter((v): v is AdminVariant => !!v) : p.variants.filter((v) => v.attributes.length > 0);
+  const specs: Record<string, string[]> = {};
+  for (const a of p.attributes) if (!a.usedForVariation) (specs[a.attribute.slug] ??= []).push(a.value.slug);
+  const cats = [...p.categories].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary)).map((c) => c.categoryId);
+  return {
+    name: p.name, slug: p.slug, sku: p.sku, type: p.type, status: p.status, shortDescription: p.shortDescription, description: p.description, brandId: p.brandId,
+    categoryIds: cats, primaryCategoryId: cats[0] ?? null, tags: p.tags.map((t) => t.tag.name), isFeatured: p.isFeatured, isNew: p.isNew, seoTitle: p.seoTitle, seoDescription: p.seoDescription,
+    lengthMm: p.lengthMm, widthMm: p.widthMm, heightMm: p.heightMm, specs, variants: kept.map((v) => variantToInput(v, simple)), imageIds: p.images.map((i) => i.id), returnWindow: p.returnWindow, returnRules: p.returnRules,
+  };
+}
 
 @Injectable()
 export class ProductsService {
@@ -33,6 +60,9 @@ export class ProductsService {
       name: input.name, slug, sku: input.sku ?? null, type: input.type, status: input.status, shortDescription: cleanHtml(input.shortDescription), description: cleanHtml(input.description), brandId: input.brandId ?? null,
       isFeatured: input.isFeatured, isNew: input.isNew, seoTitle: input.seoTitle, seoDescription: input.seoDescription, lengthMm: input.lengthMm, widthMm: input.widthMm, heightMm: input.heightMm,
       publishedAt: existing?.publishedAt ?? (input.status === 'ACTIVE' ? new Date() : null),
+      // Not sent (the admin editor and imports): unchanged. Empty: the store settings apply again.
+      ...(input.returnWindow !== undefined ? { returnWindow: input.returnWindow || null } : {}),
+      ...(input.returnRules !== undefined ? { returnRules: input.returnRules?.trim() || null } : {}),
     };
     const p = existing ? await tx.product.update({ where: { id: existing.id }, data }) : await tx.product.create({ data });
 
@@ -88,9 +118,49 @@ export class ProductsService {
     return p.id;
   }
 
-  async saveAndPublish(input: ProductInput, id: string | null, actorId: string) {
+  /** The saved product with a change applied: unsent fields keep their saved values. Checked by the same rules as a full save. */
+  async merge(p: AdminProduct, patch: ProductPatch, tx: Tx): Promise<ProductInput> {
+    const base = productToInput(p); const type = patch.type ?? p.type;
+    if (type !== p.type && !patch.variants) throw new BadRequestException('Send the variations when changing the product type');
+    let variants = base.variants;
+    if (patch.variants) {
+      const slugs = [...new Set(patch.variants.flatMap((v) => Object.keys(v.attributes ?? {})))];
+      const attrs = slugs.length ? await tx.productAttribute.findMany({ where: { slug: { in: slugs } }, orderBy: { sortOrder: 'asc' }, include: { values: true } }) : [];
+      const label = (a: Record<string, string>) => attrs.filter((x) => a[x.slug]).map((x) => x.values.find((y) => y.slug === a[x.slug])?.value).filter(Boolean).join(' / ') || undefined;
+      variants = patch.variants.map((v) => {
+        const saved = v.id ? p.variants.find((x) => x.id === v.id) : undefined;
+        if (v.id && !saved) throw new BadRequestException(`Unknown variant ${v.id}`);
+        const from: RawVariant = saved ? variantToInput(saved, type === 'SIMPLE') : { regularPrice: '', isActive: true, attributes: {} };
+        const attributes = type === 'SIMPLE' ? {} : (v.attributes ?? from.attributes ?? {});
+        // A variation is named after its options; a saved name stays while the options do.
+        const name = type === 'SIMPLE' ? from.name : saved?.name && sameAttrs(attributes, attrsOf(saved)) ? saved.name : label(attributes);
+        return { ...from, ...given(v), attributes, name };
+      });
+    }
+    const varied = new Set(type === 'VARIABLE' ? variants.flatMap((v) => Object.keys(v.attributes ?? {})) : []);
+    const specs = Object.fromEntries(Object.entries(base.specs ?? {}).filter(([k]) => !varied.has(k)));
+    const { name, sku, shortDescription, description, brandId, imageIds, returnWindow, returnRules } = patch;
+    const r = productInputSchema.safeParse({ ...base, ...given({ name, sku, shortDescription, description, brandId, imageIds, returnWindow, returnRules }), type, specs, variants });
+    if (!r.success) throw new BadRequestException({ message: 'Validation failed', errors: r.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) });
+    return r.data;
+  }
+
+  /** Changes only what the patch names. The row lock keeps two editors from saving over each other halfway. */
+  patchAndPublish(id: string, patch: ProductPatch, actorId: string) {
+    return this.publish(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT 1 FROM "Product" WHERE id = ${id} FOR UPDATE`);
+      const p = await tx.product.findFirst({ where: { id, deletedAt: null }, include: adminProductInclude });
+      if (!p) throw new NotFoundException('Product not found');
+      return this.save(await this.merge(p, patch, tx), id, actorId, tx);
+    });
+  }
+
+  saveAndPublish(input: ProductInput, id: string | null, actorId: string) {
+    return this.publish((tx) => this.save(input, id, actorId, tx));
+  }
+  private async publish(run: (tx: Tx) => Promise<string>) {
     try {
-      const pid = await this.db.$transaction((tx) => this.save(input, id, actorId, tx), { timeout: 20_000 });
+      const pid = await this.db.$transaction(run, { timeout: 60_000 });
       await this.changed();
       return this.db.product.findUniqueOrThrow({ where: { id: pid }, include: adminProductInclude });
     } catch (e) {

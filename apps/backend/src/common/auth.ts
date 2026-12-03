@@ -13,6 +13,8 @@ export const WISHLIST_COOKIE = 'rp_wl';
 export const newToken = () => randomBytes(32).toString('base64url');
 export const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 export const cookieOptions = (maxAgeDays?: number) => ({ httpOnly: true, secure: config.COOKIE_SECURE, sameSite: 'lax' as const, path: '/', ...(maxAgeDays ? { maxAge: maxAgeDays * 86_400_000 } : {}) });
+/** The sign-in cookie may be shared by the store's subdomains (COOKIE_DOMAIN); guest cart and wishlist cookies never are. */
+export const sessionCookieOptions = (maxAgeDays?: number) => ({ ...cookieOptions(maxAgeDays), ...(config.COOKIE_DOMAIN ? { domain: config.COOKIE_DOMAIN } : {}) });
 
 export interface AppRequest extends Request { user?: SessionUserDTO; sessionId?: string }
 export const CurrentUser = createParamDecorator((_: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest<AppRequest>().user);

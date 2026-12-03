@@ -39,7 +39,8 @@ function Thumbs({ images, index, setIndex }: { images: ImageDTO[]; index: number
     {at.more && <>{arrow(-1)}{arrow(1)}</>}
   </div>;
 }
-export function Gallery({ images, name, index, setIndex }: { images: ImageDTO[]; name: string; index: number; setIndex: (i: number) => void }) {
+/** `edit` is the staff-only edit button; it renders nothing for customers. */
+export function Gallery({ images, name, index, setIndex, edit }: { images: ImageDTO[]; name: string; index: number; setIndex: (i: number) => void; edit?: React.ReactNode }) {
   const [open, setOpen] = useState(false); const [zoom, setZoom] = useState<{ x: number; y: number } | null>(null); const [touch, setTouch] = useState<number | null>(null); const main = images[index]; const many = images.length > 1;
   const arrow = (d: 1 | -1) => { const off = d < 0 ? index === 0 : index === images.length - 1; const I = d < 0 ? ChevronLeft : ChevronRight; return <button type="button" disabled={off} aria-label={`${d < 0 ? 'Previous' : 'Next'} image`} onClick={() => { setZoom(null); setIndex(index + d); }} className={`absolute top-1/2 z-10 grid size-11 -translate-y-1/2 place-items-center text-ink transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-brand disabled:text-ink/30 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100 ${d < 0 ? 'left-0' : 'right-0'}`}><I size={26} strokeWidth={1.75} aria-hidden /></button>; };
   return <section aria-label="Product images" className={`grid h-fit gap-4 ${many ? 'md:grid-cols-[minmax(64px,104px)_minmax(0,1fr)] md:gap-5' : ''}`}>
@@ -49,6 +50,7 @@ export function Gallery({ images, name, index, setIndex }: { images: ImageDTO[];
         {main ? <Image key={main.id} data-testid="main-image" src={main.url} alt={main.alt ?? name} fill priority={index === 0} sizes="(min-width:1024px) 520px, 100vw" quality={75} className="object-contain transition-transform duration-150 ease-out motion-reduce:transition-none" style={zoom ? { transform: 'scale(2)', transformOrigin: `${zoom.x}% ${zoom.y}%` } : undefined} /> : <span className="grid h-full place-items-center">No image</span>}
       </div>
       {many && <>{arrow(-1)}{arrow(1)}</>}
+      {edit}
       {main && <button type="button" onClick={() => setOpen(true)} className="group/e absolute bottom-3 left-3 z-10 flex min-h-11 items-center gap-2 rounded-full bg-white/90 px-3 text-sm text-ink shadow-sm"><Expand size={18} aria-hidden /><span className="sr-only group-hover/e:not-sr-only group-focus-visible/e:not-sr-only">Click to enlarge</span></button>}
     </div>
     <Lightbox images={images} index={index} setIndex={setIndex} open={open} onClose={() => setOpen(false)} name={name} />

@@ -86,7 +86,7 @@ export class OrdersService implements OnModuleInit {
       await tx.cart.update({ where: { id: cart.id }, data: { couponCode: null, shippingMethodId: null, packagingOptionId: null } });
       if (input.saveAddress && req.user) await tx.address.create({ data: { ...addr(input.shippingAddress, 'SHIPPING'), type: undefined, userId: req.user.id } as Prisma.AddressUncheckedCreateInput });
       return created;
-    }, { timeout: 15_000 });
+    }, { timeout: 30_000 });
 
     await this.afterStockChange(order.items.map((i) => i.productId));
     if (input.marketingConsent && input.email) { const name = input.shippingAddress.fullName; await this.db.newsletterSubscription.upsert({ where: { email: input.email }, create: { email: input.email, name, source: 'checkout' }, update: { name, isActive: true, unsubscribedAt: null } }); }

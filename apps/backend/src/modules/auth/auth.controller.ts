@@ -2,7 +2,8 @@ import { Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch, Pos
 import { addressSchema, changePasswordSchema, forgotPasswordSchema, loginSchema, registerSchema, resetPasswordSchema, updateProfileSchema, type AddressInput, type SessionUserDTO } from '@roopelle/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { CART_COOKIE, cookieOptions, CurrentUser, RateLimit, RequireAuth, SESSION_COOKIE, WISHLIST_COOKIE, type AppRequest } from '../../common/auth.js';
+import { CART_COOKIE, cookieOptions, CurrentUser, RateLimit, RequireAuth, SESSION_COOKIE, sessionCookieOptions, WISHLIST_COOKIE, type AppRequest } from '../../common/auth.js';
+import { config } from '../../config.js';
 import { ZBody } from '../../common/zod.js';
 import { PrismaService } from '../../infra/prisma.service.js';
 import { CartService } from '../cart/cart.service.js';
@@ -18,7 +19,9 @@ export class AuthController {
   private async startSession(userId: string, remember: boolean, req: AppRequest, res: Response) {
     const days = remember ? 30 : 1;
     const token = await this.auth.createSession(userId, days, req.ip, req.headers['user-agent']);
-    res.cookie(SESSION_COOKIE, token, cookieOptions(remember ? days : undefined));
+    // A sign-in cookie from before COOKIE_DOMAIN was set would be sent first and hide the new one.
+    if (config.COOKIE_DOMAIN) res.clearCookie(SESSION_COOKIE, cookieOptions());
+    res.cookie(SESSION_COOKIE, token, sessionCookieOptions(remember ? days : undefined));
     const cookies = req.cookies as Record<string, string>;
     if (cookies[CART_COOKIE]) { await this.carts.merge(cookies[CART_COOKIE], userId); res.clearCookie(CART_COOKIE, cookieOptions()); }
     if (cookies[WISHLIST_COOKIE]) { await this.wishlists.merge(cookies[WISHLIST_COOKIE], userId); res.clearCookie(WISHLIST_COOKIE, cookieOptions()); }
@@ -39,7 +42,8 @@ export class AuthController {
   @HttpCode(204) @Post('auth/logout')
   async logout(@Req() req: AppRequest, @Res({ passthrough: true }) res: Response) {
     if (req.sessionId) await this.db.session.deleteMany({ where: { id: req.sessionId } });
-    res.clearCookie(SESSION_COOKIE, cookieOptions());
+    res.clearCookie(SESSION_COOKIE, sessionCookieOptions());
+    if (config.COOKIE_DOMAIN) res.clearCookie(SESSION_COOKIE, cookieOptions());
   }
   @Get('auth/me') me(@CurrentUser() u?: SessionUserDTO) { return { user: u ?? null }; }
   @RateLimit(5, 900) @HttpCode(202) @Post('auth/forgot-password')

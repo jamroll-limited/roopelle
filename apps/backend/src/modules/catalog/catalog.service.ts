@@ -184,7 +184,7 @@ export class CatalogService {
         const pr = currentPrice(v); const max = availableQuantity(v.inventory);
         return { id: v.id, sku: v.sku, name: v.name, price: fromMinor(pr.price), regularPrice: fromMinor(pr.regular), onSale: pr.onSale, inStock: max > 0, stockQuantity: v.inventory?.trackInventory ? v.inventory.quantity : null, maxPurchasable: max, imageId: v.imageId, attributes: Object.fromEntries(v.attributes.map((a) => [a.attribute.slug, a.value.slug])) };
       }),
-      tags: p.tags.map((t) => t.tag.name), soldLast30Days: sold._sum.quantity ?? 0, previous, next, seoTitle: p.seoTitle, seoDescription: p.seoDescription, updatedAt: p.updatedAt.toISOString(),
+      tags: p.tags.map((t) => t.tag.name), soldLast30Days: sold._sum.quantity ?? 0, previous, next, seoTitle: p.seoTitle, seoDescription: p.seoDescription, returnWindow: p.returnWindow, returnRules: p.returnRules, updatedAt: p.updatedAt.toISOString(),
     };
   }
 

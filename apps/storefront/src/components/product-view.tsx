@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Quantity } from './cart-drawer';
 import { Gallery } from './gallery';
+import { EditSlot, EditSlots } from './product-edit';
 import { PaymentMarks, ShareRow } from './product-extras';
 import { Price } from './product-card';
 import { useStore } from './store-provider';
@@ -29,18 +30,21 @@ export function ProductView({ p, top, url, returns, social }: { p: ProductDetail
   const options = variant && p.type === 'VARIABLE' ? variant.name : null;
   return (
     <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,53fr)_minmax(0,47fr)] lg:gap-14">
-      <Gallery images={p.images} name={p.name} index={image} setIndex={setImage} />
+      <Gallery images={p.images} name={p.name} index={image} setIndex={setImage} edit={<EditSlot target="images" label="Edit images" className="absolute top-3 right-3 z-20" />} />
       <section aria-label="Product information">
         {top}
         <div className="mt-4 flex items-start justify-between gap-5"><h1 className="text-2xl leading-tight font-semibold text-balance lg:text-[28px] lg:leading-[34px]">{p.name}</h1>{p.brand && <Link href={`/brand/${p.brand.slug}`} className="shrink-0 rounded-md border border-line/60 px-2.5 py-2 text-brand hover:border-brand">{p.brand.name}</Link>}</div>
+        <EditSlots className="mt-3"><EditSlot target="details" label="Edit title" /><EditSlot target="brand" label={p.brand ? 'Edit brand' : 'Add brand'} /></EditSlots>
         {p.soldLast30Days > 0 && <p className="mt-3 flex items-center gap-2 text-[15px]"><Zap size={15} className="fill-current text-ink" aria-hidden /><span><b className="text-ink">{p.soldLast30Days}</b> {p.soldLast30Days === 1 ? 'item' : 'items'} sold in last 30 days</span></p>}
         <div data-testid="price" className="mt-4 [&_p]:text-[28px]">{variant ? <Price large price={variant.price} regular={variant.regularPrice} onSale={variant.onSale} /> : <Price large price={p.price} regular={p.regularPrice} onSale={false} max={p.maxPrice} />}</div>
+        <EditSlots className="mt-3"><EditSlot target="price" label="Edit price" variantId={variant?.id} /><EditSlot target="variants" label="Edit variations" /></EditSlots>
         {p.shortDescription && <div className="prose-rp mt-4" dangerouslySetInnerHTML={{ __html: p.shortDescription }} />}
         {p.variationAttributes.map((a) => <fieldset key={a.slug} className="mt-5"><legend className="label">{a.name}</legend><div className="flex flex-wrap gap-2">{a.values.map((v) => { const possible = p.variants.some((x) => x.attributes[a.slug] === v.slug && x.inStock && Object.entries(sel).every(([k, y]) => k === a.slug || x.attributes[k] === undefined || x.attributes[k] === y)); return <label key={v.slug} className={`flex min-h-11 cursor-pointer items-center gap-2 border px-4 has-focus-visible:outline-2 has-focus-visible:outline-brand ${sel[a.slug] === v.slug ? 'border-brand bg-soft text-ink' : 'border-line'} ${possible ? '' : 'line-through opacity-60'}`}><input type="radio" className="sr-only" name={a.slug} checked={sel[a.slug] === v.slug} onChange={() => choose(a.slug, v.slug)} />{v.colorHex && <span className="size-4 rounded-full border border-line" style={{ background: v.colorHex }} />}{v.value}</label>; })}</div></fieldset>)}
         <p className={!variant || !variant.inStock || low ? 'mt-4 font-semibold text-brand' : 'sr-only'} data-testid="stock" role="status">{!variant ? 'This combination is not available' : !variant.inStock ? 'Out of stock' : low ? `Only ${variant.stockQuantity} left` : 'In stock'}</p>
         <div ref={buy} className="mt-4 flex flex-wrap gap-3"><Quantity value={qty} max={variant?.maxPurchasable ?? 1} onChange={setQty} label="Quantity" disabled={!variant?.inStock} /><button type="button" className="btn" disabled={!variant?.inStock || busy} onClick={addNow}>Add to cart</button></div>
         <button type="button" aria-pressed={wished} onClick={() => toggleWish(p.id)} className="mt-3 flex min-h-11 items-center gap-2 px-2 hover:text-brand">{wishIcon}{wished ? 'Remove from wishlist' : 'Add to wishlist'}</button>
         {returns && <p className="mt-3 text-ink"><b>Product Returns:</b> {returns}</p>}
+        <EditSlots className="mt-3"><EditSlot target="returns" label="Edit returns" /></EditSlots>
         <PaymentMarks /><ShareRow url={url} title={p.name} image={p.image ? new URL(p.image.url, url).href : undefined} social={social} />
         {variant?.sku && <p className="mt-4 text-sm">SKU: <span className="text-ink" data-testid="sku">{variant.sku}</span></p>}
       </section>

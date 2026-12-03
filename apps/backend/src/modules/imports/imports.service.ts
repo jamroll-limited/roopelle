@@ -288,7 +288,7 @@ export class ImportsService implements OnModuleInit {
       const map = (sourceVariationId: string, sku: string, variantId: string | null) => tx.productMigration.upsert({ where: { source_sourceProductId_sourceVariationId: { source: SOURCE, sourceProductId: p.id, sourceVariationId } }, create: { source: SOURCE, sourceProductId: p.id, sourceVariationId, sourceSku: sku || null, productId: id, variantId, jobId, lastJobId: jobId }, update: { sourceSku: sku || null, productId: id, variantId, lastJobId: jobId } });
       if (p.id) { await map('', p.sku, p.type === 'VARIABLE' ? null : saved[0].id); if (p.type === 'VARIABLE') for (const [i, r] of rows.entries()) if (r.id) await map(r.id, r.sku, saved[i].id); }
       return { id, n, outcome: (found ? 'updated' : 'created') as Outcome, variantIds: saved.map((v) => v.id) };
-    }, { timeout: 30_000 });
+    }, { timeout: 60_000 });
     if (!r) return 'skipped';
     for (const k of Object.keys(total) as (keyof Counts)[]) total[k] += r.n[k];
     if (o.importImages && (!o.updateFields?.length || o.updateFields.includes('images'))) {

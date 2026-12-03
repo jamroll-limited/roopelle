@@ -199,10 +199,47 @@ export const productInputSchema = z
     specs: z.record(z.string(), z.array(z.string())).default({}),
     variants: z.array(variantInputSchema).min(1).max(200),
     imageIds: z.array(idSchema).max(30).default([]),
+    /** This product's own returns text. Left out: unchanged. Null: use the store's settings. */
+    returnWindow: trimmed(200).nullish(),
+    /** One rule per line. Left out: unchanged. Null: use the store's settings. */
+    returnRules: z.string().max(5000).nullish(),
   })
   .refine((p) => p.type === 'VARIABLE' || p.variants.length === 1, { path: ['variants'], message: 'Simple products have exactly one variant' })
   .refine((p) => { const s = p.variants.flatMap((v) => (v.sku ? [v.sku.toLowerCase()] : [])); return new Set(s).size === s.length; }, { path: ['variants'], message: 'Variant SKUs must be unique' });
 export type ProductInput = z.infer<typeof productInputSchema>;
+
+/**
+ * A change to one saved product. Only the fields sent change; null clears a field.
+ * `variants`, when sent, is the complete list to keep, in order: an item with an id changes only the fields it names,
+ * an item without one is a new variation, and saved variations left out stop being sold (they stay for order history).
+ * No defaults here, so nothing unsent is ever filled in.
+ */
+export const variantPatchSchema = z.object({
+  id: idSchema.optional(),
+  sku: skuSchema.nullish(),
+  regularPrice: moneySchema.optional(),
+  salePrice: moneySchema.nullish(),
+  isActive: z.boolean().optional(),
+  imageId: idSchema.nullish(),
+  /** Opening stock of a new variation. Saved stock changes through inventory adjustments. */
+  stockQuantity: z.number().int().min(0).max(1_000_000).optional(),
+  trackInventory: z.boolean().optional(),
+  attributes: z.record(z.string(), z.string()).optional(),
+});
+export type VariantPatch = z.infer<typeof variantPatchSchema>;
+export const productPatchSchema = z.object({
+  name: trimmed(250).min(2).optional(),
+  sku: skuSchema.nullish(),
+  type: z.enum(['SIMPLE', 'VARIABLE']).optional(),
+  shortDescription: z.string().max(5000).nullish(),
+  description: z.string().max(100000).nullish(),
+  brandId: idSchema.nullish(),
+  imageIds: z.array(idSchema).max(30).optional(),
+  variants: z.array(variantPatchSchema).min(1).max(200).optional(),
+  returnWindow: trimmed(200).nullish(),
+  returnRules: z.string().max(5000).nullish(),
+}).refine((p) => Object.values(p).some((v) => v !== undefined), { message: 'Nothing to change' });
+export type ProductPatch = z.infer<typeof productPatchSchema>;
 
 export const categoryInputSchema = z.object({
   name: trimmed(120).min(1),

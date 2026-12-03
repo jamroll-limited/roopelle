@@ -62,6 +62,9 @@ export interface ProductDetailDTO extends ProductCardDTO {
   next: { slug: string; name: string } | null;
   seoTitle: string | null;
   seoDescription: string | null;
+  /** This product's own returns text; null means the store's settings apply. */
+  returnWindow: string | null;
+  returnRules: string | null;
   updatedAt: string;
 }
 
