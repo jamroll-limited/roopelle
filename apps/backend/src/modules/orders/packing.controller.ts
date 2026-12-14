@@ -1,12 +1,12 @@
 import { Controller, Get, HttpCode, Post, Req } from '@nestjs/common';
-import { PERMISSIONS as P } from '@roopelle/shared';
+import { dayText, PERMISSIONS as P } from '@roopelle/shared';
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
 import { RequirePermission, type AppRequest } from '../../common/auth.js';
 import { ZBody, ZQuery } from '../../common/zod.js';
 import { PackingService } from './packing.service.js';
 
-const listQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => !Number.isNaN(Date.parse(v)), 'Not a real date').optional().catch(undefined) });
+const listQuery = z.object({ date: dayText.optional().catch(undefined) });
 const printSchema = z.object({ ids: z.array(z.string().max(64)).min(1).max(100) });
 
 /** The Packing list and the print that packs: invoice and label together, one request per print. */

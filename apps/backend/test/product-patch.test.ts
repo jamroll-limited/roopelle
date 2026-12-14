@@ -63,7 +63,7 @@ describe('product patch (storefront on-page editor)', () => {
     const p = (await admin.post('/admin/products').send(productBody()).expect(201)).body; const body = { name: 'Hacked' };
     await t.client().patch(`/admin/products/${p.id}`).send(body).expect(401);
     const c = t.client(); await t.register(c, { name: 'Cust Omer', email: `${uniq('c')}@test.local`, password: 'Password1' }); await c.patch(`/admin/products/${p.id}`).send(body).expect(403);
-    const email = `${uniq('s')}@test.local`; await admin.post('/admin/staff').send({ name: 'Orders', email, password: 'Password1', roles: ['ORDER_TEAM'] }).expect(201);
+    const email = `${uniq('s')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Orders', email, password: 'Password1', roles: ['ORDER_TEAM'] }).expect(201);
     const s = t.client(); await s.post('/auth/login').send({ email, password: 'Password1' }).expect(200); await s.patch(`/admin/products/${p.id}`).send(body).expect(403);
     await t.raw().patch(`/api/v1/admin/products/${p.id}`).set('Origin', 'https://evil.example').send(body).expect(403);
     expect((await detail(p.slug)).name).toBe(p.name);

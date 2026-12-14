@@ -7,7 +7,7 @@ const password = 'Password123';
 const as = async (permissions: string[]) => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('T05_').toUpperCase(), permissions }).expect(201)).body;
   const email = `${uniq('t05')}@test.local`;
-  await admin.post('/admin/staff').send({ name: 'T05 Employee', email, password, roles: [role.name] }).expect(201);
+  await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'T05 Employee', email, password, roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password }).expect(200); return c;
 };
 const brandsList = async () => (await admin.get('/admin/brands').expect(200)).body as { id: string; name: string; country: string | null; logoUrl: string | null; isActive: boolean; productCount: number }[];

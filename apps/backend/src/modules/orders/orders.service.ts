@@ -17,9 +17,16 @@ import { OrderSmsService } from './order-sms.service.js';
 import { verifiedAdvances } from './advances.js';
 import { OUTCOME_STATUSES, settleOutcome, type OutcomeStatus, type Settled } from './outcome.js';
 import { postOutcome } from '../delivery/partner-ledger.js';
+import { assertAssignable, assignablePartner, partnerForStation } from '../delivery/partners.js';
 import { paymentMethods, sslcommerz } from './payments.js';
 
 export const orderNumber = (n: number) => `RP-${n}`;
+export const paymentCancellation = {
+  expired: 'Payment window expired',
+  start: 'Payment could not be started',
+  FAILED: 'Payment failed (gateway: failed)',
+  CANCELLED: 'Payment failed (gateway: cancelled)',
+};
 export const orderInclude = { items: true, addresses: true, advances: verifiedAdvances, payments: { select: { provider: true, status: true, amount: true, createdAt: true } }, shipments: { include: { events: { orderBy: { occurredAt: 'desc' } } } }, statusHistory: { orderBy: { createdAt: 'asc' }, select: { fromStatus: true, toStatus: true, createdAt: true } } } satisfies Prisma.OrderInclude;
 type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 const PAYMENT_WINDOW_MIN = 60;
@@ -30,10 +37,10 @@ const money = (d: Prisma.Decimal) => toMinor(d.toFixed(2));
 /** An online-payment order the gateway has not confirmed. Pending in status, but held out of the staff queue (and out of Confirm) until it is paid. */
 export const isUnpaidOnline = (o: { status: string; paymentMethod: string; paymentStatus: string }) => o.status === 'PENDING' && o.paymentMethod !== 'cod' && o.paymentStatus !== 'PAID';
 
-/** Customer-facing view: no IP, user agent or access token hash. */
+/** Customer-facing view: no internal costs, stock references, staff IDs, request metadata or token hash. */
 export function orderDto(o: OrderRow) {
-  const { accessTokenHash: _a, ip: _i, userAgent: _u, stockReleased: _s, advances: _adv, ...rest } = o;
-  return { ...rest, orderNumber: orderNumber(o.number) };
+  const { accessTokenHash: _a, ip: _i, userAgent: _u, stockReleased: _s, advances: _adv, packingPartnerId: _partner, createdById: _creator, targetCreditId: _credit, items, ...rest } = o;
+  return { ...rest, items: items.map(({ unitCost: _cost, batchId: _batch, ...item }) => item), orderNumber: orderNumber(o.number) };
 }
 
 @Injectable()
@@ -196,7 +203,7 @@ export class OrdersService implements OnModuleInit {
       await this.db.payment.update({ where: { id: payment.id }, data: { providerRef: r.sessionKey, transactions: { create: { type: 'INIT', status: 'SUCCESS', amount: payment.amount } } } });
       return r.url;
     } catch (e) {
-      await this.failPayment(orderId, 'Payment could not be started');
+      await this.failPayment(orderId, paymentCancellation.start);
       throw e;
     }
   }
@@ -211,27 +218,37 @@ export class OrdersService implements OnModuleInit {
     if (payment.status === 'PAID') return payment.order;
     if (!valId) {
       const s = String(gatewayStatus ?? '').toUpperCase();
-      if ((s === 'FAILED' || s === 'CANCELLED') && isUnpaidOnline(payment.order)) await this.failPayment(payment.orderId, `Payment failed (gateway: ${s.toLowerCase()})`);
+      if ((s === 'FAILED' || s === 'CANCELLED') && isUnpaidOnline(payment.order)) await this.failPayment(payment.orderId, paymentCancellation[s]);
       return payment.order;
     }
     const v = await sslcommerz.validate(valId);
     const ok = v.valid && v.transactionId === payment.id && v.currency === payment.currency && v.amountMinor === toMinor(payment.amount);
     await this.db.paymentTransaction.create({ data: { paymentId, type: 'VALIDATE', status: ok ? 'VALID' : 'REJECTED', amount: fromMinor(v.amountMinor), payload: v.raw as Prisma.InputJsonObject } });
     if (!ok) return payment.order;
-    const won = await this.db.payment.updateMany({ where: { id: paymentId, status: { not: 'PAID' } }, data: { status: 'PAID' } });
-    if (!won.count) return payment.order;
-    await this.db.order.update({ where: { id: payment.orderId }, data: { paymentStatus: 'PAID' } });
-    if (payment.order.status === 'PENDING') {
-      await this.db.orderLog.create({ data: { orderId: payment.orderId, actorId: null, field: 'paymentStatus', fromValue: payment.order.paymentStatus, toValue: 'PAID', note: 'Payment confirmed' } });
+    const notify = await this.db.$transaction(async (tx) => {
+      // A cancellation can win while the gateway validates. Lock in the same order as move(): order, then payment.
+      const orderId = payment.orderId;
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`);
+      const won = await tx.payment.updateMany({ where: { id: paymentId, status: { not: 'PAID' } }, data: { status: 'PAID' } });
+      if (!won.count) return false;
+      const order = await tx.order.update({ where: { id: orderId }, data: { paymentStatus: 'PAID' }, select: { status: true } });
+      if (order.status !== 'PENDING') {
+        await tx.orderNote.create({ data: { orderId, body: `Payment received while order was ${order.status}. Refund or review required.` } });
+        return false;
+      }
+      await tx.orderLog.create({ data: { orderId, actorId: null, field: 'paymentStatus', fromValue: payment.order.paymentStatus, toValue: 'PAID', note: 'Payment confirmed' } });
+      return true;
+    });
+    if (notify) {
       await this.sendOrderEmail(await this.db.order.findUniqueOrThrow({ where: { id: payment.orderId }, include: orderInclude }), 'paid');
       await this.orderSms.send(payment.orderId, 'placed');
-    } else await this.db.orderNote.create({ data: { orderId: payment.orderId, body: `Payment received while order was ${payment.order.status}. Refund or review required.` } });
+    }
     return payment.order;
   }
 
   /** A payment that failed or could not start: the unpaid order is Cancelled with that reason. No stock was taken for it, so none is given back. */
   private async failPayment(orderId: string, note: string) {
-    try { await this.sendOrderEmail(await this.change(orderId, 'CANCELLED', null, note, false), 'payment_failed'); } catch (e) { this.log.warn((e as Error).message); }
+    try { await this.sendOrderEmail(await this.change(orderId, 'CANCELLED', null, note, false, { onlyUnpaid: true }), 'payment_failed'); } catch (e) { this.log.warn((e as Error).message); }
   }
 
   private async afterStockChange(productIds: (string | null)[]) {
@@ -267,7 +284,7 @@ export class OrdersService implements OnModuleInit {
     const release = closing && !order.stockReleased;
     const endsUnpaid = closing && isUnpaidOnline(order);
     const paid = order.paymentMethod === 'cod' && (to === 'DELIVERED' || to === 'PARTIAL_DELIVERY');
-    const r = await tx.order.updateMany({ where: { id: orderId, status: order.status, stockReleased: order.stockReleased }, data: { status: to, ...(release ? { stockReleased: true } : {}), ...(closing ? { cancelledAt: new Date() } : {}), ...(endsUnpaid ? { paymentStatus: 'FAILED' } : {}), ...(paid ? { paymentStatus: 'PAID' } : {}), ...extra } });
+    const r = await tx.order.updateMany({ where: { id: orderId, status: order.status, paymentStatus: order.paymentStatus, stockReleased: order.stockReleased }, data: { status: to, ...(release ? { stockReleased: true } : {}), ...(closing ? { cancelledAt: new Date() } : {}), ...(endsUnpaid ? { paymentStatus: 'FAILED' } : {}), ...(paid ? { paymentStatus: 'PAID' } : {}), ...extra } });
     if (!r.count) throw new ConflictException('The order was changed by someone else. Reload and try again.');
     const outcome = this.customers.orderOutcome(to);
     if (outcome) await this.customers.record(tx, order.userId, outcome, kept ?? order.grandTotal);
@@ -291,15 +308,18 @@ export class OrdersService implements OnModuleInit {
     return release;
   }
 
-  /** Every status change goes through here. Confirm has its own checks and stock work, so it is routed to confirm(). */
+  /** Single and bulk staff actions share this gate. Pathao (no staff actor) settles from its own events. */
   async transition(orderId: string, to: OrderStatus, actorId: string | null, note?: string, notify = true) {
+    if (actorId !== null && to === 'REJECTED') throw fieldError('reason', 'Use Reject order and choose a listed reason');
+    if (actorId !== null && OUTCOME_STATUSES.includes(to)) throw new BadRequestException('Use the delivery outcome form to record kept items and cash collected');
     if (to === 'CONFIRMED') return this.confirm(orderId, actorId, { note }, notify);
     return this.change(orderId, to, actorId, note, notify);
   }
 
-  private async change(orderId: string, to: OrderStatus, actorId: string | null, note: string | undefined, notify: boolean, extra: Prisma.OrderUncheckedUpdateManyInput = {}) {
+  private async change(orderId: string, to: OrderStatus, actorId: string | null, note: string | undefined, notify: boolean, { onlyUnpaid, ...extra }: { onlyUnpaid?: boolean; rejectReason?: string } = {}) {
     const order = await this.db.order.findUnique({ where: { id: orderId }, include: orderInclude });
     if (!order) throw new NotFoundException('Order not found');
+    if (onlyUnpaid && !isUnpaidOnline(order)) throw new ConflictException('The order is no longer awaiting payment');
     this.assertMove(order, to);
     const release = await this.db.$transaction((tx) => this.move(tx, order, to, actorId, note, extra));
     if (release) await this.afterStockChange(order.items.map((i) => i.productId));
@@ -327,6 +347,8 @@ export class OrdersService implements OnModuleInit {
    * recorded for what they kept. Final: a second outcome is refused here; a Manager uses `changeOutcomeIn`. Call `notifyOutcome` after it commits.
    */
   async recordOutcomeIn(tx: Tx, orderId: string, input: DeliveryOutcomeInput, actorId: string) {
+    // Serialize with Advance verification before reading the cash due.
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR NO KEY UPDATE`);
     const order = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
     if (!order) throw new NotFoundException('Order not found');
     if (OUTCOME_STATUSES.includes(order.status)) throw new BadRequestException('The outcome of this order is already set. Only a Manager can change it.');
@@ -340,17 +362,30 @@ export class OrdersService implements OnModuleInit {
 
   /**
    * A Manager corrects an outcome that was already set, with a note. The Customer's old outcome is taken back and the new one counted, so nothing is
-   * counted twice. Refused with a 400 when it would leave a line with more Missing goods recorded than it now has refused.
+   * counted twice. A correction cannot undo goods already received or recorded missing.
    */
   async changeOutcomeIn(tx: Tx, orderId: string, input: DeliveryOutcomeInput, actorId: string, note: string) {
-    const order = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR NO KEY UPDATE`);
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM "OrderItem" WHERE "orderId" = ${orderId} ORDER BY id FOR UPDATE`);
+    const order = await tx.order.findUnique({ where: { id: orderId }, include: { ...orderInclude, items: { include: {
+      missingGoods: { select: { quantity: true } },
+      returnLines: { select: { open: true, quantity: true, fitQuantity: true, unfitQuantity: true, return: { select: { late: true } } } },
+    } } } });
     if (!order) throw new NotFoundException('Order not found');
     if (!OUTCOME_STATUSES.includes(order.status)) throw new BadRequestException(`Only an order with a delivery outcome can be changed (this one is ${order.status})`);
-    const s = settleOutcome(order, input);
-    for (const m of await tx.missingGoods.groupBy({ by: ['orderItemId'], where: { orderId }, _sum: { quantity: true } })) {
-      const item = order.items.find((i) => i.id === m.orderItemId);
-      const refused = item ? item.quantity - (s.kept.find((k) => k.itemId === item.id)?.keptQuantity ?? 0) : 0;
-      if (refused < (m._sum.quantity ?? 0)) throw fieldError('lines', `${item?.productName ?? 'A line'} has ${m._sum.quantity} Missing goods recorded, more than the ${refused} now refused`);
+    // A previous COD outcome marked this order paid; it was not prepaid.
+    const s = settleOutcome(order.paymentMethod === 'cod' ? { ...order, paymentStatus: 'UNPAID' } : order, input);
+    for (const [n, item] of order.items.entries()) {
+      const refused = item.quantity - s.kept[n].keptQuantity;
+      const missing = item.missingGoods.reduce((sum, m) => sum + m.quantity, 0);
+      if (refused < missing) throw fieldError('lines', `${item.productName} has ${missing} Missing goods recorded, more than the ${refused} now refused`);
+      let received = 0;
+      for (const line of item.returnLines) {
+        const units = line.open ? line.quantity : (line.fitQuantity ?? 0) + (line.unfitQuantity ?? 0);
+        if (line.return.late && units) throw fieldError('lines', 'The outcome cannot be changed after a late return');
+        received += units;
+      }
+      if (refused < missing + received) throw fieldError('lines', `${item.productName} has ${received} units returned and ${missing} missing, more than the ${refused} now refused`);
     }
     const was = order.status; const to = s.status; const cod = order.paymentMethod === 'cod'; const paid = cod && to !== 'RETURNED';
     const r = await tx.order.updateMany({ where: { id: orderId, status: was, outcomeAt: order.outcomeAt }, data: { status: to, outcomeAt: new Date(), outcomeTotal: s.total, cashCollected: s.cashCollected, ...(cod ? { paymentStatus: paid ? 'PAID' : 'UNPAID' } : {}) } });
@@ -418,6 +453,28 @@ export class OrdersService implements OnModuleInit {
     return this.change(orderId, 'CANCELLED', actorId, b.note ? `${b.reason}: ${b.note}` : b.reason, true);
   }
 
+  private async confirmCharge(tx: Tx, order: Pick<OrderRow, 'id' | 'paymentMethod' | 'couponCode'>, location: { policeStationId: string; districtId?: string; divisionId?: string }, net: number) {
+    const { policeStationId, districtId, divisionId } = location;
+    const station = await tx.policeStation.findFirst({ where: { id: policeStationId, isActive: true, districtId, district: { divisionId } }, select: { district: { select: { name: true } } } });
+    if (!station) throw fieldError('shippingAddress.policeStationId', 'Choose an active Police station in the selected division and district');
+    const free = order.couponCode && await tx.couponUsage.findFirst({ where: { orderId: order.id, coupon: { type: 'FREE_SHIPPING' } }, select: { id: true } });
+    const { charge } = await delivery(tx, { district: null, policeStationId }, net, !!free);
+    if (!charge) throw fieldError('shippingAddress.policeStationId', 'Delivery is not available for this Police station');
+    if (order.paymentMethod === 'cod' && !charge.codAllowed) throw fieldError('shippingAddress.policeStationId', 'Cash on delivery is not available for this delivery zone');
+    return { district: station.district.name, zoneName: charge.zoneName, deliveryCharge: fromMinor(charge.costMinor) };
+  }
+
+  async previewDelivery(id: string, q: { policeStationId: string; districtId: string; divisionId: string; subtotal: string }) {
+    const order = await this.db.order.findUnique({ where: { id }, select: { id: true, paymentMethod: true, couponCode: true } });
+    if (!order) throw new NotFoundException('Order not found');
+    const [quote, suggestedPartner, partners] = await Promise.all([
+      this.confirmCharge(this.db, order, q, toMinor(q.subtotal)),
+      partnerForStation(this.db, q.policeStationId),
+      this.db.deliveryPartner.findMany({ where: assignablePartner, select: { id: true, name: true, kind: true }, orderBy: { name: 'asc' } }),
+    ]);
+    return { ...quote, suggestedPartner, partners };
+  }
+
   /**
    * Confirms a Pending order (an online one only once it is paid). In one transaction, under the order row lock and the
    * variants' stock locks: applies the edits (each logged old -> new), refuses when any line is short (changing nothing),
@@ -446,7 +503,8 @@ export class OrdersService implements OnModuleInit {
       const short: { itemId: string; variantId: string; sku: string | null; needed: number; available: number; message: string }[] = [];
       for (const [variantId, n] of variants) {
         const i = inv.get(variantId); const h = held.get(variantId) ?? 0;
-        if (!i?.trackInventory || i.allowBackorder || n <= h) continue;
+        // A backorder can be placed, but Confirm promises the entire quantity for packing.
+        if (!i?.trackInventory || n <= h) continue;
         const { shortage } = await this.stock.allocate(tx, variantId, n - h);
         if (shortage <= 0) continue;
         const item = lines.find((l) => l.item.variantId === variantId)!.item;
@@ -458,9 +516,17 @@ export class OrdersService implements OnModuleInit {
       const lineMinor = lines.map((l) => (l.quantity === l.item.quantity ? money(l.item.lineTotal) : money(l.item.unitPrice) * l.quantity));
       const subtotal = lineMinor.reduce((s, n) => s + n, 0);
       const discount = input.discount === undefined ? money(order.discountTotal) : toMinor(input.discount);
-      const shipping = input.deliveryCharge === undefined ? money(order.shippingTotal) : toMinor(input.deliveryCharge);
       if (discount > subtotal) throw fieldError('discount', 'The discount cannot be more than the items total');
-      const total = subtotal - discount + shipping + money(order.packagingTotal) + money(order.taxTotal);
+      const address = order.addresses.find((a) => a.type === 'SHIPPING');
+      const edit = input.shippingAddress;
+      if (edit && !address) throw fieldError('shippingAddress', 'This order has no shipping address');
+      const discountedSubtotal = subtotal - discount;
+      // Preserve the checkout/manual charge when neither the destination nor the discounted amount changed.
+      const location = edit ?? (address?.policeStationId && discountedSubtotal !== money(order.subtotal) - money(order.discountTotal) ? { policeStationId: address.policeStationId } : null);
+      const quote = location ? await this.confirmCharge(tx, order, location, discountedSubtotal) : null;
+      const shipping = toMinor(input.deliveryCharge ?? quote?.deliveryCharge ?? order.shippingTotal);
+      await assertAssignable(tx, input.packingPartnerId, null);
+      const total = discountedSubtotal + shipping + money(order.packagingTotal) + money(order.taxTotal);
       if (total !== money(order.grandTotal) && order.paymentStatus === 'PAID') throw fieldError('items', "A paid order's total cannot be changed");
       const day = input.deliveryDate ?? dhakaDay(1);
       if (day < dhakaDay()) throw fieldError('deliveryDate', 'The delivery date cannot be in the past');
@@ -469,9 +535,28 @@ export class OrdersService implements OnModuleInit {
       for (const [n, l] of lines.entries()) {
         if (l.quantity === l.item.quantity) continue;
         await tx.orderItem.update({ where: { id: l.item.id }, data: { quantity: l.quantity, lineTotal: fromMinor(lineMinor[n]) } });
+        if (l.item.productId) await tx.product.updateMany({ where: { id: l.item.productId }, data: { salesCount: { increment: l.quantity - l.item.quantity } } });
         await log('quantity', String(l.item.quantity), String(l.quantity), { itemId: l.item.id, note: `${l.item.productName}${l.item.variantName ? ` (${l.item.variantName})` : ''}` });
       }
       if (discount !== money(order.discountTotal)) await log('discount', order.discountTotal.toFixed(2), fromMinor(discount));
+      if (edit && address && quote) {
+        const updated = await tx.orderAddress.update({ where: { id: address.id }, data: {
+          fullName: edit.fullName, phone: edit.phone ? normalizeBdPhone(edit.phone) : undefined, line1: edit.line1,
+          line2: edit.line2 === '' ? null : edit.line2, area: edit.area === '' ? null : edit.area,
+          city: edit.city === '' ? null : edit.city, postcode: edit.postcode === '' ? null : edit.postcode,
+          district: quote.district, policeStationId: edit.policeStationId,
+        } });
+        const fields = [
+          ['fullName', 'Recipient'], ['phone', 'Phone'], ['line1', 'Line 1'], ['line2', 'Line 2'],
+          ['area', 'Area'], ['city', 'City'], ['district', 'District'], ['postcode', 'Postcode'],
+        ] as const;
+        const snapshot = (a: typeof updated) => fields.map(([key, label]) => `${label}: ${a[key] === null ? '—' : JSON.stringify(a[key])}`).join(', ');
+        const before = snapshot(address); const after = snapshot(updated);
+        if (before !== after) await log('shippingAddress', before, after);
+        if (address.policeStationId !== updated.policeStationId) await log('policeStationId', address.policeStationId, edit.policeStationId);
+      }
+      if (quote && quote.zoneName !== order.shippingMethodName) await log('shippingMethodName', order.shippingMethodName, quote.zoneName);
+      if (input.packingPartnerId && input.packingPartnerId !== order.packingPartnerId) await log('packingPartnerId', order.packingPartnerId, input.packingPartnerId);
       if (shipping !== money(order.shippingTotal)) await log('deliveryCharge', order.shippingTotal.toFixed(2), fromMinor(shipping));
       await log('deliveryDate', order.deliveryDate?.toISOString().slice(0, 10) ?? null, day);
       if (total !== money(order.grandTotal)) await tx.payment.updateMany({ where: { orderId, status: { in: ['UNPAID', 'PENDING'] } }, data: { amount: fromMinor(total) } });
@@ -501,13 +586,16 @@ export class OrdersService implements OnModuleInit {
         await tx.orderItem.update({ where: { id: l.item.id }, data: got ? { batchId: first, unitCost: fromMinor(Math.round(cost / got)) } : { batchId: null, unitCost: null } });
       }
 
+      // Reduce the automatic Discount first. Even at zero, a confirmed order still counts as a coupon use.
+      const auto = order.autoDiscountTotal ? money(order.autoDiscountTotal) : 0;
+      const coupon = order.couponCode ? money(order.discountTotal) - auto : 0;
+      const autoKept = Math.min(auto, Math.max(0, discount - coupon));
+      const autoEdit = autoKept === auto ? {} : { autoDiscountTotal: autoKept ? fromMinor(autoKept) : null, autoDiscountName: autoKept ? order.autoDiscountName : null };
+      if (discount < coupon) await tx.couponUsage.update({ where: { orderId }, data: { discount: fromMinor(discount) } });
+
       // Last, because the counter row stays locked until this transaction ends: numbers are gapless and a rollback gives its number back.
       const [{ value: invoiceNumber }] = await tx.$queryRaw<{ value: number }[]>(Prisma.sql`INSERT INTO "Counter" ("key", "value") VALUES ('invoice', 1) ON CONFLICT ("key") DO UPDATE SET "value" = "Counter"."value" + 1 RETURNING "value"`);
-      // The automatic Discount is part of the discount staff may replace: it shrinks to fit a lower one (and is dropped at 0), so the coupon share `discountTotal - autoDiscountTotal` never goes negative.
-      const auto = order.autoDiscountTotal ? money(order.autoDiscountTotal) : 0;
-      const autoKept = Math.min(auto, discount);
-      const autoEdit = autoKept === auto ? {} : { autoDiscountTotal: autoKept ? fromMinor(autoKept) : null, autoDiscountName: autoKept ? order.autoDiscountName : null };
-      await this.move(tx, order, 'CONFIRMED', actorId, input.note, { subtotal: fromMinor(subtotal), discountTotal: fromMinor(discount), ...autoEdit, shippingTotal: fromMinor(shipping), grandTotal: fromMinor(total), invoiceNumber, deliveryDate: new Date(`${day}T00:00:00.000Z`), confirmedAt: new Date(), targetCreditId: order.createdById ?? actorId });
+      await this.move(tx, order, 'CONFIRMED', actorId, input.note, { subtotal: fromMinor(subtotal), discountTotal: fromMinor(discount), ...autoEdit, shippingTotal: fromMinor(shipping), shippingMethodName: quote?.zoneName, packingPartnerId: input.packingPartnerId, grandTotal: fromMinor(total), invoiceNumber, deliveryDate: new Date(`${day}T00:00:00.000Z`), confirmedAt: new Date(), targetCreditId: order.createdById ?? actorId });
       return order.items.map((i) => i.productId);
     }, { timeout: 30_000 });
 
@@ -519,7 +607,7 @@ export class OrdersService implements OnModuleInit {
 
   async expireUnpaid() {
     const stale = await this.db.order.findMany({ where: { status: 'PENDING', paymentMethod: { not: 'cod' }, paymentStatus: { not: 'PAID' }, placedAt: { lt: new Date(Date.now() - PAYMENT_WINDOW_MIN * 60_000) } }, select: { id: true } });
-    for (const o of stale) await this.change(o.id, 'CANCELLED', null, 'Payment window expired', true).catch((e: Error) => this.log.warn(e.message));
+    for (const o of stale) await this.change(o.id, 'CANCELLED', null, paymentCancellation.expired, true, { onlyUnpaid: true }).catch((e: Error) => this.log.warn(e.message));
   }
 
   private async sendOrderEmail(o: OrderRow, event: string) {
@@ -560,6 +648,6 @@ export class OrdersService implements OnModuleInit {
     if (!o) throw new NotFoundException();
     if (o.status !== 'PENDING' || o.paymentStatus === 'PAID') throw new ForbiddenException('This order can no longer be cancelled online');
     const unpaid = isUnpaidOnline(o);
-    return orderDto(await this.transition(o.id, unpaid ? 'CANCELLED' : 'REJECTED', userId, 'Cancelled by customer', unpaid));
+    return orderDto(await this.change(o.id, unpaid ? 'CANCELLED' : 'REJECTED', userId, 'Cancelled by customer', unpaid, { onlyUnpaid: unpaid }));
   }
 }

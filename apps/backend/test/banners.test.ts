@@ -111,6 +111,15 @@ describe('served banners', () => {
 
 describe('admin banners', () => {
   const body = (o: Record<string, unknown> = {}) => ({ imageUrl: image, title: uniq('Ban '), placement: 'POPUP', ...o });
+  it('serves optional mobile artwork and clears it without changing the main image', async () => {
+    const data = body({ mobileImageUrl: '/media/content/mobile.webp' });
+    const { id } = (await admin.post('/admin/banners').send(data).expect(201)).body;
+    const popup = async () => (await t.client().get('/banners?placement=POPUP').expect(200)).body.find((b: { id: string }) => b.id === id);
+    expect(await popup()).toMatchObject({ imageUrl: image, mobileImageUrl: '/media/content/mobile.webp' });
+    await admin.put(`/admin/banners/${id}`).send({ ...data, mobileImageUrl: null }).expect(200);
+    expect(await popup()).toMatchObject({ imageUrl: image, mobileImageUrl: null });
+  });
+
   it('saves a link type and value per type, accepts POPUP, and lists the click count', async () => {
     const p = (await admin.post('/admin/products').send(productBody()).expect(201)).body;
     const a = (await admin.post('/admin/banners').send(body({ linkType: 'PRODUCT', linkValue: p.id })).expect(201)).body; expect(a).toMatchObject({ placement: 'POPUP', linkType: 'PRODUCT', linkValue: p.id, clickCount: 0 });
@@ -139,7 +148,7 @@ describe('admin banners', () => {
     const x = (await admin.post('/admin/banners').send(body()).expect(201)).body;
     const call = (c: TestClient) => [c.get('/admin/banners'), c.post('/admin/banners').send(body()), c.put(`/admin/banners/${x.id}`).send(body()), c.delete(`/admin/banners/${x.id}`)];
     for (const r of call(t.client())) expect((await r).status).toBe(401);
-    const email = `${uniq('s')}@test.local`; await admin.post('/admin/staff').send({ name: 'Order Person', email, password: 'Password1', roles: ['ORDER_TEAM'] }).expect(201);
+    const email = `${uniq('s')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Order Person', email, password: 'Password1', roles: ['ORDER_TEAM'] }).expect(201);
     const s = t.client(); await s.post('/auth/login').send({ email, password: 'Password1' }).expect(200);
     for (const r of call(s)) expect((await r).status).toBe(403);
     expect(await t.db.banner.count({ where: { id: x.id } })).toBe(1);

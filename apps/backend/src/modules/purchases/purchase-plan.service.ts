@@ -111,11 +111,11 @@ export class PurchasePlanService {
    * Called inside the Purchase's transaction: the plan lines it bought become done, and each Product request behind them that is still
    * New or In progress moves to Resolved with a note naming the Purchase. A line bought or removed in the meantime fails the whole save.
    */
-  async settle(tx: Tx, ids: string[], purchase: { id: string; label: string }, actorId: string) {
+  async settle(tx: Tx, ids: string[], purchase: { id: string; label: string; variantIds: string[] }, actorId: string) {
     const lineIds = [...new Set(ids)];
     if (!lineIds.length) return;
-    const done = await tx.purchasePlanLine.updateMany({ where: { id: { in: lineIds }, status: 'OPEN' }, data: { status: 'DONE', purchaseId: purchase.id } });
-    if (done.count !== lineIds.length) throw fieldError('planLineIds', 'A plan line was already bought or removed. Reload the plan and try again.');
+    const done = await tx.purchasePlanLine.updateMany({ where: { id: { in: lineIds }, status: 'OPEN', variantId: { in: purchase.variantIds } }, data: { status: 'DONE', purchaseId: purchase.id } });
+    if (done.count !== lineIds.length) throw fieldError('planLineIds', 'A plan line was bought, removed or does not match the invoice. Reload the plan and try again.');
     const linked = await tx.purchasePlanLine.findMany({ where: { id: { in: lineIds }, productRequestId: { not: null } }, select: { productRequestId: true } });
     const open = await tx.productRequest.findMany({ where: { id: { in: linked.map((l) => l.productRequestId!) }, status: { in: [...OPEN_REQUEST] } }, select: { id: true, status: true } });
     for (const r of open) {

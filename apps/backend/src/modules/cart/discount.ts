@@ -1,8 +1,14 @@
-import { percentOf, toMinor } from '@roopelle/shared';
+import { toMinor } from '@roopelle/shared';
 import type { Tx } from '../../infra/prisma.service.js';
 
 export interface DiscountRule { name: string; minSubtotal: { toString(): string }; type: 'PERCENT' | 'FIXED'; value: { toString(): string }; maxDiscount: { toString(): string } | null }
 export interface DiscountResult { name: string; amountMinor: number }
+
+/** Decimal(12,2) in poisha times basis points can exceed Number's safe integer range. */
+export function percentDiscount(baseMinor: number, percent: DiscountRule['value']): number {
+  const basisPoints = toMinor(percent);
+  return Number((BigInt(baseMinor) * BigInt(basisPoints) + 5_000n) / 10_000n);
+}
 
 /**
  * The one automatic Discount for an items total: of the active rules whose minimum the total reaches (equal counts), the one giving the
@@ -12,7 +18,7 @@ export function pickDiscount(rules: DiscountRule[], subtotalMinor: number): Disc
   const best = rules
     .filter((r) => subtotalMinor >= toMinor(r.minSubtotal))
     .map((r) => {
-      const raw = r.type === 'PERCENT' ? percentOf(subtotalMinor, Number(r.value)) : toMinor(r.value);
+      const raw = r.type === 'PERCENT' ? percentDiscount(subtotalMinor, r.value) : toMinor(r.value);
       const capped = r.type === 'PERCENT' && r.maxDiscount ? Math.min(raw, toMinor(r.maxDiscount)) : raw;
       return { name: r.name, min: toMinor(r.minSubtotal), amountMinor: Math.min(capped, subtotalMinor) };
     })

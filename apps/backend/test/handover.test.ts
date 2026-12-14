@@ -29,7 +29,7 @@ interface Page<T> { items: T[]; total: number; partner: { id: string } | null }
 const login = async (email: string) => { const c = t.client(); await c.post('/auth/login').send({ email, password }).expect(200); return c; };
 const staff = async (roles: string[]) => {
   const email = `${uniq('ho')}@test.local`;
-  const id: string = (await admin.post('/admin/staff').send({ name: 'Rafiq Hossain', email, password, roles }).expect(201)).body.id;
+  const id: string = (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Rafiq Hossain', email, password, roles }).expect(201)).body.id;
   return { id, c: await login(email) };
 };
 /** An in-house Delivery man: an Employee with the Role, set up as a Delivery partner with a phone for the SMS. */

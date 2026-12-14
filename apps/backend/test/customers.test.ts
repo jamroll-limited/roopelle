@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { CUSTOMER_TAG_DEFAULTS, PERMISSIONS as P } from '@roopelle/shared';
 import { afterAll, describe, expect, it } from 'vitest';
+import type { Order } from '../src/generated/prisma/client.js';
 import { MemorySmsDriver } from '../src/infra/sms.service.js';
 import { CustomersService } from '../src/modules/customers/customers.service.js';
 import { address, boot, dhakaStationId, productBody, uniq, type TestClient } from './helpers.js';
@@ -26,15 +27,25 @@ const buy = async (n: string, o: { name?: string; client?: TestClient; station?:
   const r = (await c.post('/checkout').send({ phone: n, shippingAddress: { ...address, phone: n, fullName: o.name ?? address.fullName, policeStationId: o.station ?? await dhakaStationId(t.db) }, paymentMethod: 'cod', acceptTerms: true }).expect(201)).body;
   return t.db.order.findFirstOrThrow({ where: { number: Number(r.orderNumber.slice(3)) } });
 };
-const FLOW = { deliver: ['CONFIRMED', 'PACKED', 'HANDED_OVER', 'DELIVERED'], return: ['CONFIRMED', 'PACKED', 'HANDED_OVER', 'RETURNED'], reject: ['REJECTED'], drop: ['CONFIRMED', 'CANCELLED'] };
-const finish = async <O extends { id: string }>(o: O, flow: keyof typeof FLOW) => { for (const status of FLOW[flow]) await (status === 'CANCELLED' ? admin.post(`/admin/orders/${o.id}/cancel`).send({ reason: 'Out of stock' }) : admin.patch(`/admin/orders/${o.id}/status`).send({ status, notifyCustomer: false })).expect(200); return o; };
-const place = async (n: string, flow: keyof typeof FLOW) => finish(await buy(n), flow);
+type Flow = 'deliver' | 'return' | 'reject' | 'drop';
+const finish = async (o: Order, flow: Flow) => {
+  if (flow === 'reject') {
+    await admin.post(`/admin/orders/${o.id}/reject`).send({ reason: 'Customer unreachable' }).expect(200);
+    return o;
+  }
+  const steps = flow === 'drop' ? ['CONFIRMED'] : ['CONFIRMED', 'PACKED', 'HANDED_OVER'];
+  for (const status of steps) await admin.patch(`/admin/orders/${o.id}/status`).send({ status, notifyCustomer: false }).expect(200);
+  if (flow === 'drop') await admin.post(`/admin/orders/${o.id}/cancel`).send({ reason: 'Out of stock' }).expect(200);
+  if (flow === 'deliver' || flow === 'return') await admin.post(`/admin/orders/${o.id}/outcome`).send(flow === 'deliver' ? { outcome: 'DELIVERED', cashCollected: String(o.grandTotal) } : { outcome: 'RETURNED', cashCollected: '0' }).expect(200);
+  return o;
+};
+const place = async (n: string, flow: Flow) => finish(await buy(n), flow);
 const customer = async (id: string) => (await admin.get(`/admin/customers/${id}`).expect(200)).body;
 const counts = (b: Record<string, unknown>) => ({ orders: b.ordersCount, delivered: b.deliveredCount, returned: b.returnedCount, rejected: b.rejectedCount, tag: b.tag, success: b.successRate, returnRate: b.returnRate });
 const setting = (k: string, value: unknown) => admin.put(`/admin/settings/customers.${k}`).send({ value });
 const staff = async (permissions: string[]) => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('T04_').toUpperCase(), permissions }).expect(201)).body;
-  const email = `${uniq('t04')}@test.local`; await admin.post('/admin/staff').send({ name: 'T04 Employee', email, password: 'Password123', roles: [role.name] }).expect(201);
+  const email = `${uniq('t04')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'T04 Employee', email, password: 'Password123', roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password: 'Password123' }).expect(200); return c;
 };
 
@@ -90,8 +101,11 @@ describe('Customers identified by phone', () => {
 
   it('registering with the phone of a guest Customer claims it with its orders, and the email is optional', async () => {
     const n = phone(); const o = await buy(n, { name: 'Guest Name' }); const c = t.client();
+    const listed = async () => (await admin.get(`/admin/customers?q=${n}`).expect(200)).body.items[0];
+    expect(await listed()).toMatchObject({ id: o.userId, registered: false, successRate: null, returnRate: 0 });
     const r = (await signUp(c, n, 201, { name: 'Real Name' })).body;
     expect(r).toMatchObject({ id: o.userId, email: null, name: 'Real Name' });
+    const row = await listed(); expect(row).toMatchObject({ id: r.id, email: null, registered: true }); expect(row).not.toHaveProperty('passwordHash');
     expect(await t.db.user.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ name: 'Real Name', phone: n, phoneKey: n, ordersCount: 1 });
     const u = await t.db.user.findUniqueOrThrow({ where: { id: r.id } }); expect(u.passwordHash).not.toBeNull(); expect(u.phoneVerifiedAt).not.toBeNull();
     expect((await c.get('/auth/me')).body.user).toMatchObject({ id: r.id, email: null });
@@ -158,6 +172,33 @@ describe('Customer counts, Success rate, return rate and tags', () => {
 });
 
 describe('Customers list and detail for the order team', () => {
+  it('sorts filtered Customers across page boundaries by each rate, with stable ties and missing denominators last', async () => {
+    const p = letters();
+    const seed = [
+      { id: 'a', ordersCount: 4, deliveredCount: 1, returnedCount: 1, rejectedCount: 2 },
+      { id: 'b', ordersCount: 3, deliveredCount: 2, returnedCount: 1 },
+      { id: 'c', ordersCount: 2, deliveredCount: 0, returnedCount: 2 },
+      { id: 'd', ordersCount: 0 },
+      { id: 'e', ordersCount: 2, rejectedCount: 2 },
+      { id: 'f', ordersCount: 2, deliveredCount: 1, returnedCount: 1 },
+    ];
+    await t.db.user.createMany({ data: seed.map((u) => ({ ...u, id: p + u.id, name: p + u.id })) });
+    await t.db.user.create({ data: { name: p, status: 'DISABLED', ordersCount: 1, deliveredCount: 1 } });
+    const list = async (sort: string, dir: string) => {
+      const ids: string[] = [];
+      for (const page of [1, 2, 3]) {
+        const result = (await admin.get(`/admin/customers?q=${p}&status=ACTIVE&sort=${sort}&dir=${dir}&perPage=2&page=${page}`).expect(200)).body;
+        expect(result).toMatchObject({ total: 6, totalPages: 3, page });
+        ids.push(...result.items.map((r: { id: string }) => r.id.slice(p.length)));
+      }
+      return ids.join('');
+    };
+    expect(await list('successRate', 'asc')).toBe('cafbde'); expect(await list('successRate', 'desc')).toBe('bafcde');
+    expect(await list('returnRate', 'asc')).toBe('eabfcd'); expect(await list('returnRate', 'desc')).toBe('cfbaed');
+    const rows = (await admin.get(`/admin/customers?q=${p}d`).expect(200)).body.items;
+    expect(rows).toContainEqual(expect.objectContaining({ id: `${p}d`, successRate: null, returnRate: null, registered: false, policeStation: null, district: null }));
+  });
+
   it('sorts by every count column and filters by tag, Police station, district and division', async () => {
     const p = letters();
     const seed = [
@@ -193,6 +234,14 @@ describe('Customers list and detail for the order team', () => {
     expect([await by('tag=RISKY'), await by('tag=REGULAR'), await by('tag=LOYAL'), await by('tag=NEW'), await by('tag=nope')]).toEqual(['A', 'B', 'D', 'CG', 'ABCDG']);
     expect(await by(`tag=NEW&divisionId=${savar!.district.divisionId}`)).toBe('G');
     expect(g.userId).not.toBeNull();
+    const byArea = async (id: string) => (await admin.get(`/admin/customers?q=${p}&policeStationId=${id}&sort=successRate&dir=asc`).expect(200)).body.items;
+    expect(await byArea(savar!.id)).toEqual([expect.objectContaining({ id: made.A, policeStation: savar!.name, district: 'Dhaka' })]);
+    await saved(g.userId!, sylhet);
+    await buy(g.phone, { station: savar!.id });
+    const latest = expect.objectContaining({ id: g.userId, policeStation: savar!.name, district: 'Dhaka', registered: false });
+    expect(await byArea(sylhet.id)).toContainEqual(latest); // saved address
+    expect(await byArea(mirpur!.id)).toContainEqual(latest); // earlier shipment
+    expect(await byArea(savar!.id)).toContainEqual(latest);
     const none = (await admin.get('/admin/customers?q=admin@test.local').expect(200)).body; expect(none.total).toBe(0); // staff are not Customers
   });
 

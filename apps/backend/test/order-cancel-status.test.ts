@@ -30,7 +30,15 @@ const buy = async (variantId: string, o: { qty?: number; phone?: string; station
 };
 const online = (id: string) => t.db.order.update({ where: { id }, data: { paymentMethod: 'sslcommerz', paymentStatus: 'UNPAID' } });
 const num = (o: { number: number }) => `RP-${o.number}`;
-const to = async (id: string, ...s: string[]) => { for (const status of s) await admin.patch(`/admin/orders/${id}/status`).send({ status, notifyCustomer: false }).expect(200); };
+const to = async (id: string, ...steps: string[]) => {
+  for (const status of steps) {
+    if (status === 'REJECTED') await admin.post(`/admin/orders/${id}/reject`).send({ reason: 'Customer unreachable' }).expect(200);
+    else if (['DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'].includes(status)) {
+      const o = await t.db.order.findUniqueOrThrow({ where: { id }, include: { items: true } });
+      await admin.post(`/admin/orders/${id}/outcome`).send({ outcome: status, cashCollected: status === 'DELIVERED' ? String(o.grandTotal) : '0', lines: status === 'PARTIAL_DELIVERY' ? [{ itemId: o.items[0].id, keptQuantity: 1 }] : [] }).expect(200);
+    } else await admin.patch(`/admin/orders/${id}/status`).send({ status, notifyCustomer: false }).expect(200);
+  }
+};
 const confirm = (id: string, body: object = {}) => admin.post(`/admin/orders/${id}/confirm`).send(body);
 const cancel = (id: string, body: object = { reason: 'Out of stock' }, c: TestClient = admin) => c.post(`/admin/orders/${id}/cancel`).send(body);
 const status = async (id: string) => (await t.db.order.findUniqueOrThrow({ where: { id } })).status;
@@ -39,7 +47,7 @@ const ids = async (q: string) => ((await find(`${q}&perPage=100`)).items as { id
 const logs = (orderId: string) => t.db.orderLog.findMany({ where: { orderId }, orderBy: { createdAt: 'asc' } });
 const staff = async (permissions: string[]) => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('CUSTOM_').toUpperCase(), permissions }).expect(201)).body;
-  const email = `${uniq('stat')}@test.local`; await admin.post('/admin/staff').send({ name: 'Status Tester', email, password, roles: [role.name] }).expect(201);
+  const email = `${uniq('stat')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Status Tester', email, password, roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password }).expect(200);
   return c;
 };
@@ -48,6 +56,16 @@ const stem = () => String(randomInt(100000, 1000000));
 const phoneOf = (s: string, i: number) => `018${s}${String(i).padStart(2, '0')}`;
 
 describe('Cancel before Handover', () => {
+  it('keeps product sales in step with a quantity edit and reverses the edited count on cancellation', async () => {
+    const p = await make(); const o = await buy(vid(p), { qty: 2 });
+    const sales = async () => (await t.db.product.findUniqueOrThrow({ where: { id: p.id } })).salesCount;
+    expect(await sales()).toBe(2);
+    await confirm(o.id, { items: [{ itemId: o.items[0].id, quantity: 3 }] }).expect(200);
+    expect(await sales()).toBe(3);
+    await cancel(o.id).expect(200);
+    expect(await sales()).toBe(0);
+  });
+
   it('from Confirmed, gives every line back to the Batch it came from (not to whichever expires first), logs the reason and audits', async () => {
     const v = vid(await make({ stockQuantity: 0 }));
     const soon = await receive(v, 2, 'SOON', { expiresAt: day('2027-03-01'), unitCost: '10.00' });
@@ -91,7 +109,7 @@ describe('Cancel before Handover', () => {
     const v = vid(await make());
     const flows: [string, string[]][] = [['HANDED_OVER', ['CONFIRMED', 'PACKED', 'HANDED_OVER']], ['DELIVERED', ['CONFIRMED', 'PACKED', 'HANDED_OVER', 'DELIVERED']], ['PARTIAL_DELIVERY', ['CONFIRMED', 'PACKED', 'HANDED_OVER', 'PARTIAL_DELIVERY']], ['RETURNED', ['CONFIRMED', 'PACKED', 'HANDED_OVER', 'RETURNED']], ['PENDING', []], ['REJECTED', ['REJECTED']]];
     for (const [expected, steps] of flows) {
-      const o = await buy(v); await to(o.id, ...steps);
+      const o = await buy(v, { qty: expected === 'PARTIAL_DELIVERY' ? 2 : 1 }); await to(o.id, ...steps);
       const before = await onHand(v);
       const res = await cancel(o.id).expect(400);
       if (['HANDED_OVER', 'DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'].includes(expected)) expect(res.body.message).toMatch(/already handed over/);
@@ -121,12 +139,48 @@ describe('Cancel before Handover', () => {
   });
 });
 
+it('holds a backorder in Pending until stock covers every unit, then reverses the full sale on Cancel', async () => {
+  const v = vid(await make({ stockQuantity: 2, allowBackorder: true }));
+  const o = await buy(v, { qty: 3 });
+  await confirm(o.id).expect(409);
+  expect([await status(o.id), await onHand(v)]).toEqual(['PENDING', 2]);
+  await receive(v, 1, 'RESTOCK');
+  await confirm(o.id).expect(200);
+  expect(await onHand(v)).toBe(0);
+  await cancel(o.id).expect(200);
+  expect(await onHand(v)).toBe(3);
+});
+
+it('allows corrected COD cash after a Delivered outcome, but not more than the revised total', async () => {
+  const o = await buy(vid(await make()), { qty: 2 });
+  await to(o.id, 'CONFIRMED', 'PACKED', 'HANDED_OVER', 'DELIVERED');
+  const revise = (cashCollected: string) => admin.post(`/admin/orders/${o.id}/outcome/change`).send({ outcome: 'PARTIAL_DELIVERY', lines: [{ itemId: o.items[0].id, keptQuantity: 1 }], cashCollected, note: 'Customer kept one unit' });
+  await revise(String(o.grandTotal)).expect(400);
+  await revise('1').expect(200);
+  const corrected = await t.db.order.findUniqueOrThrow({ where: { id: o.id } });
+  expect(corrected.cashCollected?.toFixed(2)).toBe('1.00');
+  expect(corrected.status).toBe('PARTIAL_DELIVERY');
+});
+
 describe('an unpaid online order and the Pending queue', () => {
   const pay = (orderId: string) => t.db.payment.findFirstOrThrow({ where: { orderId } });
   beforeAll(() => { config.SSLCOMMERZ_STORE_ID = 'test'; config.SSLCOMMERZ_STORE_PASSWORD = 'test'; });
   afterAll(() => { config.SSLCOMMERZ_STORE_ID = undefined; config.SSLCOMMERZ_STORE_PASSWORD = undefined; vi.restoreAllMocks(); });
   const gateway = (orderId: string, body: Record<string, string>) => pay(orderId).then((p) => t.raw().post('/api/v1/payments/sslcommerz/ipn').type('form').send({ tran_id: p.id, ...body }).expect(200));
   const prepaid = async (v: string, o: Parameters<typeof buy>[1] = {}) => { const order = await buy(v, o); await online(order.id); await t.db.payment.updateMany({ where: { orderId: order.id }, data: { provider: 'sslcommerz', status: 'PENDING' } }); return order; };
+
+  it('flags a payment that validates after cancellation instead of announcing a new Pending order', async () => {
+    const o = await prepaid(vid(await make())); const p = await pay(o.id);
+    const validate = vi.spyOn(sslcommerz, 'validate').mockImplementationOnce(async () => {
+      await gateway(o.id, { status: 'FAILED' });
+      return { valid: true, amountMinor: Math.round(Number(p.amount) * 100), currency: p.currency, transactionId: p.id, raw: {} };
+    });
+    try { await gateway(o.id, { val_id: 'delayed', status: 'VALID' }); } finally { validate.mockRestore(); }
+    await gateway(o.id, { val_id: 'delayed', status: 'VALID' });
+    expect(await t.db.order.findUniqueOrThrow({ where: { id: o.id } })).toMatchObject({ status: 'CANCELLED', paymentStatus: 'PAID' });
+    expect(await t.db.orderNote.count({ where: { orderId: o.id, body: { contains: 'Refund or review required' } } })).toBe(1);
+    expect((await logs(o.id)).some((l) => l.note === 'Payment confirmed')).toBe(false);
+  });
 
   it('stays out of Pending, in Awaiting payment, and cannot be confirmed or cancelled by staff until paid', async () => {
     const v = vid(await make()); const s = stem(); const ph = phoneOf(s, 1);
@@ -200,6 +254,10 @@ describe('an unpaid online order and the Pending queue', () => {
     await t.register(c, { name: 'Cancel Buyer', email: `${uniq('cb')}@test.local`, password }); await t.register(other, { name: 'Other Buyer', email: `${uniq('ob')}@test.local`, password });
     const [unpaid, codOrder, paid, confirmed] = [await prepaid(v, { as: c }), await buy(v, { as: c }), await prepaid(v, { as: c }), await buy(v, { as: c })];
     await t.db.order.update({ where: { id: paid.id }, data: { paymentStatus: 'PAID' } }); await to(confirmed.id, 'CONFIRMED');
+    const account = (await c.get('/account/orders').expect(200)).body.find((o: { id: string }) => o.id === confirmed.id);
+    expect(account.items[0]).not.toHaveProperty('unitCost');
+    expect(account.items[0]).not.toHaveProperty('batchId');
+    expect(account).not.toHaveProperty('targetCreditId');
     const own = (o: { number: number }, as = c) => as.post(`/account/orders/${num(o)}/cancel`);
 
     await own(unpaid, other).expect(404);
@@ -326,15 +384,28 @@ describe('bulk status changes use the single-order rules', () => {
 
     r = await bulk([a.id, b.id, c.id], { status: 'PACKED' });
     expect([r.updated, r.failed.map((x) => x.order)]).toEqual([2, [num(c)]]);
+    await admin.patch(`/admin/orders/${d.id}/status`).send({ status: 'REJECTED' }).expect(400);
+    expect((await bulk([d.id], { status: 'REJECTED' })).updated).toBe(0);
+    expect(await status(d.id)).toBe('PENDING');
     r = await bulk([a.id, d.id, e.id], { status: 'REJECTED', reason: 'Customer unreachable' }); // Pending only
     expect([r.updated, r.failed.map((x) => x.order)]).toEqual([2, [num(a)]]);
     expect(await t.db.order.findUniqueOrThrow({ where: { id: d.id } })).toMatchObject({ status: 'REJECTED', rejectReason: 'Customer unreachable' });
     r = await bulk([d.id, a.id], { status: 'CONFIRMED' });
     expect(r.updated).toBe(0); // closed and already-confirmed orders do not move back
     r = await bulk([a.id, b.id], { status: 'HANDED_OVER' }); expect(r.updated).toBe(2);
-    r = await bulk([a.id, b.id], { status: 'DELIVERED' }); expect(r.updated).toBe(2);
-    r = await bulk([a.id, b.id], { status: 'RETURNED' }); expect([r.updated, r.failed]).toHaveLength(2);
-    expect(r.updated).toBe(0);
+    for (const outcome of ['DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED']) {
+      const res = await admin.patch(`/admin/orders/${a.id}/status`).send({ status: outcome }).expect(400);
+      expect(res.body.message).toMatch(/delivery outcome/i);
+      r = await bulk([a.id, b.id], { status: outcome });
+      expect(r).toEqual({ updated: 0, failed: [a, b].map((o) => ({ order: num(o), message: res.body.message })) });
+    }
+    for (const { id } of [a, b]) {
+      const untouched = (await admin.get(`/admin/orders/${id}`).expect(200)).body;
+      expect(untouched).toMatchObject({ status: 'HANDED_OVER', paymentStatus: 'UNPAID', outcomeAt: null, outcomeTotal: null, cashCollected: null, items: [{ keptQuantity: null }], payments: [{ status: 'UNPAID' }] });
+      expect(untouched.statusHistory.map((entry: { toStatus: string }) => entry.toStatus)).toEqual(['PENDING', 'CONFIRMED', 'PACKED', 'HANDED_OVER']);
+    }
+    const delivered = await admin.post(`/admin/orders/${a.id}/outcome`).send({ outcome: 'DELIVERED', cashCollected: String(a.grandTotal) }).expect(200);
+    expect(delivered.body.status).toBe('DELIVERED');
     await admin.post('/admin/orders/bulk').send({ ids: [a.id], status: 'SHIPPED' }).expect(400); // an old status is not a status any more
     await admin.post('/admin/orders/bulk').send({ ids: [a.id], status: 'AWAITING_PAYMENT' }).expect(400);
   });

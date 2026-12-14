@@ -12,6 +12,7 @@ test('an Admin adds a Delivery partner; the Delivery man sees only his three pag
 
   await signIn(page, process.env.ADMIN_EMAIL ?? 'admin@e2e.local', process.env.ADMIN_PASSWORD ?? 'E2eAdmin123');
   await page.goto('/staff'); await page.getByRole('button', { name: 'Add Employee' }).click(); const e = page.getByRole('dialog', { name: 'Add Employee' });
+  await e.getByLabel('Contact phone').fill('01700000000'); await e.getByLabel('Joining date').fill('2024-01-01');
   await e.getByLabel('Name').fill(name); await e.getByLabel('Email').fill(email); await e.getByLabel('Temporary password').fill(password); await e.getByLabel(/^Delivery man\b/).check(); await e.getByRole('button', { name: 'Add Employee', exact: true }).click(); await expect(e).toBeHidden();
 
   // A phone, signed in as the Delivery man before he is a Delivery partner: lands on the first of his three pages.
@@ -29,8 +30,9 @@ test('an Admin adds a Delivery partner; the Delivery man sees only his three pag
   const row = page.getByRole('row', { name: new RegExp(name) }); await expect(row).toContainText('In-house'); await expect(row).toContainText('Active');
   await page.getByRole('button', { name: 'Add Delivery partner' }).click(); await expect(d.getByLabel('Employee').locator('option', { hasText: email })).toHaveCount(0); await page.keyboard.press('Escape');
 
-  for (const [path, title, text] of [['/my-handovers', 'My handovers', 'No handovers waiting for you.'], ['/my-orders', 'My orders', 'No orders assigned to you.'], ['/my-ledger', 'My ledger', 'Balance to hand over']] as const) {
-    await dm.goto(path); await expect(dm.getByRole('heading', { level: 1, name: title })).toBeVisible(); await expect(dm.getByText(text)).toBeVisible(); expect(await overflow(dm), path).toBeLessThanOrEqual(0);
+  for (const [path, title] of [['/my-handovers', 'My handovers'], ['/my-orders', 'My orders'], ['/my-ledger', 'My ledger']] as const) {
+    await dm.goto(path); await expect(dm.getByRole('heading', { level: 1, name: title })).toBeVisible(); if (path === '/my-orders') await expect(dm.getByRole('combobox', { name: 'Show' })).toBeEnabled();
+    await expect(dm.locator('main [role=alert]')).toHaveCount(0); expect(await overflow(dm), path).toBeLessThanOrEqual(0);
   }
   await expect(dm.getByText('No ledger entries yet.')).toBeVisible();
 

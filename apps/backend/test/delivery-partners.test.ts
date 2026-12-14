@@ -22,7 +22,7 @@ afterAll(async () => {
 
 const employee = async (roles: string[], status?: 'DISABLED') => {
   const email = `${uniq('dp')}@test.local`;
-  const u = (await admin.post('/admin/staff').send({ name: 'Test Delivery Man', email, password, roles }).expect(201)).body;
+  const u = (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Test Delivery Man', email, password, roles }).expect(201)).body;
   if (status) await admin.put(`/admin/staff/${u.id}`).send({ roles, status }).expect(200);
   return { id: u.id as string, email };
 };

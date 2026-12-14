@@ -49,6 +49,7 @@ export class SuppliersController {
     // A Supplier's ledger starts with its opening balance, so one that carries a balance is deactivated, never deleted.
     if (toMinor(before.openingBalance) !== 0) throw new ConflictException('This supplier has an opening balance, so it cannot be deleted. Deactivate it instead.');
     if ((await this.db.purchase.count({ where: { supplierId: id } })) + (await this.db.supplierPayment.count({ where: { supplierId: id } }))) throw new ConflictException('This supplier has purchases or payments, so it cannot be deleted. Deactivate it instead.');
+    if (await this.db.purchaseIssue.count({ where: { supplierId: id } })) throw new ConflictException('This supplier has purchase issues. Deactivate it instead.');
     await this.db.supplier.delete({ where: { id } });
     await this.audit.log(req.user!.id, 'supplier.delete', 'Supplier', id, before, undefined, req.ip);
   }
@@ -56,4 +57,7 @@ export class SuppliersController {
   /** The Supplier's ledger, from its opening balance, Purchases and payments. Balance to pay is what is owed after every line. */
   @RequirePermission(P.LEDGER_VIEW) @Get('suppliers/:id/ledger')
   async ledger(@Param('id') id: string) { return this.purchases.ledger(await this.find(id)); }
+
+  @RequirePermission(P.LEDGER_VIEW) @Get('supplier-returns/:id')
+  supplierReturn(@Param('id') id: string) { return this.purchases.supplierReturn(id); }
 }

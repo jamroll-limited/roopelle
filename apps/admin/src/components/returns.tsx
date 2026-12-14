@@ -111,18 +111,24 @@ export function OrderReturns({ id, status, onDone }: { id: string; status: strin
   const r = useData<{ returns: ReturnDTO[]; room: ReturnRoomDTO }>(show ? `/admin/orders/${id}/returns` : null); const reasons = useData<{ reasons: string[] }>(show && can(P.RETURN_CREATE) ? '/admin/returns/reasons' : null);
   if (!show) return null;
   const d = r.data; const room = d?.room.lines.filter((l) => l.room > 0) ?? []; const waiting = !!d?.room.lines.some((l) => l.waiting);
+  const needsSplit = (l: ReturnRoomDTO['lines'][number]) => d?.room.status === 'PARTIAL_DELIVERY' && l.keptQuantity === null;
   return <section className="panel"><h2 className="mb-3 text-lg">Returns</h2><State {...r}>{d && <>
     {d.returns.length > 0 && <ul className="mb-4 grid gap-2">{d.returns.map((x) => <li key={x.id} className="rounded-2xl bg-tint p-3 text-sm"><b className="text-ink">{date(x.createdAt)}</b>{x.createdBy && ` by ${x.createdBy}`}{x.late && ' · late return'}{x.reason && ` · ${x.reason}`} · {x.status === 'OPEN' ? 'waiting for the check' : `checked by ${x.checkedBy ?? '—'}`}
       <ul>{x.lines.map((l) => <li key={l.id}>{name(l)}: {l.quantity} received{l.fit !== null && `, ${l.fit} fit, ${l.unfit} Unfit, ${l.missing} missing`}</li>)}</ul></li>)}</ul>}
     {can(P.RETURN_CREATE) && (d.room.allowed
       ? room.length
-        ? <Form key={room.map((l) => `${l.itemId}:${l.room}`).join()} submit="Record return" onSubmit={async (v) => {
-          const lines = room.map((l) => ({ orderItemId: l.itemId, quantity: Number(v[`q.${l.itemId}`] ?? 0) })).filter((l) => l.quantity > 0);
-          if (!lines.length) throw new Error('Enter how many units came back');
+        ? <Form key={room.map((l) => `${l.itemId}:${l.room}:${needsSplit(l)}`).join()} submit="Record return" onSubmit={async (v) => {
+          const lines = room.flatMap((l) => {
+            const value = v[`q.${l.itemId}`];
+            if (value === undefined) throw new Error(`Enter how many units of ${name(l)} came back`);
+            const quantity = Number(value);
+            return quantity > 0 || needsSplit(l) ? [{ orderItemId: l.itemId, quantity }] : [];
+          });
+          if (!lines.some((l) => l.quantity > 0)) throw new Error('At least one unit must have come back');
           await api(`/admin/orders/${id}/returns`, 'POST', { lines, reason: v.reason, ...(v.note && { note: v.note }) }); notify('Return recorded. Store checks it next.'); await r.reload(); onDone();
         }}>
           <p>Record the goods that came back to the store. Store then checks which are fit to sell again.</p>
-          {room.map((l) => <Field key={l.itemId} name={`q.${l.itemId}`} label={`${name(l)}: units that came back (up to ${l.room})`} type="number" min={0} max={l.room} step={1} inputMode="numeric" defaultValue={l.room} />)}
+          {room.map((l) => <Field key={l.itemId} name={`q.${l.itemId}`} label={`${name(l)}: units that came back (up to ${l.room})`} type="number" min={0} max={l.room} step={1} inputMode="numeric" defaultValue={needsSplit(l) ? '' : l.room} hint={needsSplit(l) ? 'Enter 0 only if the Customer kept every unit of this item.' : undefined} />)}
           <Field name="reason" label="Reason" as="select" defaultValue="" hint={reasons.data?.reasons.length === 0 ? 'No reasons are set. Add them in App settings.' : undefined}><option value="" disabled>Choose a reason</option>{reasons.data?.reasons.map((x) => <option key={x} value={x}>{x}</option>)}</Field>
           <Field name="note" label="Note" optional maxLength={500} />
         </Form>

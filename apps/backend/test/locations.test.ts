@@ -83,7 +83,7 @@ describe('locations: the Police station list', () => {
 
 describe('locations: who may change them', () => {
   it('only a role holding location.manage can read or change Police stations and Zones', async () => {
-    const email = `${uniq('mgr')}@test.local`; await admin.post('/admin/staff').send({ name: 'Floor Manager', email, password: 'Password1', roles: ['MANAGER'] }).expect(201);
+    const email = `${uniq('mgr')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Floor Manager', email, password: 'Password1', roles: ['MANAGER'] }).expect(201);
     const manager = t.client(); await manager.post('/auth/login').send({ email, password: 'Password1' }).expect(200);
     const customer = t.client(); await t.register(customer, { name: 'Just Customer', email: `${uniq('cu')}@test.local`, password: 'Password1' });
     const calls = [

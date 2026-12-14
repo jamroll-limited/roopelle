@@ -1,4 +1,4 @@
-import { PERMISSIONS as P, type PathaoPayoutIssueDTO, type PathaoPayoutResultDTO, type PathaoUnpaidDTO } from '@roopelle/shared';
+import { PERMISSIONS as P, type PathaoPayoutIssueDTO, type PathaoPayoutResultDTO, type PathaoUnpaidDTO, type ShipmentReportDTO } from '@roopelle/shared';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Order } from '../src/generated/prisma/client.js';
 import type { FakePathaoAdapter } from '../src/modules/pathao/fake-adapter.js';
@@ -38,13 +38,13 @@ const packed = async (o: PackedOptions = {}) => {
   await admin.post('/admin/orders/print').send({ ids: [order.id] }).expect(200);
   return order.id;
 };
-const booked = async (o: PackedOptions = {}): Promise<Booked> => {
-  const id = await packed(o);
+const bookPacked = async (id: string): Promise<Booked> => {
   const r = (await admin.post('/admin/pathao/book').send({ orderIds: [id] }).expect(200)).body.results[0] as { ok: boolean; consignmentId?: string };
   expect(r.ok).toBe(true);
   const order = await t.db.order.findUniqueOrThrow({ where: { id } });
   return { id, cid: r.consignmentId!, order, total: Number(order.grandTotal) };
 };
+const booked = async (o: PackedOptions = {}) => bookPacked(await packed(o));
 const hook = (b: Record<string, unknown>) => t.raw().post('/api/v1/webhooks/pathao').set('X-PATHAO-Signature', SECRET).send(b);
 const evt = (cid: string, event: string, at: string, extra: Record<string, unknown> = {}) => ({ consignment_id: cid, merchant_order_id: 'RP-0', event, updated_at: at, ...extra });
 
@@ -77,7 +77,7 @@ const unpaid = async (c: TestClient = admin) => (await c.get('/admin/pathao/payo
 const ledger = async () => (await admin.get(`/admin/delivery-men/${pathaoPartner.id}/ledger`).expect(200)).body as { balance: string; lines: { kind: string; amount: string; balance: string }[] };
 const staff = async (permissions: string[]) => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('PTP_').toUpperCase(), permissions }).expect(201)).body;
-  const email = `${uniq('ptp')}@test.local`; await admin.post('/admin/staff').send({ name: 'Payout Tester', email, password: 'Password123', roles: [role.name] }).expect(201);
+  const email = `${uniq('ptp')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Payout Tester', email, password: 'Password123', roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password: 'Password123' }).expect(200);
   return c;
 };
@@ -332,5 +332,98 @@ describe('Who may do what', () => {
       await c.post(`/admin/pathao/payouts/issues/${open.id}/resolve`).send({ note: 'x' }).expect(denied);
     }
     expect(await entries(a.id)).toEqual([]);
+  });
+});
+
+describe('Pathao shipments by delivery date', () => {
+  const route = '/admin/reports/pathao';
+  const from = '2021-06-11'; const to = '2021-06-12';
+  const report = async (q: Record<string, string> = {}) => (await admin.get(route).query({ from, to, ...q }).expect(200)).body as ShipmentReportDTO;
+
+  it('excludes booking attempts from the report and CSV until a retry has a Pathao ID', async () => {
+    const date = '2021-06-10'; const q = { from: date, to: date, day: date };
+    const [failed, timedOut, started] = [await packed(), await packed(), await packed()];
+    await t.db.order.updateMany({ where: { id: { in: [failed, timedOut, started] } }, data: { deliveryDate: day(date) } });
+    fake.failNext.push({ kind: 'error', message: 'Address refused' }, { kind: 'timeout' });
+    const attempt = await admin.post('/admin/pathao/book').send({ orderIds: [failed, timedOut] }).expect(200);
+    expect(attempt.body.results).toMatchObject([{ ok: false }, { ok: false }]);
+    await t.db.consignment.create({ data: { orderId: started, state: 'STARTED', amountToCollect: '100' } });
+    expect(await report(q)).toMatchObject({ rows: [], consignments: [] });
+    expect((await admin.get(`${route}/export.csv`).query(q).expect(200)).text.trimEnd().split('\r\n')).toHaveLength(1);
+    for (const status of ['FAILED', 'STARTED', 'TIMED_OUT']) {
+      await admin.get(route).query({ ...q, status }).expect(400);
+      await admin.get(`${route}/export.csv`).query({ ...q, status }).expect(400);
+    }
+
+    const retry = await bookPacked(failed);
+    expect(await report(q)).toMatchObject({
+      rows: [{ day: date, shipments: 1, unsettled: 1, cod: n2(retry.total), fees: null, payout: null, difference: null }],
+      consignments: [{ orderId: failed, consignmentId: retry.cid, status: 'BOOKED', fees: null, expectedNet: null, payout: null, difference: null }],
+    });
+    const csv = await admin.get(`${route}/export.csv`).query({ ...q, status: 'BOOKED' }).expect(200);
+    expect(csv.text.trimEnd().split('\r\n')).toHaveLength(2);
+    expect(csv.text).toContain(`${date},${retry.cid},RP-${retry.order.number},BOOKED,`);
+  });
+
+  it('counts only confirmed kept units on the dashboard after a partial shipment', async () => {
+    const units = async () => (await admin.get('/admin/dashboard/figures?refresh=1').expect(200)).body.month.orders.deliveredUnits;
+    const before = await units();
+    const partial = await deliver(await booked({ qty: 3 }), { collected_amount: '400' }, 'order.partial-delivery');
+    await t.db.order.update({ where: { id: partial.id }, data: { outcomeAt: new Date() } });
+    expect(await units()).toBe(before);
+    const item = await t.db.orderItem.findFirstOrThrow({ where: { orderId: partial.id } });
+    await admin.post(`/admin/orders/${partial.id}/returns`).send({ lines: [{ orderItemId: item.id, quantity: 2 }], reason: 'Other' }).expect(200);
+    expect(await units()).toBe(before + 1);
+  });
+
+  it('totals known fees, prefers posted fees and compares only reconciled payouts with expected net', async () => {
+    const paid = await deliveredOrder(); const unpaid = await deliveredOrder(); const missing = await deliver(await booked(), { total_fee: undefined });
+    const partial = await deliver(await booked({ qty: 2 }), { collected_amount: '400' }, 'order.partial-delivery');
+    const returned = await deliver(await booked(), { collected_amount: '0' }, 'order.returned');
+    await t.db.order.updateMany({ where: { id: { in: [paid.id, unpaid.id, missing.id, partial.id] } }, data: { deliveryDate: day(from) } });
+    await t.db.order.update({ where: { id: returned.id }, data: { deliveryDate: day(to) } });
+    const invoice = inv(); const missingInvoice = inv(); await paidHook(missing.cid, missingInvoice);
+    const delivered = { from, to, day: from, status: 'DELIVERED' };
+    const unposted = await report(delivered);
+    expect(unposted.rows).toMatchObject([{ shipments: 3, unsettled: 2, incomplete: 1, fees: '200.00', expectedNet: null, payout: null, difference: null }]);
+    expect(unposted.consignments.find((x) => x.consignmentId === paid.cid)).toMatchObject({ settlement: 'UNSETTLED', fees: '100.00', expectedNet: n2(paid.total - 100), payout: null, difference: null });
+    const unpostedCsv = await admin.get(`${route}/export.csv`).query(delivered).expect(200);
+    expect(unpostedCsv.text).toContain(`UNSETTLED,100.00,${n2(paid.total - 100)},,\r\n`);
+
+    const file = await sent(csv([row(invoice, paid.cid, paid.total, { charge: 72.25, payout: paid.total - 102.26 }), row(invoice, partial.cid, 400)]));
+    expect(file.matched).toBe(2);
+
+    const r = await report(); expect(r.consignments).toEqual([]);
+    expect(r.rows).toMatchObject([
+      { day: to, shipments: 1, reconciled: 0, unsettled: 1, incomplete: 0, returned: '1000.00', fees: '100.00', expectedNet: null, payout: null, difference: null },
+      { day: from, shipments: 4, reconciled: 1, unsettled: 1, incomplete: 2, cod: n2(paid.total + unpaid.total + missing.total + partial.total), collected: n2(paid.total + unpaid.total + missing.total + 400), fees: '302.25', expectedNet: n2(paid.total - 102.25), payout: n2(paid.total - 102.26), difference: '-0.01' },
+    ]);
+    const detail = await report({ day: from });
+    expect(detail.consignments).toHaveLength(4);
+    expect(detail.consignments.find((x) => x.consignmentId === paid.cid)).toMatchObject({ orderId: paid.id, orderNumber: `RP-${paid.order.number}`, settlement: 'RECONCILED', cod: n2(paid.total), returned: '0.00', fees: '102.25', expectedNet: n2(paid.total - 102.25), payout: n2(paid.total - 102.26), difference: '-0.01' });
+    expect(detail.consignments.find((x) => x.consignmentId === unpaid.cid)).toMatchObject({ settlement: 'UNSETTLED', fees: '100.00', expectedNet: n2(unpaid.total - 100), payout: null, difference: null });
+    expect(detail.consignments.find((x) => x.consignmentId === missing.cid)).toMatchObject({ settlement: 'INCOMPLETE', invoiceId: missingInvoice, fees: null, expectedNet: null, payout: null, difference: null });
+    expect(detail.consignments.find((x) => x.consignmentId === partial.cid)).toMatchObject({ settlement: 'INCOMPLETE', collected: '400.00', returned: null, fees: '100.00', expectedNet: null, payout: '300.00', difference: null });
+
+    const q = { from, to, day: from, status: 'PARTIAL_DELIVERY' };
+    const before = await admin.get(`${route}/export.csv`).query(q).expect(200);
+    expect(before.text.trimEnd().split('\r\n')).toHaveLength(2);
+    expect(before.text).toContain(`${from},${partial.cid},RP-${partial.order.number},PARTIAL_DELIVERY,`);
+    expect(before.text).toContain(`400.00,,${invoice},INCOMPLETE,100.00,,300.00,\r\n`);
+
+    // Return intake identifies the refused unit; the amount collected is not the expected amount.
+    const item = await t.db.orderItem.findFirstOrThrow({ where: { orderId: partial.id } });
+    await admin.post(`/admin/orders/${partial.id}/returns`).send({ lines: [{ orderItemId: item.id, quantity: 1 }], reason: 'Other' }).expect(200);
+    const known = await report(q);
+    expect(known.rows).toMatchObject([{ day: from, shipments: 1, reconciled: 1, incomplete: 0, returned: '1000.00', expectedNet: n2(partial.total - 1100), payout: '300.00', difference: n2(1400 - partial.total) }]);
+    expect(known.consignments).toMatchObject([{ consignmentId: partial.cid, status: 'PARTIAL_DELIVERY', settlement: 'RECONCILED', difference: n2(1400 - partial.total) }]);
+    const after = await admin.get(`${route}/export.csv`).query(q).expect(200);
+    expect(after.headers['content-disposition']).toContain(`pathao-shipments-${from}-to-${from}.csv`);
+    expect(after.text).toContain(`RECONCILED,100.00,${n2(partial.total - 1100)},300.00,${n2(1400 - partial.total)}\r\n`);
+    expect(await t.db.auditLog.count({ where: { action: 'report.export', after: { path: ['report'], equals: 'pathao' } } })).toBeGreaterThan(0);
+    expect((await report({ from: to })).rows).toMatchObject([{ day: to, shipments: 1 }]);
+    await admin.get(route).query({ status: 'unknown' }).expect(400);
+    await admin.get(route).query({ day: '2021-02-30' }).expect(400);
+    await admin.get(`${route}/export.csv`).query({ from: to, to: from }).expect(400);
   });
 });

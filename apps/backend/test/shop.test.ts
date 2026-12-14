@@ -50,7 +50,7 @@ describe('permissions', () => {
     await t.register(c, { name: 'Cust Omer', email: `${uniq('c')}@test.local`, password: 'Password1' });
     await c.get('/admin/orders').expect(403);
     const email = `${uniq('s')}@test.local`;
-    await admin.post('/admin/staff').send({ name: 'Order Person', email, password: 'Password1', roles: ['ORDER_TEAM'] }).expect(201);
+    await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Order Person', email, password: 'Password1', roles: ['ORDER_TEAM'] }).expect(201);
     const s = t.client(); await s.post('/auth/login').send({ email, password: 'Password1' }).expect(200);
     await s.get('/admin/orders').expect(200);
     await s.post('/admin/products').send(productBody()).expect(403);
@@ -59,7 +59,7 @@ describe('permissions', () => {
   it('hides cost price from roles without product.cost', async () => {
     const p = await make({}, { costPrice: '400' });
     const email = `${uniq('s')}@test.local`;
-    await admin.post('/admin/staff').send({ name: 'Support', email, password: 'Password1', roles: ['ORDER_TEAM'] });
+    await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Support', email, password: 'Password1', roles: ['ORDER_TEAM'] }).expect(201);
     const s = t.client(); await s.post('/auth/login').send({ email, password: 'Password1' });
     expect((await s.get(`/admin/products/${p.id}`).expect(200)).body.variants[0].costPrice).toBeNull();
     expect(JSON.stringify((await t.client().get(`/products/${p.slug}`)).body)).not.toContain('costPrice');
@@ -323,10 +323,12 @@ describe('checkout and orders', () => {
     expect((await t.db.inventory.findUnique({ where: { variantId: p.variants[0].id } }))!.quantity).toBe(5);
     await set(row.id, 'CONFIRMED').expect(400); // a cancelled order stays cancelled
     await add(c, p); const o2 = (await checkout(c)).body;
-    const id2 = (await t.db.order.findUniqueOrThrow({ where: { number: Number(o2.orderNumber.slice(3)) } })).id;
-    for (const s of ['CONFIRMED', 'PACKED', 'HANDED_OVER', 'DELIVERED']) await set(id2, s).expect(200);
+    const { id: id2, grandTotal } = await t.db.order.findUniqueOrThrow({ where: { number: Number(o2.orderNumber.slice(3)) } });
+    for (const s of ['CONFIRMED', 'PACKED', 'HANDED_OVER']) await set(id2, s).expect(200);
+    await admin.post(`/admin/orders/${id2}/outcome`).send({ outcome: 'DELIVERED', cashCollected: String(grandTotal) }).expect(200);
     expect((await t.db.order.findUniqueOrThrow({ where: { id: id2 } })).paymentStatus).toBe('PAID');
-    expect(await t.db.auditLog.count({ where: { entityId: id2, action: 'order.status' } })).toBe(4);
+    expect(await t.db.auditLog.count({ where: { entityId: id2, action: 'order.status' } })).toBe(3);
+    expect(await t.db.auditLog.count({ where: { entityId: id2, action: 'order.outcome' } })).toBe(1);
   });
   it('customers see only their own orders and addresses', async () => {
     const mk = async () => { const c = t.client(); await t.register(c, { name: 'Own Er', email: `${uniq('o')}@test.local`, password: 'Password1' }); return c; };

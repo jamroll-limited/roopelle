@@ -1,5 +1,5 @@
 import { Controller, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
-import { PERMISSIONS as P, returnCheckSchema, returnIntakeSchema, supplierReturnSchema, unfitWriteOffSchema } from '@roopelle/shared';
+import { dayText as day, PERMISSIONS as P, returnCheckSchema, returnIntakeSchema, supplierReturnSchema, unfitWriteOffSchema } from '@roopelle/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
@@ -9,7 +9,6 @@ import { pageQuery } from '../admin/admin-catalog.controller.js';
 import { ReturnsService } from './returns.service.js';
 import { UnfitService } from './unfit.service.js';
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => !Number.isNaN(Date.parse(v)));
 /** Unknown or malformed filter values are ignored, so an old or edited link still opens. `status=ALL` is the explicit "every status". */
 const filters = {
   status: z.enum(['OPEN', 'CHECKED', 'ALL']).transform((v) => (v === 'ALL' ? undefined : v)).optional().catch(undefined), partnerId: z.string().max(64).optional().catch(undefined), from: day.optional().catch(undefined), to: day.optional().catch(undefined),

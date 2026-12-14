@@ -57,7 +57,9 @@ export function HandoverDetail({ id }: { id: string }) {
   const scan = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault(); const code = input.current?.value.trim(); if (!code) return;
     input.current!.value = ''; // cleared first, so the next scan never lands after a refused one
-    void run(async () => { const res = await api<HandoverScanDTO>(`/admin/handovers/${id}/scan`, 'POST', { code }); const o = res.items[0]; setAdded(`${o.orderNumber} added`); setWarning(res.warning?.message ?? ''); setWarned((w) => ({ ...w, [o.orderId]: res.warning?.assignedPartner.name ?? '' })); });
+    void run(async () => { const res = await api<HandoverScanDTO>(`/admin/handovers/${id}/scan`, 'POST', { code }); const o = res.items.find((item) => item.invoiceNumber === Number(code));
+      if (!o) throw new Error('This parcel is no longer in the Handover.');
+      setAdded(`${o.orderNumber} added`); setWarning(res.warning?.message ?? ''); setWarned((w) => ({ ...w, [o.orderId]: res.warning?.assignedPartner.name ?? '' })); });
   };
   const cancel = async () => {
     if (!confirm('Cancel this Handover? The scanned parcels stay Packed and can go into another Handover.')) return;

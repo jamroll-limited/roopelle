@@ -1,8 +1,10 @@
 import { randomInt } from 'node:crypto';
 import { PERMISSIONS as P } from '@roopelle/shared';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { Prisma } from '../src/generated/prisma/client.js';
 import { pickDiscount } from '../src/modules/cart/discount.js';
-import { boot, dhakaStationId, address, productBody, uniq, type TestClient } from './helpers.js';
+import { partialTotal } from '../src/modules/orders/outcome.js';
+import { boot, checkoutAddress, dhakaStationId, productBody, uniq, type TestClient } from './helpers.js';
 
 const t = await boot(); const admin = await t.admin();
 // Discounts are global: every test removes its own so the other files' totals stay untouched.
@@ -20,8 +22,10 @@ const cart = async (qty = 1, district = 'Dhaka', price = '1000') => {
   return { c, p };
 };
 const read = async (c: TestClient) => (await c.get('/cart').expect(200)).body;
-const place = async (c: TestClient, district = 'Dhaka') => {
-  const o = (await c.post('/checkout').send({ email: 'buyer@test.local', phone: '01712345678', shippingAddress: { ...address, district, policeStationId: await dhakaStationId(t.db) }, paymentMethod: 'cod', acceptTerms: true }).expect(201)).body;
+const checkout = async (c: TestClient) => (await c.post('/checkout').send({ email: 'buyer@test.local', phone: '01712345678', shippingAddress: await checkoutAddress(t.db), paymentMethod: 'cod', acceptTerms: true }).expect(201)).body;
+const view = async (c: TestClient, receipt: { orderNumber: string; accessToken: string }) => (await c.get(`/orders/${receipt.orderNumber}`).query({ token: receipt.accessToken }).expect(200)).body;
+const place = async (c: TestClient) => {
+  const o = await checkout(c);
   return t.db.order.findFirstOrThrow({ where: { number: Number(o.orderNumber.slice(3)) } });
 };
 const r = (name: string, minSubtotal: string, type: 'PERCENT' | 'FIXED', value: string, maxDiscount: string | null = null) => ({ name, minSubtotal, type, value, maxDiscount });
@@ -42,6 +46,15 @@ describe('pickDiscount', () => {
     expect(pickDiscount([r('P', '0', 'PERCENT', '50', '900')], 100_000)?.amountMinor).toBe(50_000);
     expect(pickDiscount([r('F', '0', 'FIXED', '5000', '120')], 100_000)?.amountMinor).toBe(100_000);
   });
+  it('keeps the last poisha when a large partial delivery gets just under half a poisha of discount', () => {
+    const d = (value: string) => new Prisma.Decimal(value);
+    const order = {
+      paymentStatus: 'UNPAID', subtotal: d('9999999950.01'), discountTotal: d('9998999950.01'), grandTotal: d('1000000'),
+      shippingTotal: d('0'), packagingTotal: d('0'), taxTotal: d('0'),
+      items: [{ id: 'kept', quantity: 1, lineTotal: d('5000000025.01') }, { id: 'refused', quantity: 1, lineTotal: d('4999999925') }],
+    };
+    expect(partialTotal(order, new Map([['kept', 1], ['refused', 0]]))).toBe(50_000_001);
+  });
 });
 
 describe('automatic Discounts in the cart and at checkout', () => {
@@ -59,6 +72,20 @@ describe('automatic Discounts in the cart and at checkout', () => {
     const below = await read((await cart(1, 'Dhaka', '999')).c); expect([below.discount, below.discountTotal, below.grandTotal]).toEqual([null, '0.00', '1069.00']);
     await admin.put(`/admin/discounts/${d.id}`).send({ name: d.name, minSubtotal: '1000', type: 'FIXED', value: '100', isActive: false }).expect(200);
     expect((await read((await cart(1)).c)).discount).toBeNull();
+  });
+  it('rounds 1.13% of ৳50 half-up for both the automatic Discount and coupon through checkout', async () => {
+    const d = await rule({ type: 'PERCENT', value: '1.13' }); const code = uniq('T36C').toUpperCase();
+    await admin.post('/admin/coupons').send({ code, type: 'PERCENT', value: '1.13' }).expect(201);
+    const { c } = await cart(1, 'Dhaka', '50');
+    const both = (await c.post('/cart/coupon').send({ code }).expect(200)).body;
+    expect([both.discount.amount, both.coupon.discount, both.discountTotal, both.grandTotal]).toEqual(['0.57', '0.57', '1.14', '118.86']);
+    const receipt = await checkout(c);
+    expect(await view(c, receipt)).toMatchObject({ autoDiscountName: d.name, autoDiscountTotal: '0.57', couponCode: code, discountTotal: '1.14', grandTotal: '118.86' });
+  });
+  it('rounds down just below half a poisha even when the basis-point product exceeds the safe integer range', async () => {
+    const d = await rule({ type: 'PERCENT', value: '99.99' });
+    const { c } = await cart(1, 'Dhaka', '9999999950.01');
+    expect((await read(c)).discount).toEqual({ name: d.name, amount: '9998999950.01' });
   });
   it('caps a percentage at its maximum and a fixed amount at the items total', async () => {
     const pct = await rule({ type: 'PERCENT', value: '50', maxDiscount: '120' });
@@ -89,7 +116,24 @@ describe('automatic Discounts in the cart and at checkout', () => {
     await rule({ minSubtotal: '5000' }); const o = await place((await cart(1)).c);
     expect([o.autoDiscountName, o.autoDiscountTotal, o.discountTotal.toFixed(2)]).toEqual([null, null, '0.00']);
   });
-  it('Confirm keeps the Discount, and a lower staff discount shrinks it so the coupon share stays whole', async () => {
+  it.each([
+    { discount: '900', auto: '700', coupon: '200.00', grandTotal: '170' },
+    { discount: '100', auto: null, coupon: '100.00', grandTotal: '970' },
+    { discount: '0', auto: null, coupon: '0.00', grandTotal: '1070' },
+  ])('Confirm cuts the automatic Discount first at ৳$discount and preserves one coupon use', async ({ discount, auto, coupon, grandTotal }) => {
+    const d = await rule({ value: '800' }); const code = uniq('T36C').toUpperCase();
+    await admin.post('/admin/coupons').send({ code, type: 'FIXED', value: '500', usageLimit: 1 }).expect(201);
+    const { c, p } = await cart(); await c.post('/cart/coupon').send({ code }).expect(200);
+    const receipt = await checkout(c); const before = await view(c, receipt);
+    expect(before).toMatchObject({ autoDiscountTotal: '800', discountTotal: '1000', couponCode: code });
+    await admin.post(`/admin/orders/${before.id}/confirm`).send({ discount }).expect(200);
+    expect(await view(c, receipt)).toMatchObject({ status: 'CONFIRMED', autoDiscountName: auto ? d.name : null, autoDiscountTotal: auto, discountTotal: discount, couponCode: code, grandTotal });
+    expect((await t.db.couponUsage.findUniqueOrThrow({ where: { orderId: before.id } })).discount.toFixed(2)).toBe(coupon);
+    await c.post('/cart/items').send({ variantId: p.variants[0].id, quantity: 1 }).expect(201);
+    expect((await c.post('/cart/coupon').send({ code }).expect(400)).body.message).toBe('This coupon has reached its usage limit');
+    expect((await admin.get('/admin/coupons').expect(200)).body).toContainEqual(expect.objectContaining({ code, usedCount: 1 }));
+  });
+  it('Confirm keeps, reduces or removes an automatic Discount without a coupon', async () => {
     const d = await rule({ value: '80' });
     const keep = await place((await cart(1)).c);
     await admin.post(`/admin/orders/${keep.id}/confirm`).send({}).expect(200);
@@ -110,7 +154,7 @@ describe('automatic Discounts in the cart and at checkout', () => {
 describe('Discount admin routes', () => {
   const staff = async (permissions: string[]) => {
     const role = (await admin.post('/admin/roles').send({ name: uniq('CUSTOM_').toUpperCase(), permissions }).expect(201)).body;
-    const email = `${uniq('disc')}@test.local`; await admin.post('/admin/staff').send({ name: 'Desk', email, password: 'Password123', roles: [role.name] }).expect(201);
+    const email = `${uniq('disc')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Desk', email, password: 'Password123', roles: [role.name] }).expect(201);
     const c = t.client(); await c.post('/auth/login').send({ email, password: 'Password123' }).expect(200); return c;
   };
   it('needs Edit promotions for every route', async () => {

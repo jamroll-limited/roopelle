@@ -31,7 +31,7 @@ interface Staff { c: TestClient; id: string; name: string }
 const staff = async (permissions: string[], name = uniq('Staff ')): Promise<Staff> => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('CUSTOM_').toUpperCase(), permissions }).expect(201)).body;
   const email = `${uniq('drop')}@test.local`;
-  await admin.post('/admin/staff').send({ name, email, password, roles: [role.name] }).expect(201);
+  await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name, email, password, roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password }).expect(200);
   return { c, id: (await t.db.user.findUniqueOrThrow({ where: { email } })).id, name };
 };

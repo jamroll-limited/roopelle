@@ -12,7 +12,7 @@ const dbNew = () => t.db.productRequest.count({ where: { status: 'NEW' } });
 const move = (id: string, body: object, c: TestClient = admin) => c.patch(`/admin/requests/products/${id}`).send(body);
 const staff = async (role: string, keys: string[]) => {
   await t.db.role.upsert({ where: { name: role }, update: {}, create: { name: role, permissions: { create: (await t.db.permission.findMany({ where: { key: { in: keys } } })).map((p) => ({ permissionId: p.id })) } } });
-  const email = `${uniq('rq')}@test.local`; await admin.post('/admin/staff').send({ name: 'Request Person', email, password: 'Password1', roles: [role] }).expect(201);
+  const email = `${uniq('rq')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Request Person', email, password: 'Password1', roles: [role] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password: 'Password1' }).expect(200); return c;
 };
 

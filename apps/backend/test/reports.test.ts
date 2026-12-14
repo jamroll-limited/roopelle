@@ -1,4 +1,4 @@
-import { fromMinor, toMinor, type AreaReportDTO, type AreaRowDTO, type ReturnDTO, type SummaryReportDTO, type UnfitItemDTO } from '@roopelle/shared';
+import { fromMinor, toMinor, type AreaReportDTO, type AreaRowDTO, type HandoverReportDTO, type MerchandiseReportDTO, type ReturnDTO, type SummaryReportDTO, type UnfitItemDTO } from '@roopelle/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Order } from '../src/generated/prisma/client.js';
 import { address, boot, productBody, uniq } from './helpers.js';
@@ -18,7 +18,7 @@ interface Staff { id: string; c: TestClient }
 interface Man extends Staff { partner: { id: string } }
 const staff = async (roles: string[]): Promise<Staff> => {
   const email = `${uniq('rp')}@test.local`;
-  const id: string = (await admin.post('/admin/staff').send({ name: 'Rafiq Hossain', email, password, roles }).expect(201)).body.id;
+  const id: string = (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Rafiq Hossain', email, password, roles }).expect(201)).body.id;
   const c = t.client();
   await c.post('/auth/login').send({ email, password }).expect(200);
   return { id, c };
@@ -39,19 +39,26 @@ const stocked = async (s: { id: string }, brandId?: string) => {
   return { variantId, batchId: r.lines[0].batchId };
 };
 
-const handedOver = async (m: Man, variantId: string, quantity: number, phone: string): Promise<Order> => {
+const packed = async (lines: { variantId: string; quantity: number }[], phone: string, discount?: string): Promise<Order> => {
   const c = t.client();
-  await c.post('/cart/items').send({ variantId, quantity }).expect(201);
+  for (const line of lines) await c.post('/cart/items').send(line).expect(201);
   const method = (await c.put('/cart/shipping').send({ policeStationId: mirpur.id }).expect(200)).body.selectedShippingMethodId;
   const r = await c.post('/checkout').send({ email: `c${phone}@test.local`, phone, shippingAddress: { ...address, phone, policeStationId: mirpur.id }, shippingMethodId: method, paymentMethod: 'cod', acceptTerms: true }).expect(201);
   const { id } = await t.db.order.findUniqueOrThrow({ where: { number: Number(r.body.orderNumber.slice(3)) } });
-  await admin.post(`/admin/orders/${id}/confirm`).send({}).expect(200);
+  await admin.post(`/admin/orders/${id}/confirm`).send({ discount }).expect(200);
   await admin.post('/admin/orders/print').send({ ids: [id] }).expect(200);
-  const h = (await admin.post('/admin/handovers').send({ partnerId: m.partner.id, deliveryDate: tomorrow() }).expect(201)).body;
-  const placed = await t.db.order.findUniqueOrThrow({ where: { id } });
-  await admin.post(`/admin/handovers/${h.id}/scan`).send({ code: String(placed.invoiceNumber) }).expect(200);
-  await m.c.post(`/admin/me/handovers/${h.id}/accept`).send({ flagged: [] }).expect(200);
   return t.db.order.findUniqueOrThrow({ where: { id } });
+};
+const scan = async (m: Man, orders: Order[]): Promise<string> => {
+  const h = (await admin.post('/admin/handovers').send({ partnerId: m.partner.id, deliveryDate: tomorrow() }).expect(201)).body;
+  for (const o of orders) await admin.post(`/admin/handovers/${h.id}/scan`).send({ code: String(o.invoiceNumber) }).expect(200);
+  return h.id;
+};
+const accept = (m: Man, id: string, flagged: { orderId: string }[] = []) => m.c.post(`/admin/me/handovers/${id}/accept`).send({ flagged }).expect(200);
+const handedOver = async (m: Man, variantId: string, quantity: number, phone: string): Promise<Order> => {
+  const o = await packed([{ variantId, quantity }], phone);
+  await accept(m, await scan(m, [o]));
+  return t.db.order.findUniqueOrThrow({ where: { id: o.id } });
 };
 const items = (o: Order) => t.db.orderItem.findMany({ where: { orderId: o.id }, orderBy: { id: 'asc' } });
 const intake = (o: Order, orderItemId: string, quantity: number) => admin.post(`/admin/orders/${o.id}/returns`).send({ lines: [{ orderItemId, quantity }], reason: 'Other' });
@@ -353,12 +360,17 @@ describe('Permissions', () => {
     await team.c.get('/admin/reports/area/export.csv').query({ from, to }).expect(200);
     await team.c.get('/admin/reports/summary').query({ from, to }).expect(403);
     await team.c.get('/admin/reports/summary/export.csv').query({ from, to }).expect(403);
+    for (const route of ['merchandise', 'handovers', 'pathao', 'pathao/export.csv']) {
+      await team.c.get(`/admin/reports/${route}`).query({ from, to }).expect(403);
+      await t.client().get(`/admin/reports/${route}`).query({ from, to }).expect(401);
+    }
 
     for (const role of ['MANAGER', 'ACCOUNTS']) {
       const u = await staff([role]);
       await u.c.get('/admin/reports/area').query({ from, to }).expect(200);
       await u.c.get('/admin/reports/summary').query({ from, to }).expect(200);
       await u.c.get('/admin/reports/summary/export.csv').query({ from, to }).expect(200);
+      for (const route of ['merchandise', 'handovers', 'pathao']) await u.c.get(`/admin/reports/${route}`).query({ from, to }).expect(200);
     }
     const m = await man();
     await m.c.get('/admin/reports/area').expect(403);
@@ -366,5 +378,70 @@ describe('Permissions', () => {
     await m.c.get('/admin/reports/summary').expect(403);
     await t.client().get('/admin/reports/area').expect(401);
     await t.client().get('/admin/reports/summary').expect(401);
+  });
+});
+
+describe('Category and brand sales', () => {
+  it('keeps partial and late-return units on their Dhaka delivery days, crediting primary ancestors but never extra categories or duplicating totals', async () => {
+    const category = async (parentId?: string) => (await admin.post('/admin/categories').send({ name: uniq('Sales '), parentId }).expect(201)).body.id as string;
+    const root = await category(); const parent = await category(root); const leaf = await category(parent); const extra = await category();
+    const productId = (await items(O.o1))[0].productId!;
+    try {
+      await t.db.productCategory.createMany({ data: [leaf, parent, extra].map((categoryId) => ({ productId, categoryId, isPrimary: categoryId === leaf })) });
+      const report = async (start: string, end: string) => (await admin.get('/admin/reports/merchandise').query({ from: start, to: end }).expect(200)).body as MerchandiseReportDTO;
+      const r = await report(from, to);
+      expect(r.totals).toEqual({ units: 11, value: '11000.00' });
+      expect(r.brands).toEqual([{ id: brandId, name: brandName, units: 7, value: '7000.00' }, { id: null, name: 'No Brand', units: 4, value: '4000.00' }]);
+      expect(r.categories).toHaveLength(4);
+      for (const id of [root, parent, leaf]) expect(r.categories.find((x) => x.id === id)).toMatchObject({ units: 7, value: '7000.00' });
+      expect(r.categories.find((x) => x.id === null)).toMatchObject({ units: 4, value: '4000.00' });
+      expect((await report(previousTo, previousTo)).totals).toEqual({ units: 1, value: '1000.00' }); // history fallback
+      expect((await report(from, from)).totals.units).toBe(2);
+      expect((await report(to, to)).totals.units).toBe(1);
+    } finally {
+      for (const id of [leaf, parent, root, extra]) await t.db.category.delete({ where: { id } });
+    }
+  });
+
+  it('allocates the kept share of an odd-poisha discount across brands, excluding all fees, also in the monthly summary', async () => {
+    const m = await man(); const o = await packed([{ variantId: vA, quantity: 2 }, { variantId: vB, quantity: 1 }], '01739000001', '100.01');
+    await accept(m, await scan(m, [o]));
+    const lines = await items(o);
+    await m.c.post(`/admin/me/orders/${o.id}/outcome`).send({ outcome: 'PARTIAL_DELIVERY', cashCollected: '0', lines: lines.map((l) => ({ itemId: l.id, keptQuantity: 1 })) }).expect(200);
+    const when = '2021-05-13'; const q = { from: when, to: when };
+    await t.db.order.update({ where: { id: o.id }, data: { outcomeAt: at(`${when}T00:00`), shippingTotal: '90', packagingTotal: '25', taxTotal: '10' } });
+    const r = (await admin.get('/admin/reports/merchandise').query(q).expect(200)).body as MerchandiseReportDTO;
+    expect(r.totals).toEqual({ units: 2, value: '1933.33' }); // 2/3 of 100.01 is 66.67, not twice 33.34
+    expect(r.brands.map((b) => b.value)).toEqual(['966.67', '966.66']);
+    const month = (await admin.get('/admin/reports/summary').query(q).expect(200)).body as SummaryReportDTO;
+    for (const b of r.brands) expect(fig(month, 'Sales per Brand', b.name)).toEqual([1, b.value]);
+  });
+});
+
+describe('Delivery man handover report', () => {
+  it('counts a flagged parcel once when rescanned, and reports acceptance-time COD, not later advances, collections or paid status', async () => {
+    const m = await man(); const partnerId = m.partner.id; const phone = '01745000001';
+    const a = await packed([{ variantId: vA, quantity: 2 }], phone, '100.01'); const b = await packed([{ variantId: vB, quantity: 1 }], phone);
+    const advance = async (amount: string) => {
+      const res = await admin.post(`/admin/orders/${a.id}/advances`).send({ method: 'BKASH', transactionId: uniq('Custody'), amount }).expect(201);
+      await admin.post(`/admin/advances/${res.body.id}/verify`).expect(201);
+    };
+    await advance('125.25');
+    const first = await scan(m, [a, b]); const accepted = await accept(m, first, [{ orderId: b.id }]);
+    const second = await scan(m, [b]); await advance('10.00');
+    await m.c.post(`/admin/me/orders/${a.id}/outcome`).send({ outcome: 'PARTIAL_DELIVERY', cashCollected: '0', lines: [{ itemId: (await items(a))[0].id, keptQuantity: 1 }] }).expect(200);
+    await t.db.handover.update({ where: { id: first }, data: { deliveryDate: new Date(from) } });
+    await t.db.handover.update({ where: { id: second }, data: { deliveryDate: new Date(to) } });
+    const get = async (q: Record<string, string>) => (await admin.get('/admin/reports/handovers').query({ from, to, ...q }).expect(200)).body as HandoverReportDTO;
+    const all = await get({}); expect(all.handovers).toEqual([]);
+    expect(all.rows).toMatchObject([{ partnerId, customers: 1, invoices: 2, discount: '100.01', deliveryCharge: a.shippingTotal.plus(b.shippingTotal).toFixed(2), delivered: '949.99', returned: '950.00' }]);
+    const r = await get({ partnerId }); const due = a.grandTotal.minus('125.25');
+    expect(r.handovers).toEqual([
+      { id: second, deliveryDate: to, status: 'OPEN', acceptedAt: null, scanned: 1, flagged: 0, expected: b.grandTotal.toFixed(2), accepted: '0.00', difference: b.grandTotal.toFixed(2) },
+      { id: first, deliveryDate: from, status: 'ACCEPTED', acceptedAt: accepted.body.acceptedAt, scanned: 2, flagged: 1, expected: due.plus(b.grandTotal).toFixed(2), accepted: due.toFixed(2), difference: b.grandTotal.toFixed(2) },
+    ]);
+    expect((await get({ partnerId, to: from })).rows).toMatchObject([{ invoices: 1, deliveryCharge: a.shippingTotal.toFixed(2) }]);
+    expect((await get({ partnerId: 'other' })).rows).toEqual([]);
+    await admin.get('/admin/reports/handovers').query({ from: to, to: from }).expect(400);
   });
 });

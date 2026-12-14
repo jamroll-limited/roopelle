@@ -203,6 +203,15 @@ Every transition writes an Order log row (from, to, Employee, note, time) and, w
 
 **Settings.** One App settings area holds tag thresholds, alert thresholds, reject, cancel and adjustment reasons, Call outcomes, expense categories, SMS templates, the Late returns toggle and the default Delivery date offset.
 
+### Owner decisions for [tickets 37–49](tickets/README.md)
+
+- Keep Manager access to content, promotions, product requests, SMS logs and campaigns as well as banners. An Adjustment requires a note; only the photo is optional.
+- Staff contact phones are separate from Customer sign-in. Record the actual joining date, not the account creation date. Show Customers’ latest order area before saved addresses. Use the glossary rates on both Customers and Orders.
+- Confirm may correct this order’s destination and override the new charge and packing partner. Handover or booking determines custody. Only delivery outcomes can close a delivery, never a generic status edit. Report cancellations by cancellation date, including automatic payment cancellations.
+- Report delivered merchandise after returns and allocated discounts, without fees. Count primary categories and ancestors, not extra categories. Handover acceptance is not collection. Pathao underpayment is a negative difference after recorded fees, not an unpaid invoice.
+- A Purchase issue can precede receiving, even for zero availability. One saved Purchase closes a positive offer. No automatic spending or CSV approval.
+- The ticket index defines the remaining screen contracts: mobile banner fallback, Supplier return links, page totals and Dashboard Refresh.
+
 ## Testing Decisions
 
 - **What a good test is.** It drives the system from outside, through an HTTP request as an Employee or Customer and assertions on HTTP responses and other public outputs. It never reaches into private functions or asserts on SQL. A test describes a rule from this spec ("Confirm blocked when short", "Cash receipt pays oldest first") so it survives refactoring.
@@ -224,6 +233,6 @@ Merchant, collector, referral, buyer and pharmacy user types; collector commissi
 - **Things still needed from outside before the matching tickets can finish:** Pathao production credentials, store ID and a webhook secret typed into the Pathao panel (tickets 17, 21); one real Pathao paid-invoice file with personal data removed, because its format is not public (ticket 21); an approved Muthofun promotional sender for campaigns (ticket 32). OTP and order SMS already work with the b-store Muthofun account.
 - **Owner decisions before the switch-over (ticket 13):** return window (live policy 3 days, new default text 45 days); whether free delivery over Tk 2,000 is a real rule; keep or drop the 6 blog posts; how email-only live accounts move to phone sign-in; which CMS pages must exist; whether to rebuild Google, Meta and Clarity tracking; whether the Tk 70 "Inside Dhaka" Zone covers all of Dhaka district or only the 50 city Police stations (ticket 03).
 - **Location data check before the switch-over (ticket 03):** someone who knows the cities checks the 29 city Police station rows marked for review in `data/bd-locations.json`, and an Admin adds the missing stations that are not upazilas (Fatullah, Siddhirganj, Ashulia and similar).
-- **Infrastructure:** the full backend suite needs PostgreSQL and Redis. It ran on 2026-12-13 against Docker PostgreSQL 16 and Redis 7: 93 of 99 tests passed. The 6 failures were all in `test/import.test.ts`: five timeouts, plus one product count that was off by one, most likely because a timed-out import was still writing. The cause was slow Docker port forwarding on WSL. Through the container IPs, 8 of 10 import tests passed, and the 1,600-product import completed in about 4 minutes, past the test's 2-minute limit. CI with native service containers is the reference run.
+- **Infrastructure:** The backend suite needs PostgreSQL and Redis. On WSL with Docker, the 1,600-product queue import exceeded its 120-second test limit. An isolated run with a longer polling window and deadline completed in 171 seconds and passed the original count and category assertions. CI with native service containers is the reference run.
 - **The storefront switch-over (ticket 13) is a one-way door.** After it, WooCommerce is retired and opening stock is counted. Do it after a dry run on staging with the real catalogue.
 - **Medigo reference.** Report files with screen-level detail are in the separate scratch folder `.scratch/medigo/` (orders/delivery/returns; reports/purchase; accounts/catalogue/settings; dashboard/users). Treat them as reference only; they describe a B2B marketplace, not Roopelle.

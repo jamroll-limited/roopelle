@@ -51,7 +51,7 @@ export class DashboardService {
   }
 
   /** Only the parts `perms` may see. Cached per set of parts and Bangladesh day, so a Role never gets another Role's figures. */
-  figures(perms: readonly string[]): Promise<DashboardFiguresDTO> {
+  figures(perms: readonly string[], refresh = false): Promise<DashboardFiguresDTO> {
     const has = (p: string) => perms.includes(p); const day = dhakaDay(new Date());
     const held = [P.ORDER_VIEW, P.REPORT_VIEW, P.PURCHASE_VIEW, ...new Set(Object.values(ALERT_PERMISSION))].filter(has);
     return this.redis.cached(['dashboard'], `dashboard:${day}:${held.join(',')}`, FIGURES_CACHE_SECONDS, async () => {
@@ -59,11 +59,11 @@ export class DashboardService {
       const tomorrow = dhakaDay(new Date(Date.now() + 86_400_000));
       if (has(P.ORDER_VIEW)) { out.orders = await this.orderFigures(day, tomorrow); out.days = await this.dayCards(day, tomorrow, has(P.REPORT_VIEW)); }
       if (has(P.REPORT_VIEW)) { const monthFrom = `${day.slice(0, 8)}01`; const [today, month] = await Promise.all([soldBetween(this.db, day, day), soldBetween(this.db, monthFrom, day)]); out.sold = { today, month, monthFrom }; }
-      const month = await this.month(day, { orders: has(P.ORDER_VIEW), amount: has(P.REPORT_VIEW), purchases: has(P.PURCHASE_VIEW) });
+      const month = await this.month(day, { orders: has(P.ORDER_VIEW), amount: out.sold?.month, purchases: has(P.PURCHASE_VIEW) });
       if (month) out.month = month;
       for (const name of DASHBOARD_ALERTS) if (has(ALERT_PERMISSION[name])) out.alerts[name] = (await this.items(name, t)).length;
       return out;
-    });
+    }, refresh);
   }
 
   /** Orders that entered the status today (the Orders list's `entered` filter) and tomorrow's Delivery date by status (its status and delivery date filters). */
@@ -96,15 +96,14 @@ export class DashboardService {
   }
 
   /** The Current month summary, from the 1st to `day` (Bangladesh days). Each part is read only when `may` allows it, and the whole block is left out when none is. */
-  private async month(day: string, may: { orders: boolean; amount: boolean; purchases: boolean }): Promise<DashboardMonthDTO | undefined> {
-    if (!may.orders && !may.amount && !may.purchases) return undefined;
+  private async month(day: string, may: { orders: boolean; amount: string | undefined; purchases: boolean }): Promise<DashboardMonthDTO | undefined> {
+    if (!may.orders && may.amount === undefined && !may.purchases) return undefined;
     const from = `${day.slice(0, 8)}01`;
-    const [orders, amount, bought] = await Promise.all([
+    const [orders, bought] = await Promise.all([
       may.orders ? this.monthOrders(from, day) : undefined,
-      may.amount ? soldBetween(this.db, from, day) : undefined,
       may.purchases ? this.purchases.report({ by: 'supplier', from, to: day }) : undefined,
     ]);
-    return { from, to: day, ...(orders ? { orders } : {}), ...(amount !== undefined ? { deliveredAmount: amount } : {}), ...(bought ? { purchases: { units: bought.totals.units, amount: bought.totals.total } } : {}) };
+    return { from, to: day, ...(orders ? { orders } : {}), ...(may.amount !== undefined ? { deliveredAmount: may.amount } : {}), ...(bought ? { purchases: { units: bought.totals.units, amount: bought.totals.total } } : {}) };
   }
 
   /**
@@ -120,7 +119,8 @@ export class DashboardService {
     const [kept] = await this.db.$queryRaw<{ units: number }[]>(Prisma.sql`
       WITH x AS (${SOLD_ORDERS})
       SELECT COALESCE(sum(COALESCE(i."keptQuantity", i.quantity)), 0)::int AS units FROM x JOIN "OrderItem" i ON i."orderId" = x.id
-      WHERE x.status IN ('DELIVERED', 'PARTIAL_DELIVERY') AND x.day BETWEEN ${from}::date AND ${to}::date`);
+      WHERE (x.status = 'DELIVERED' OR (x.status = 'PARTIAL_DELIVERY' AND i."keptQuantity" IS NOT NULL))
+        AND x.day BETWEEN ${from}::date AND ${to}::date`);
     const newCustomers = await this.db.user.count({ where: { isStaff: false, createdAt: { gte: dhakaStart(from), lt: dhakaStart(to, 86_400_000) } } });
     return { orders: placed.orders, customers: placed.customers, units: placed.units, rejectedUnits: placed.rejected, cancelledUnits: placed.cancelled, deliveredUnits: kept.units, newCustomers };
   }

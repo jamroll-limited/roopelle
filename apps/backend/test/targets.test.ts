@@ -18,7 +18,7 @@ const phone = () => `017${randomInt(10000000, 100000000)}`;
 interface Staff { id: string; name: string; c: TestClient }
 const staff = async (name: string, roles: string[]): Promise<Staff> => {
   const email = `${uniq('tgt')}@test.local`;
-  const id: string = (await admin.post('/admin/staff').send({ name, email, password, roles }).expect(201)).body.id;
+  const id: string = (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name, email, password, roles }).expect(201)).body.id;
   const c = t.client();
   await c.post('/auth/login').send({ email, password }).expect(200);
   return { id, name, c };

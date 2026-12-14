@@ -1,10 +1,10 @@
 'use client';
 import { ArrowUpRight, Pause, Play } from 'lucide-react';
-import Image from 'next/image';
+import { BannerArtwork } from '@/components/banner';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
-interface Slide { id: string; imageUrl: string }
+interface Slide { id: string; imageUrl: string; mobileImageUrl?: string | null }
 export function Hero({ slides, eyebrow, title, subtitle, cta }: { slides: Slide[]; eyebrow: string | null; title: string | null; subtitle: string | null; cta: { label: string; url: string } | null }) {
   const [i, setI] = useState(0); const [playing, setPlaying] = useState(true); const many = slides.length > 1;
   useEffect(() => { if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) setPlaying(false); }, []);
@@ -13,7 +13,7 @@ export function Hero({ slides, eyebrow, title, subtitle, cta }: { slides: Slide[
   const [seen, setSeen] = useState(1); useEffect(() => { if (!many) return; const t = setTimeout(() => setSeen(slides.length), 2500); return () => clearTimeout(t); }, [many, slides.length]);
   return (
     <section className="relative overflow-hidden bg-soft" aria-label={title?.replace(/\n/g, ' ') || 'Welcome'}>
-      {slides.map((s, n) => (n < seen || n === i) && <Image key={s.id} src={s.imageUrl} alt="" fill priority={n === 0} sizes="100vw" className={`object-cover object-[78%_50%] transition-opacity duration-700 ${n === i ? 'opacity-100' : 'opacity-0'}`} />)}
+      {slides.map((s, n) => (n < seen || n === i) && <BannerArtwork key={s.id} src={s.imageUrl} mobileImageUrl={s.mobileImageUrl} alt="" fill priority={n === 0 && !s.mobileImageUrl} loading={n === 0 ? 'eager' : 'lazy'} sizes="100vw" className={`object-cover object-[78%_50%] transition-opacity duration-700 ${n === i ? 'opacity-100' : 'opacity-0'}`} />)}
       <div className="absolute inset-0 bg-linear-to-r from-white/95 via-white/85 to-white/40 lg:hidden" aria-hidden />
       <div className="wrap relative grid min-h-[480px] content-center py-16 lg:min-h-[clamp(560px,48.6vw,860px)]">
         {eyebrow && <p className="mb-5 text-base font-semibold tracking-[.125em] text-brand uppercase lg:mb-6">{eyebrow}</p>}

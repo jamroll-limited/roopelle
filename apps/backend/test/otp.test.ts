@@ -129,6 +129,6 @@ it('searches the paginated SMS log by number, purpose, result and inclusive Bang
   await t.client().get('/admin/sms-log').expect(401);
   const c = t.client(); await t.register(c, { name: 'No Permission', email: `${uniq('nocan')}@test.local`, password: 'Password1' }); await c.get('/admin/sms-log').expect(403);
   const role = await t.db.role.create({ data: { name: uniq('NOSMS') } }); const email = `${uniq('employee')}@test.local`;
-  await admin.post('/admin/staff').send({ name: 'Employee', email, password: 'Password1', roles: [role.name] }).expect(201);
+  await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Employee', email, password: 'Password1', roles: [role.name] }).expect(201);
   const staff = t.client(); await staff.post('/auth/login').send({ email, password: 'Password1' }).expect(200); await staff.get('/admin/sms-log').expect(403);
 });

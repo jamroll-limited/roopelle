@@ -67,8 +67,12 @@ function MonthSummary({ m }: { m: NonNullable<DashboardFiguresDTO['month']> }) {
 }
 /** Today's counts, tomorrow's workload, value sold and the seven alerts: only what the Role may see (the server leaves the rest out). Cached a few minutes. */
 function Figures() {
-  const r = useData<DashboardFiguresDTO>('/admin/dashboard/figures'); const d = r.data;
-  return <State {...r}>{d && <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-4">
+  const [refresh, setRefresh] = useState(0);
+  const r = useData<DashboardFiguresDTO>(refresh ? `/admin/dashboard/figures?refresh=1&request=${refresh}` : '/admin/dashboard/figures'); const d = r.data;
+  return <><div className="flex flex-wrap items-center justify-between gap-2 px-1">
+    <p role="status" className="text-sm">{d ? `Figures updated at ${hhmm(d.updatedAt)}. Cached for ${plural(d.cacheSeconds / 60, 'minute')}.` : r.error ? 'Figures unavailable' : 'Updating figures…'}</p>
+    <button type="button" className="btn btn-outline btn-sm" disabled={!d} onClick={() => setRefresh((n) => n + 1)}>Refresh</button>
+  </div><State {...r}>{d && <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-4">
     {d.orders && <Card><h2 className="text-base font-medium">Orders today</h2><p className="mb-2 text-sm">Moved into the status today</p><ul className="grid gap-1">{TODAY.map(([k, l, q]) => <Item key={k} label={l} value={d.orders!.today[k]} href={`/orders?entered=${q}&enteredFrom=${d.day}&enteredTo=${d.day}`} />)}</ul></Card>}
     {d.orders && <Card><h2 className="text-base font-medium">Delivery tomorrow</h2><p className="mb-2 text-sm">Orders with Delivery date {day(d.orders.tomorrow.day)}</p>{d.orders.tomorrow.rows.length ? <ul className="grid gap-1">{d.orders.tomorrow.rows.map((x) => <Item key={x.status} label={x.status === 'AWAITING_PAYMENT' ? 'Awaiting payment' : label(x.status)} value={x.count} href={`/orders?${x.status === 'AWAITING_PAYMENT' ? 'awaiting=1' : `status=${x.status}`}&deliveryFrom=${d.orders!.tomorrow.day}&deliveryTo=${d.orders!.tomorrow.day}`} />)}</ul> : <p>No orders are due tomorrow.</p>}</Card>}
     {d.sold && <Card><h2 className="text-base font-medium">Value sold</h2><p className="mb-2 text-sm">Delivered minus returns</p><dl className="grid gap-3">{([['Today', d.sold.today, d.day], ['This month', d.sold.month, d.sold.monthFrom]] as const).map(([l, v, from]) => <div key={l}><dt className="text-sm">{l}</dt><dd className="text-[26px] leading-8 font-semibold text-ink tabular-nums"><Link href={`/reports/summary?from=${from}&to=${d.day}`} className="hover:text-brand">{formatBDT(v)}</Link></dd></div>)}</dl></Card>}
@@ -76,8 +80,7 @@ function Figures() {
     {d.days && <DayCard title="Tomorrow's deliveries" c={d.days.tomorrow} />}
     {d.month && <MonthSummary m={d.month} />}
     {Object.keys(d.alerts).length > 0 && <Card><h2 className="text-base font-medium">Alerts</h2><ul className="mt-2 grid gap-1">{(Object.keys(ALERTS) as DashboardAlertName[]).filter((k) => d.alerts[k] !== undefined).map((k) => <Item key={k} label={ALERTS[k][0]} sub={ALERTS[k][2](d.thresholds)} value={d.alerts[k]!} href={ALERTS[k][1]} />)}</ul></Card>}
-    <p className="text-sm lg:col-span-2 xl:col-span-4">Updated {hhmm(d.updatedAt)}. These figures refresh every {plural(d.cacheSeconds / 60, 'minute')}; the lists behind them are always live.</p>
-  </div>}</State>;
+  </div>}</State></>;
 }
 const METHOD: Record<string, string> = { cod: 'Cash on delivery', sslcommerz: 'SSL Commerz' };
 export function Dashboard() {

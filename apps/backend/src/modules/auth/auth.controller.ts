@@ -3,6 +3,7 @@ import { addressSchema, changePasswordSchema, forgotPasswordSchema, loginSchema,
 import { otpRequestSchema, otpResetSchema } from '@roopelle/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
+import { AuditService } from '../../common/audit.service.js';
 import { CART_COOKIE, cookieOptions, CurrentUser, RateLimit, RequireAuth, SESSION_COOKIE, sessionCookieOptions, WISHLIST_COOKIE, type AppRequest } from '../../common/auth.js';
 import { config } from '../../config.js';
 import { ZBody } from '../../common/zod.js';
@@ -17,7 +18,7 @@ const tokenSchema = z.object({ token: z.string().min(20).max(200) });
 
 @Controller()
 export class AuthController {
-  constructor(private readonly auth: AuthService, private readonly carts: CartService, private readonly wishlists: WishlistService, private readonly db: PrismaService, private readonly otp: OtpService, private readonly customers: CustomersService) {}
+  constructor(private readonly auth: AuthService, private readonly carts: CartService, private readonly wishlists: WishlistService, private readonly db: PrismaService, private readonly otp: OtpService, private readonly customers: CustomersService, private readonly audit: AuditService) {}
 
   private async startSession(userId: string, remember: boolean, req: AppRequest, res: Response) {
     const days = remember ? 30 : 1;
@@ -66,9 +67,10 @@ export class AuthController {
   @RequireAuth() @RateLimit(10, 900) @HttpCode(204) @Post('account/password')
   async password(@ZBody(changePasswordSchema) b: { currentPassword: string; newPassword: string }, @Req() req: AppRequest) { await this.auth.changePassword(req.user!.id, req.sessionId!, b.currentPassword, b.newPassword); }
   @RequireAuth() @Patch('account/profile')
-  async profile(@ZBody(updateProfileSchema) b: z.infer<typeof updateProfileSchema>, @CurrentUser() u: SessionUserDTO) {
+  async profile(@ZBody(updateProfileSchema) b: z.infer<typeof updateProfileSchema>, @CurrentUser() u: SessionUserDTO, @Req() req: AppRequest) {
     if (b.phone !== undefined) await this.customers.setPhone(u.id, b.phone);
     if (b.name !== undefined) await this.db.user.update({ where: { id: u.id }, data: { name: b.name } });
+    if (u.isStaff) await this.audit.log(u.id, 'staff.profile', 'User', u.id, { name: u.name, phone: u.phone }, b, req.ip);
     return this.db.user.findUniqueOrThrow({ where: { id: u.id }, select: { id: true, name: true, email: true, phone: true } });
   }
   @RequireAuth() @Get('account/addresses') addresses(@CurrentUser() u: SessionUserDTO) { return this.db.address.findMany({ where: { userId: u.id }, orderBy: { createdAt: 'desc' } }); }

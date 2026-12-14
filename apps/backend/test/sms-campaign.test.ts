@@ -19,7 +19,7 @@ let seq = randomInt(10_000_000, 90_000_000);
 const row = (name: string, o: Partial<Prisma.UserCreateManyInput> = {}) => { const phone = `018${seq++}`; return { name, phone, phoneKey: phone, tag: 'REGULAR' as const, lastOrderAt: at(DAY / 2), ...o }; };
 const staff = async (permissions: string[]) => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('T32_').toUpperCase(), permissions }).expect(201)).body;
-  const email = `${uniq('t32')}@test.local`; await admin.post('/admin/staff').send({ name: 'T32 Employee', email, password: 'Password123', roles: [role.name] }).expect(201);
+  const email = `${uniq('t32')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'T32 Employee', email, password: 'Password123', roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password: 'Password123' }).expect(200); return c;
 };
 const FILTER = { tag: 'REGULAR', lastOrderFrom: day, lastOrderTo: day };

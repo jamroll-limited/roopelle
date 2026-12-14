@@ -32,6 +32,8 @@ model User {
   passwordHash    String?
   status          UserStatus  @default(ACTIVE)
   isStaff         Boolean     @default(false)
+  /// Employee's actual start date. Unknown for legacy staff; never inferred from account creation.
+  joiningDate     DateTime?   @db.Date
   emailVerifiedAt DateTime?   @db.Timestamptz(3)
   phoneVerifiedAt DateTime?   @db.Timestamptz(3)
   lastLoginAt     DateTime?   @db.Timestamptz(3)
@@ -65,6 +67,7 @@ model User {
   adjustmentsMade       Adjustment[]                 @relation("AdjustmentCreatedBy")
   adjustmentsDecided    Adjustment[]                 @relation("AdjustmentDecidedBy")
   purchases             Purchase[]
+  purchaseIssues        PurchaseIssue[]
   purchasePlanLines     PurchasePlanLine[]
   supplierPayments      SupplierPayment[]
   couponUsages          CouponUsage[]
@@ -441,6 +444,7 @@ model ProductVariant {
   adjustments    Adjustment[]
   unfitItems     UnfitItem[]
   purchaseLines  PurchaseLine[]
+  purchaseIssues PurchaseIssue[]
   planLines      PurchasePlanLine[]
   cartItems      CartItem[]
   orderItems     OrderItem[]
@@ -620,6 +624,8 @@ model Order {
   autoDiscountName   String?
   autoDiscountTotal  Decimal?      @db.Decimal(12, 2)
   shippingMethodName String?
+  /// Staff choice for packing and labels only. Custody comes from Handover or Pathao, never this preference.
+  packingPartnerId   String?
   packagingName      String?
   packagingTotal     Decimal       @default(0) @db.Decimal(12, 2)
   termsAcceptedAt    DateTime?     @db.Timestamptz(3)
@@ -655,6 +661,7 @@ model Order {
   createdBy     User?                @relation("OrderCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   targetCredit  User?                @relation("OrderTargetCredit", fields: [targetCreditId], references: [id], onDelete: SetNull)
   items         OrderItem[]
+  packingPartner DeliveryPartner?    @relation(fields: [packingPartnerId], references: [id], onDelete: SetNull)
   addresses     OrderAddress[]
   payments      Payment[]
   shipments     Shipment[]

@@ -1,4 +1,4 @@
-import { Controller, Get, Req } from '@nestjs/common';
+import { Controller, Get, Query, Req } from '@nestjs/common';
 import { PERMISSIONS as P } from '@roopelle/shared';
 import { RequirePermission, type AppRequest } from '../../common/auth.js';
 import { ALERT_PERMISSION, DashboardService } from './dashboard.service.js';
@@ -8,7 +8,7 @@ import { ALERT_PERMISSION, DashboardService } from './dashboard.service.js';
 export class DashboardController {
   constructor(private readonly dashboard: DashboardService) {}
 
-  @RequirePermission(P.DASHBOARD_VIEW) @Get('figures') figures(@Req() req: AppRequest) { return this.dashboard.figures(req.user!.permissions); }
+  @RequirePermission(P.DASHBOARD_VIEW) @Get('figures') figures(@Req() req: AppRequest, @Query('refresh') refresh?: string) { return this.dashboard.figures(req.user!.permissions, refresh === '1'); }
 
   @RequirePermission(ALERT_PERMISSION.pending) @Get('alerts/pending') pending() { return this.dashboard.alert('pending'); }
   @RequirePermission(ALERT_PERMISSION.handovers) @Get('alerts/handovers') handovers() { return this.dashboard.alert('handovers'); }

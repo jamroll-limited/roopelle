@@ -10,7 +10,7 @@ import { Logo } from './logo';
 import { A, date, day, Head, State, Table, useData, useListState } from './ui';
 
 interface Partner { id: string; name: string; kind: string }
-interface ListOrder { id: string; orderNumber: string; invoiceNumber: number | null; customerName: string; phone: string; itemCount: number; paymentMethod: string; cashToCollect: string }
+interface ListOrder { id: string; orderNumber: string; invoiceNumber: number | null; customerName: string; phone: string; itemCount: number; paymentMethod: string; cashToCollect: string; partner: Partner | null }
 interface Station { policeStationId: string | null; name: string; partner: Partner | null; orders: ListOrder[] }
 interface Group { date: string | null; kind: 'tomorrow' | 'later' | 'overdue' | 'none'; stations: Station[] }
 interface Packing { groups: Group[]; total: number }
@@ -52,9 +52,9 @@ export function PackingList() {
         {g.stations.map((st) => {
           const own = st.orders.map((o) => o.id);
           return <div key={st.policeStationId ?? 'none'} className="mb-4">
-            <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">{box(own, `Select all orders for ${st.name}, ${title}`)}<h3 className="font-semibold text-ink">{st.name}</h3><span className="text-sm">{st.partner ? `Delivery partner: ${st.partner.name}` : 'No Delivery partner'}</span></div>
-            <Table heads={[<span key="s" className="sr-only">Select</span>, 'Invoice', 'Order', 'Customer', 'Phone', 'Items', 'Cash to collect']} empty="">
-              {st.orders.map((o) => <tr key={o.id}><td>{box([o.id], `Select ${o.orderNumber}`)}</td><td className="font-semibold text-ink">{o.invoiceNumber}</td><td><A href={`/orders/${o.id}`}>{o.orderNumber}</A></td><td>{o.customerName}</td><td>{o.phone}</td><td>{o.itemCount}</td><td>{paid(o.cashToCollect) ? 'Paid' : formatBDT(o.cashToCollect)}</td></tr>)}
+            <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">{box(own, `Select all orders for ${st.name}, ${title}`)}<h3 className="font-semibold text-ink">{st.name}</h3><span className="text-sm">Station default: {st.partner?.name ?? 'None'}</span></div>
+            <Table heads={[<span key="s" className="sr-only">Select</span>, 'Invoice', 'Order', 'Customer', 'Phone', 'Delivery partner', 'Items', 'Cash to collect']} empty="">
+              {st.orders.map((o) => <tr key={o.id}><td>{box([o.id], `Select ${o.orderNumber}`)}</td><td className="font-semibold text-ink">{o.invoiceNumber}</td><td><A href={`/orders/${o.id}`}>{o.orderNumber}</A></td><td>{o.customerName}</td><td>{o.phone}</td><td>{o.partner?.name ?? 'Not assigned'}</td><td>{o.itemCount}</td><td>{paid(o.cashToCollect) ? 'Paid' : formatBDT(o.cashToCollect)}</td></tr>)}
             </Table>
           </div>;
         })}

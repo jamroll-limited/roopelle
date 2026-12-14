@@ -18,7 +18,7 @@ interface Staff { id: string; c: TestClient }
 interface Man extends Staff { partner: { id: string; name: string } }
 const staff = async (roles: string[]): Promise<Staff> => {
   const email = `${uniq('rr')}@test.local`;
-  const id: string = (await admin.post('/admin/staff').send({ name: 'Rafiq Hossain', email, password, roles }).expect(201)).body.id;
+  const id: string = (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Rafiq Hossain', email, password, roles }).expect(201)).body.id;
   const c = t.client();
   await c.post('/auth/login').send({ email, password }).expect(200);
   return { id, c };
@@ -323,9 +323,13 @@ describe('A late Return changes the Customer counts when it is checked', () => {
       expect(start.spent - mid.spent).toBe(await reportLate(o.id)); // one Return: the report's figure
       const second = (await intake(admin, o, [{ orderItemId: line.id, quantity: 2 }]).expect(200)).body as ReturnDTO;
       expect(await customer(b.id)).toEqual(mid);
+      const list = async () => (await admin.get(`/admin/orders?customer=${b.id}`).expect(200)).body.items[0].success;
+      expect(await list()).toMatchObject({ total: 1, delivered: 1, rate: 100, last: [true] });
       await check(admin, second, [{ fit: 1, unfit: 1, reason: 'Seal broken' }]).expect(200);
       const end = await customer(b.id);
       expect(end).toMatchObject({ delivered: 0, returned: 1 });
+      expect(await list()).toMatchObject({ total: 1, delivered: 0, rate: 0, last: [false] });
+      expect((await admin.get(`/admin/orders/${o.id}/customer`).expect(200)).body).toMatchObject({ delivered: 0, returned: 1, success: { rate: 0, last: [false] } });
       expect(start.spent - end.spent).toBe(await reportLate(o.id)); // the steps add up to the report's figure for the order
       expect(start.spent - end.spent).toBe(3 * 100_000);
     } finally { await setLate(false); }

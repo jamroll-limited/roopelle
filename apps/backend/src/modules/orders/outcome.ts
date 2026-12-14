@@ -27,15 +27,21 @@ export interface Settled {
 const fail = (path: string, message: string) => new BadRequestException({ message, errors: [{ path, message }] });
 const minor = (d: Money) => toMinor(d.toFixed(2));
 
+// A product of two Decimal(12,2) amounts in poisha can exceed Number's integer precision.
+function prorate(amount: number, part: number, whole: number) {
+  const denominator = BigInt(whole);
+  return Number((BigInt(amount) * BigInt(part) + denominator / 2n) / denominator);
+}
+
 /**
  * The total to collect after a Partial delivery. Kept lines are charged at their line total pro rata to the kept quantity; the order discount
  * is shared by the kept share of the items total; the delivery charge, packaging and tax are charged in full, since the parcel was still
  * delivered and packed. All in minor units, each proration rounded to the nearest poisha.
  */
 export function partialTotal(o: OutcomeOrder, kept: Map<string, number>): number {
-  const keptSubtotal = o.items.reduce((s, i) => s + Math.round(minor(i.lineTotal) * (kept.get(i.id) ?? 0) / i.quantity), 0);
+  const keptSubtotal = o.items.reduce((s, i) => s + prorate(minor(i.lineTotal), kept.get(i.id) ?? 0, i.quantity), 0);
   const subtotal = minor(o.subtotal);
-  const discount = subtotal > 0 ? Math.round(minor(o.discountTotal) * keptSubtotal / subtotal) : 0;
+  const discount = subtotal > 0 ? prorate(minor(o.discountTotal), keptSubtotal, subtotal) : 0;
   return keptSubtotal - discount + minor(o.shippingTotal) + minor(o.packagingTotal) + minor(o.taxTotal);
 }
 

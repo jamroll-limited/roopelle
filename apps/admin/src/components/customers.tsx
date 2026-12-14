@@ -9,11 +9,12 @@ import { useAdmin } from './shell';
 import { A, Badge, date, Dialog, Filters, Head, label, Pager, State, Table, useData, useListState } from './ui';
 
 interface CustRow { id: string; name: string; email: string | null; phone: string | null; status: string; createdAt: string; tag: string; ordersCount: number; deliveredCount: number; returnedCount: number; rejectedCount: number; totalSpent: string; lastOrderAt: string | null; successRate: number | null; returnRate: number | null }
+interface ListedCustomer extends CustRow { registered: boolean; policeStation: string | null; district: string | null }
 interface Addr { id: string; fullName: string; phone: string; line1: string; district: string; policeStationId: string | null; isDefaultShipping: boolean; policeStation: { name: string; district: { id: string; divisionId: string } } | null }
 interface Cust extends CustRow { lastLoginAt: string | null; smsOptOut: boolean; addresses: Addr[]; orders: { id: string; number: number; status: string; grandTotal: string; placedAt: string }[] }
 interface Dup { phone: string; customers: { id: string; name: string; email: string | null; status: string; ordersCount: number }[] }
 
-const percent = (n: number | null) => (n === null ? '—' : `${n}%`);
+const percent = (n: number | null) => (n === null ? '' : `${n}%`);
 
 function Sort({ k, children }: { k: string; children: string }) {
   const s = useListState(); const on = (s.get('sort') || 'createdAt') === k; const dir = s.get('dir') || 'desc';
@@ -36,12 +37,13 @@ export function Customers() {
   const district = districts.find((d) => d.id === q.get('districtId'));
   const stations = (district ? district.stations : districts.flatMap((d) => d.stations));
   if (tree.data && !division) q.delete('divisionId'); if (tree.data && !district) q.delete('districtId'); if (tree.data && !stations.some((x) => x.id === q.get('policeStationId'))) q.delete('policeStationId');
-  const r = useData<Paginated<CustRow>>(tree.data ? `/admin/customers?${q}` : null);
+  const r = useData<Paginated<ListedCustomer>>(tree.data ? `/admin/customers?${q}` : null);
   return <><Head title="Customers" />{dups.data && <Duplicates list={dups.data} />}
     <Filters placeholder="Name, email or phone" statuses={['ACTIVE', 'DISABLED']} more={[['tag', 'Tag', CUSTOMER_TAGS.map((t): [string, string] => [t, label(t)])], ['divisionId', 'Division', (tree.data ?? []).map((d): [string, string] => [d.id, d.name])], ['districtId', 'District', districts.map((d): [string, string] => [d.id, d.name])], ['policeStationId', 'Police station', stations.map((x): [string, string] => [x.id, x.name])]]} />
-    <State {...(tree.data ? r : tree)}>{r.data && <><Table heads={[<Sort key="n" k="name">Customer</Sort>, 'Phone', 'Tag', <Sort key="o" k="orders">Orders</Sort>, <Sort key="d" k="delivered">Delivered</Sort>, <Sort key="r" k="returned">Returned</Sort>, <Sort key="j" k="rejected">Rejected</Sort>, <Sort key="t" k="totalSpent">Spent</Sort>, 'Success', <Sort key="l" k="lastOrderAt">Last order</Sort>, 'Status']} empty="No customers match.">{r.data.items.map((c) => <tr key={c.id}>
-      <td><A href={`/customers/${c.id}`}>{c.name}</A>{c.email && <span className="block text-sm">{c.email}</span>}</td><td className="whitespace-nowrap">{c.phone ?? '—'}</td><td><Badge value={c.tag} /></td>
-      <td>{c.ordersCount}</td><td>{c.deliveredCount}</td><td>{c.returnedCount}</td><td>{c.rejectedCount}</td><td className="whitespace-nowrap">{formatBDT(c.totalSpent)}</td><td>{percent(c.successRate)}</td><td>{date(c.lastOrderAt)}</td><td><Badge value={c.status} /></td></tr>)}</Table><Pager {...r.data} /></>}</State></>;
+    <State {...(tree.data ? r : tree)}>{r.data && <><Table heads={[<Sort key="n" k="name">Customer</Sort>, 'Phone', 'Police station', 'District', 'Tag', <Sort key="s" k="successRate">Success rate</Sort>, <Sort key="rr" k="returnRate">Return rate</Sort>, <Sort key="o" k="orders">Orders</Sort>, <Sort key="d" k="delivered">Delivered</Sort>, <Sort key="r" k="returned">Returned</Sort>, <Sort key="j" k="rejected">Rejected</Sort>, <Sort key="t" k="totalSpent">Spent</Sort>, <Sort key="l" k="lastOrderAt">Last order</Sort>, 'Status']} empty="No customers match.">{r.data.items.map((c) => <tr key={c.id}>
+      <td><A href={`/customers/${c.id}`}>{c.name}</A><span className="block text-sm">{c.registered ? 'Registered' : 'Guest'}</span>{c.email && <span className="block text-sm">{c.email}</span>}</td><td className="whitespace-nowrap">{c.phone ?? '—'}</td>
+      <td>{c.policeStation ?? '—'}</td><td>{c.district ?? '—'}</td><td><Badge value={c.tag} /></td><td>{percent(c.successRate)}</td><td>{percent(c.returnRate)}</td>
+      <td>{c.ordersCount}</td><td>{c.deliveredCount}</td><td>{c.returnedCount}</td><td>{c.rejectedCount}</td><td className="whitespace-nowrap">{formatBDT(c.totalSpent)}</td><td>{date(c.lastOrderAt)}</td><td><Badge value={c.status} /></td></tr>)}</Table><Pager {...r.data} /></>}</State></>;
 }
 
 /** Division, District, then an optional Police station, from the public location tree. */

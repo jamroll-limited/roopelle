@@ -13,10 +13,12 @@ interface SupplierRow { id: string; name: string; isSystem: boolean; isActive: b
 interface Taxon { id: string; name: string; depth?: number }
 export interface VariantHit { id: string; sku: string | null; label: string; onHand: number }
 export interface DraftLine { key: string; variantId: string; label: string; sku: string; onHand: number; quantity: string; unitCost: string; batchCode: string; expiresAt: string; /** The Purchase plan line this row buys; saving the Purchase marks it done. */ planLineId?: string }
-export interface Draft { supplierId: string; invoiceNo: string; purchasedAt: string; note: string; paidNow: string; paymentMethod: string; paymentReference: string; lines: DraftLine[] }
+interface DraftOffer { id: string; supplierName: string; availableQuantity: number; maxUnitPrice: string; quotedUnitPrice: string }
+export interface Draft { supplierId: string; invoiceNo: string; purchasedAt: string; note: string; paidNow: string; paymentMethod: string; paymentReference: string; lines: DraftLine[]; offer?: DraftOffer }
 interface CreatedProduct { name: string; variants: { id: string; sku: string | null }[] }
 interface PurchaseRow { id: string; purchaseNumber: string; supplier: { id: string; name: string; isSystem: boolean }; invoiceNo: string | null; purchasedAt: string; total: string; paid: string; units: number; lineCount: number }
 interface PurchaseData extends Omit<PurchaseRow, 'units' | 'lineCount'> {
+  issueId: string | null;
   note: string | null; createdByName: string | null; createdAt: string; balance: string;
   payments: { id: string; amount: string; method: string; reference: string | null; paidAt: string }[];
   lines: { id: string; variantId: string; sku: string | null; productName: string; variantName: string | null; quantity: number; unitCost: string; lineTotal: string; batchCode: string; expiresAt: string | null }[];
@@ -53,7 +55,7 @@ export function PurchaseList() {
   const { can } = useAdmin(); const allowed = can(P.PURCHASE_VIEW); const s = useListState();
   const r = useData<Paginated<PurchaseRow>>(allowed ? `/admin/purchases?${s.query}` : null);
   if (!allowed) return <Denied title="Purchases" what="see purchases" />;
-  return <><Head title="Purchases">{can(P.PURCHASE_MANAGE) && <A href="/purchases/new">New purchase</A>}</Head>
+  return <><Head title="Purchases"><A href="/purchase-issues">Purchase issues</A>{can(P.PURCHASE_MANAGE) && <A href="/purchases/new">New purchase</A>}</Head>
     <Range search />
     <State {...r}>{r.data && <>
       <Table heads={['Purchase', 'Date', 'Supplier', 'Invoice', 'Units', 'Total', 'Paid', 'To pay']} empty="No purchases match.">{r.data.items.map((x) => <tr key={x.id}><td className="whitespace-nowrap"><A href={`/purchases/${x.id}`}>{x.purchaseNumber}</A></td><td className="whitespace-nowrap">{day(x.purchasedAt)}</td><td>{x.supplier.name}</td><td>{x.invoiceNo ?? '—'}</td><td>{x.units}</td><td className="whitespace-nowrap">{formatBDT(x.total)}</td><td className="whitespace-nowrap">{formatBDT(x.paid)}</td><td className="whitespace-nowrap">{x.supplier.isSystem ? '—' : formatBDT(fromMinor(toMinor(x.total) - toMinor(x.paid)))}</td></tr>)}</Table>
@@ -67,8 +69,8 @@ export function PurchaseDetail({ id }: { id: string }) {
   const p = r.data;
   const cards: [string, string][] = p ? [['Total', formatBDT(p.total)], ['Paid', formatBDT(p.paid)], ['Still to pay', p.supplier.isSystem ? '—' : formatBDT(p.balance)]] : [];
   return <State {...r}>{p && <>
-    <Head title={p.purchaseNumber}><A href="/purchases">All purchases</A></Head>
-    <p className="mb-4"><A href={`/suppliers/${p.supplier.id}`}>{p.supplier.name}</A> · {day(p.purchasedAt)}{p.invoiceNo && ` · invoice ${p.invoiceNo}`}{p.createdByName && ` · entered by ${p.createdByName}`}</p>
+    <Head title={p.purchaseNumber}>{p.issueId && <A href={`/purchase-issues?purchaseId=${p.id}`}>View purchase issue</A>}<A href="/purchases">All purchases</A></Head>
+    <p className="mb-4">{can(P.LEDGER_VIEW) ? <A href={`/suppliers/${p.supplier.id}`}>{p.supplier.name}</A> : p.supplier.name} · {day(p.purchasedAt)}{p.invoiceNo && ` · invoice ${p.invoiceNo}`}{p.createdByName && ` · entered by ${p.createdByName}`}</p>
     <dl className="mb-6 grid gap-3 sm:grid-cols-3">{cards.map(([k, v]) => <div key={k} className="panel"><dt className="text-sm">{k}</dt><dd className="mt-1 text-2xl font-semibold text-ink">{v}</dd></div>)}</dl>
     {p.note && <p className="panel mb-6 whitespace-pre-wrap">{p.note}</p>}
     <h2 className="mb-3 text-lg">Products</h2>
@@ -106,7 +108,10 @@ const str = (v: unknown, or = '') => (typeof v === 'string' ? v : or);
 function readDraft(): Draft | null {
   try {
     const x = fields(JSON.parse(localStorage.getItem(KEY) ?? 'null')); const lines = Array.isArray(x.lines) ? x.lines.map(fields) : [];
+    const offer = fields(x.offer);
+    if (x.offer && (!str(offer.id) || !str(offer.supplierName) || !Number.isInteger(offer.availableQuantity) || Number(offer.availableQuantity) <= 0 || !lines.length || !str(lines[0].variantId))) return null;
     const d: Draft = {
+      offer: x.offer ? { id: str(offer.id), supplierName: str(offer.supplierName), availableQuantity: Number(offer.availableQuantity), maxUnitPrice: str(offer.maxUnitPrice), quotedUnitPrice: str(offer.quotedUnitPrice) } : undefined,
       supplierId: str(x.supplierId), invoiceNo: str(x.invoiceNo), purchasedAt: str(x.purchasedAt, today()), note: str(x.note), paidNow: str(x.paidNow), paymentMethod: str(x.paymentMethod, 'CASH'), paymentReference: str(x.paymentReference),
       lines: lines.length ? lines.map((l) => ({ ...newLine(), variantId: str(l.variantId), label: str(l.label), sku: str(l.sku), onHand: Number(l.onHand) || 0, quantity: str(l.quantity), unitCost: str(l.unitCost), batchCode: str(l.batchCode), expiresAt: str(l.expiresAt), ...(str(l.planLineId) && { planLineId: str(l.planLineId) }) })) : [newLine()],
     };
@@ -114,12 +119,23 @@ function readDraft(): Draft | null {
   } catch { return null; }
 }
 
-/** Opens a new Purchase from Purchase plan lines: they are written as the unsaved draft, so the form comes up pre-filled and nothing is saved. False when Store keeps the draft already there. */
-export function writePlanDraft(lines: { planLineId: string; variantId: string; label: string; sku: string; onHand: number; quantity: number }[]) {
+/** Moving into the form only prepares a draft. Replacing an unsaved invoice always needs confirmation. */
+function replaceDraft(d: Draft) {
   if (localStorage.getItem(KEY) && !confirm('You have an unsaved purchase draft. Replace it with these lines?')) return false;
-  const d: Draft = { ...blank(), lines: lines.map((l) => ({ ...newLine(), ...l, quantity: String(l.quantity) })) };
   localStorage.setItem(KEY, JSON.stringify(d));
   return true;
+}
+
+export function writePlanDraft(lines: { planLineId: string; variantId: string; label: string; sku: string; onHand: number; quantity: number }[]) {
+  return replaceDraft({ ...blank(), lines: lines.map((l) => ({ ...newLine(), ...l, quantity: String(l.quantity) })) });
+}
+
+export function writeIssueDraft(x: DraftOffer & { supplierId: string; requestedQuantity: number; variantId: string; sku: string | null; onHand: number }, label: string) {
+  const { id, supplierName, availableQuantity, maxUnitPrice, quotedUnitPrice } = x;
+  return replaceDraft({
+    ...blank(), supplierId: x.supplierId, offer: { id, supplierName, availableQuantity, maxUnitPrice, quotedUnitPrice },
+    lines: [{ ...newLine(), variantId: x.variantId, label, sku: x.sku ?? '', onHand: x.onHand, quantity: String(Math.min(x.requestedQuantity, availableQuantity)), unitCost: quotedUnitPrice }],
+  });
 }
 
 /** Search-as-you-type over variants; "not listed" hands the typed name to the quick-add product pop-up. */
@@ -148,7 +164,7 @@ export function PurchaseForm() {
   const [d, setD] = useState<Draft>(blank); const dr = useRef(d); const [restored, setRestored] = useState(false); const [saved, setSaved] = useState<{ id: string; purchaseNumber: string } | null>(null);
   const [dlg, setDlg] = useState<'supplier' | 'brand' | 'category' | null>(null); const [product, setProduct] = useState<{ key: string; name: string } | null>(null);
   const [brandId, setBrandId] = useState(''); const [categoryId, setCategoryId] = useState('');
-  const suppliers = useData<SupplierRow[]>(allowed ? '/admin/suppliers' : null);
+  const suppliers = useData<SupplierRow[]>(allowed && can(P.PRODUCT_VIEW) && !d.offer ? '/admin/suppliers' : null);
   const brands = useData<Taxon[]>(product ? '/admin/brands' : null); const cats = useData<Taxon[]>(product || dlg === 'category' ? '/admin/categories' : null);
   // A refresh keeps the draft: it is written on every edit and read back once the page is up.
   useEffect(() => { const saved = readDraft(); if (saved) { dr.current = saved; setD(saved); setRestored(true); } }, []);
@@ -167,7 +183,8 @@ export function PurchaseForm() {
     if (at >= 0) throw new RequestError(400, `Line ${at + 1}: choose a product`);
     const p = await api<{ id: string; purchaseNumber: string }>('/admin/purchases', 'POST', {
       supplierId: x.supplierId, invoiceNo: x.invoiceNo || undefined, purchasedAt: x.purchasedAt, note: x.note || undefined,
-      ...(paid > 0 ? { paidNow: x.paidNow, paymentMethod: x.paymentMethod, paymentReference: x.paymentReference || undefined } : {}),
+      issueId: x.offer?.id,
+      ...(!system && x.paidNow.trim() ? { paidNow: x.paidNow, paymentMethod: x.paymentMethod, paymentReference: x.paymentReference || undefined } : {}),
       lines: x.lines.map((l) => ({ variantId: l.variantId, quantity: Number(l.quantity), unitCost: l.unitCost, batchCode: l.batchCode, expiresAt: l.expiresAt || undefined })),
       ...(planLineIds.length ? { planLineIds } : {}),
     });
@@ -178,12 +195,12 @@ export function PurchaseForm() {
   return <>
     <Head title="New purchase"><A href="/purchases">All purchases</A>{restored && <button type="button" className="btn btn-outline btn-sm" onClick={startOver}>Start over</button>}</Head>
     {saved && <p role="status" className="panel mb-4">Saved purchase <A href={`/purchases/${saved.id}`}>{saved.purchaseNumber}</A>. The form is empty for the next one.</p>}
-    {restored && <p role="status" className="panel mb-4">Your unsaved draft was restored. It is kept in this browser until you save it.</p>}
+    {d.offer ? <p role="status" className="panel mb-4">From <A href="/purchase-issues">Purchase issues</A>. The supplier offered up to {d.offer.availableQuantity} units at {formatBDT(money(d.offer.quotedUnitPrice), { isMinor: true })} each. Your maximum was {formatBDT(money(d.offer.maxUnitPrice), { isMinor: true })}. Check the actual quantity and cost before saving. Saving closes this offer, even if you buy fewer units.</p> : restored && <p role="status" className="panel mb-4">Your unsaved draft was restored. It is kept in this browser until you save it.</p>}
     {d.lines.some((l) => l.planLineId) && <p role="status" className="panel mb-4">Some lines come from the Purchase plan. Saving this purchase marks them done and moves their product requests on. Nothing is saved until you press Save purchase.</p>}
     <Form onSubmit={save} className="grid gap-4">{({ busy, error }) => <fieldset className="grid min-w-0 gap-4">
       <legend className="sr-only">Purchase</legend>
       <section className="panel grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div><Field name="supplierId" label="Supplier" as="select" value={d.supplierId} onChange={(e) => set({ supplierId: e.target.value })}><option value="" disabled>Choose a supplier</option>{(suppliers.data ?? []).filter((x) => x.isActive || x.id === d.supplierId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Field>{can(P.SUPPLIER_EDIT) && <button type="button" className="mt-1 text-sm font-semibold text-brand underline" onClick={() => setDlg('supplier')}>New supplier</button>}</div>
+        {d.offer ? <div><span className="label">Supplier</span><p className="py-2 font-semibold text-ink">{d.offer.supplierName}</p></div> : <div><Field name="supplierId" label="Supplier" as="select" value={d.supplierId} onChange={(e) => set({ supplierId: e.target.value })}><option value="" disabled>Choose a supplier</option>{(suppliers.data ?? []).filter((x) => x.isActive || x.id === d.supplierId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Field>{can(P.SUPPLIER_EDIT) && <button type="button" className="mt-1 text-sm font-semibold text-brand underline" onClick={() => setDlg('supplier')}>New supplier</button>}</div>}
         <Field name="invoiceNo" label="Invoice number" optional value={d.invoiceNo} onChange={(e) => set({ invoiceNo: e.target.value })} />
         <Field name="purchasedAt" label="Invoice date" type="date" max={today()} value={d.purchasedAt} onChange={(e) => set({ purchasedAt: e.target.value })} />
         <Field name="note" label="Note" optional value={d.note} onChange={(e) => set({ note: e.target.value })} />
@@ -191,12 +208,12 @@ export function PurchaseForm() {
       <section className="panel grid gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg">Products on the invoice</h2><button type="button" className="btn btn-soft btn-sm" onClick={() => edit((x) => ({ ...x, lines: [...x.lines, newLine()] }))}><Plus size={16} aria-hidden />Add line</button></div>
         <ol className="grid gap-3">{d.lines.map((l, i) => { const at = `lines.${i}.`; return <li key={l.key} className="grid gap-3 rounded-2xl border border-line p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_6rem_8rem_9rem_10rem_auto]">
-          <div className="sm:col-span-2 lg:col-span-1"><VariantPicker line={l} onPick={(v) => setLine(l.key, { variantId: v.id, label: v.label, sku: v.sku ?? '', onHand: v.onHand })} onAdd={can(P.PRODUCT_EDIT) ? (name) => addProduct(l.key, name) : undefined} /><input type="hidden" name={`${at}variantId`} value={l.variantId} readOnly /></div>
-          <Field prefix={at} name="quantity" label="Quantity" type="number" min={1} step={1} inputMode="numeric" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} />
+          <div className="sm:col-span-2 lg:col-span-1">{l.planLineId || (d.offer && !i) ? <><span className="label">{l.planLineId ? 'Planned product' : 'Offered product'}</span><p className="font-semibold text-ink">{l.label}</p><p className="text-sm">{l.sku && `SKU ${l.sku} · `}{l.onHand} in stock</p></> : <VariantPicker line={l} onPick={(v) => setLine(l.key, { variantId: v.id, label: v.label, sku: v.sku ?? '', onHand: v.onHand })} onAdd={can(P.PRODUCT_EDIT) ? (name) => addProduct(l.key, name) : undefined} />}<input type="hidden" name={`${at}variantId`} value={l.variantId} readOnly /></div>
+          <Field prefix={at} name="quantity" label="Quantity" type="number" min={1} max={l.variantId === d.lines[0].variantId ? d.offer?.availableQuantity : undefined} step={1} inputMode="numeric" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} />
           <Field prefix={at} name="unitCost" label="Unit cost" inputMode="decimal" placeholder="0.00" value={l.unitCost} onChange={(e) => setLine(l.key, { unitCost: e.target.value })} />
           <Field prefix={at} name="batchCode" label="Batch number" maxLength={60} value={l.batchCode} onChange={(e) => setLine(l.key, { batchCode: e.target.value })} />
           <Field prefix={at} name="expiresAt" label="Expiry date" optional type="date" value={l.expiresAt} onChange={(e) => setLine(l.key, { expiresAt: e.target.value })} />
-          <div className="flex items-end justify-between gap-3 sm:col-span-2 lg:col-span-1 lg:flex-col lg:items-end lg:justify-start"><p><span className="label">Line total</span><span className="block min-h-10.5 py-2 font-semibold text-ink">{formatBDT(money(l.unitCost) * (Number(l.quantity) || 0), { isMinor: true })}</span></p>{d.lines.length > 1 && <button type="button" className="btn btn-outline btn-sm" aria-label={`Remove line ${i + 1}`} onClick={() => edit((x) => ({ ...x, lines: x.lines.filter((y) => y.key !== l.key) }))}>Remove</button>}</div>
+          <div className="flex items-end justify-between gap-3 sm:col-span-2 lg:col-span-1 lg:flex-col lg:items-end lg:justify-start"><p><span className="label">Line total</span><span className="block min-h-10.5 py-2 font-semibold text-ink">{formatBDT(money(l.unitCost) * (Number(l.quantity) || 0), { isMinor: true })}</span></p>{d.lines.length > 1 && (!d.offer || i > 0) && <button type="button" className="btn btn-outline btn-sm" aria-label={`Remove line ${i + 1}`} onClick={() => edit((x) => ({ ...x, lines: x.lines.filter((y) => y.key !== l.key) }))}>Remove</button>}</div>
         </li>; })}</ol>
       </section>
       <section className="panel grid gap-4 sm:grid-cols-3">

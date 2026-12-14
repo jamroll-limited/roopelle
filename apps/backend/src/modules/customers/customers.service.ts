@@ -9,8 +9,7 @@ type Thresholds = typeof CUSTOMER_TAG_DEFAULTS;
 const PHONE_TAKEN = 'Another customer already uses this phone number';
 
 /**
- * Customers in an area: one who saved an address there, or whose order was shipped there. The Customers list and SMS
- * campaigns share it. No area chosen: no condition.
+ * Drop batches and SMS campaigns match the Customers list: any saved or shipped address in the area.
  */
 export function customerAreaWhere(a: { divisionId?: string; districtId?: string; policeStationId?: string }): Prisma.UserWhereInput[] {
   if (!a.policeStationId && !a.districtId && !a.divisionId) return [];
@@ -149,7 +148,7 @@ export class CustomersService {
       if (me.phone === key) return key;
       if (!me.isStaff && (await this.phoneTaken(tx, key, userId))) throw new ConflictException(PHONE_TAKEN);
       await tx.user.update({ where: { id: userId }, data: { phone: key, phoneKey: me.isStaff ? null : key, phoneVerifiedAt: null } });
-      if (me.phone) await this.promoteLeftover(tx, me.phone);
+      if (!me.isStaff && me.phone) await this.promoteLeftover(tx, me.phone);
       return key;
     }).catch((e) => { throw e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' ? new ConflictException(PHONE_TAKEN) : e; });
   }

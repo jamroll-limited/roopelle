@@ -1,5 +1,5 @@
 import { BadRequestException, Controller, Get, HttpCode, NotFoundException, Param, Post, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { PERMISSIONS as P } from '@roopelle/shared';
+import { monthSchema as month, PERMISSIONS as P } from '@roopelle/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { csv } from '../../common/csv.js';
@@ -13,7 +13,6 @@ const text = (max: number) => z.string().trim().min(1).max(max);
 const createSchema = z.object({ variantId: text(64), batchId: text(64), direction: z.enum(['PLUS', 'MINUS']), quantity: z.coerce.number().int().min(1).max(1_000_000), reason: text(80), note: text(500) });
 const declineSchema = z.object({ note: text(500) });
 const listQuery = z.object({ q: z.string().trim().max(120).optional(), status: z.enum(['PENDING', 'APPLIED', 'DECLINED']).optional(), variantId: z.string().max(64).optional(), page: z.coerce.number().int().min(1).default(1), perPage: z.coerce.number().int().min(1).max(100).default(25) });
-const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-12');
 const reportQuery = z.object({ from: month.optional(), to: month.optional() });
 const here = (d: Date) => d.toLocaleString('sv-SE', { timeZone: 'Asia/Dhaka' }).slice(0, 7);
 

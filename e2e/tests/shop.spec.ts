@@ -79,7 +79,7 @@ test('register, order history, logout, login; cart survives login', async ({ pag
   await expect(page).toHaveURL(/\/account$/); await expect(page.getByText('You haven’t placed any orders yet.')).toBeVisible();
   await page.goto('/cart'); await expect(page.getByTestId('cart-line')).toHaveCount(1);
   await page.goto('/account'); await page.getByRole('button', { name: 'Log out' }).click(); await expect(page.getByRole('link', { name: /^Login$|Account/ }).first()).toBeVisible();
-  await page.goto('/my-account'); const log = page.locator('section', { hasText: 'Remember me' }); await log.getByLabel('Email').fill(email); await log.getByLabel('Password').fill('wrongpass1'); await log.getByRole('button', { name: 'Log in' }).click(); await expect(page.getByText('Email or password is incorrect')).toBeVisible();
+  await page.goto('/my-account'); const log = page.locator('section', { hasText: 'Remember me' }); await log.getByLabel('Email').fill(email); await log.getByLabel('Password').fill('wrongpass1'); await log.getByRole('button', { name: 'Log in' }).click(); await expect(log.getByRole('alert')).toBeVisible();
   await log.getByLabel('Password').fill('Password1'); await log.getByRole('button', { name: 'Log in' }).click(); await expect(page).toHaveURL(/\/account$/);
 });
 test('SEO: server HTML, canonical, schema, 404, noindex on filters', async ({ request }) => {

@@ -10,7 +10,7 @@ type PlanLine = { id: string; source: string; quantity: number; note: string | n
 const as = async (permissions: string[]) => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('T31_').toUpperCase(), permissions }).expect(201)).body;
   const email = `${uniq('t31')}@test.local`;
-  await admin.post('/admin/staff').send({ name: 'T31 Employee', email, password: 'Password123', roles: [role.name] }).expect(201);
+  await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'T31 Employee', email, password: 'Password123', roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password: 'Password123' }).expect(200); return c;
 };
 /** A variant with its on-hand and alert level set straight on the stock record. */
@@ -208,15 +208,17 @@ describe('saving a Purchase settles the plan lines it carries', () => {
     expect(await t.db.productRequestStatusChange.count({ where: { requestId: r.id } })).toBe(0);
   });
 
-  it('saves nothing when a plan line was already bought, removed or never existed', async () => {
+  it('saves nothing for a removed, nonexistent, already bought or mismatched plan line', async () => {
     const s = await supplier(); const v = await make(0); const w = await make(0); const r = await request();
     const lines = await plan(); const a = ofVariant(lines, v.id)[0]; const b = ofVariant(lines, w.id)[0]; const q = ofRequest(lines, r.id)[0];
     await admin.delete(`/admin/purchase-plan/lines/${b.id}`).expect(204);
     const purchases = await t.db.purchase.count();
-    for (const planLineIds of [[a.id, b.id], [a.id, 'no-such-line'], [q.id, a.id, b.id]]) {
+    for (const planLineIds of [[a.id, b.id], [a.id, 'no-such-line'], [q.id, a.id]]) {
       const res = await buy(s.id, [{ variantId: v.id, quantity: 5 }], { planLineIds }).expect(400);
       expect(res.body.errors[0].path).toBe('planLineIds');
     }
+    await admin.patch(`/admin/purchase-plan/lines/${q.id}`).send({ variantId: w.id }).expect(200);
+    await buy(s.id, [{ variantId: v.id, quantity: 5 }], { planLineIds: [a.id, q.id] }).expect(400);
     expect(await t.db.purchase.count()).toBe(purchases);
     expect((await t.db.inventory.findUniqueOrThrow({ where: { variantId: v.id } })).quantity).toBe(0);
     expect(await t.db.stockBatch.count({ where: { variantId: v.id, supplierId: s.id } })).toBe(0);
@@ -271,7 +273,7 @@ describe('permissions', () => {
   it('is open to the Store role and not to the Delivery man', async () => {
     const role = async (name: string) => {
       const email = `${uniq('t31r')}@test.local`;
-      await admin.post('/admin/staff').send({ name: 'Role Person', email, password: 'Password123', roles: [name] }).expect(201);
+      await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Role Person', email, password: 'Password123', roles: [name] }).expect(201);
       const c = t.client(); await c.post('/auth/login').send({ email, password: 'Password123' }).expect(200); return c;
     };
     expect(Array.isArray(await plan(await role('STORE')))).toBe(true);

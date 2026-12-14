@@ -23,7 +23,7 @@ type Placed = Order & { label: string };
 type Alert<T> = { threshold: number | null; items: T[] };
 const staff = async (roles: string[]): Promise<Staff> => {
   const email = `${uniq('dash')}@test.local`;
-  const id: string = (await admin.post('/admin/staff').send({ name: 'Rafiq Hossain', email, password, roles }).expect(201)).body.id;
+  const id: string = (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Rafiq Hossain', email, password, roles }).expect(201)).body.id;
   const c = t.client();
   await c.post('/auth/login').send({ email, password }).expect(200);
   return { id, c };
@@ -556,6 +556,14 @@ describe('Permissions', () => {
 });
 
 describe('Cache', () => {
+  it('refreshes this role’s cached figures on demand before the TTL expires', async () => {
+    const a = await fresh();
+    await placed(prod.main.variantId, 1);
+    const b = (await admin.get('/admin/dashboard/figures?refresh=1').expect(200)).body as DashboardFiguresDTO;
+    expect(b.orders!.today.pending).toBe(a.orders!.today.pending + 1);
+    expect((await figures()).updatedAt).toBe(b.updatedAt);
+  });
+
   it('keeps the figures for 300 seconds, shows when they were made, and refreshes once the cache entry is gone or a setting is saved', async () => {
     const a = await fresh();
     expect(a.cacheSeconds).toBe(300);

@@ -1,4 +1,4 @@
-import type { ReturnDTO, ReturnRoomDTO, UnfitItemDTO } from '@roopelle/shared';
+import { fromMinor, toMinor, type DeliveryPartnerDTO, type MerchandiseReportDTO, type ReturnDTO, type ReturnRoomDTO, type ShipmentReportDTO, type UnfitItemDTO } from '@roopelle/shared';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Order } from '../src/generated/prisma/client.js';
 import { OPENING_SUPPLIER_ID } from '../src/modules/stock/stock.service.js';
@@ -15,7 +15,7 @@ interface Staff { id: string; c: TestClient }
 interface Man extends Staff { partner: { id: string } }
 const staff = async (roles: string[]): Promise<Staff> => {
   const email = `${uniq('rt')}@test.local`;
-  const id: string = (await admin.post('/admin/staff').send({ name: 'Rafiq Hossain', email, password, roles }).expect(201)).body.id;
+  const id: string = (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Rafiq Hossain', email, password, roles }).expect(201)).body.id;
   const c = t.client();
   await c.post('/auth/login').send({ email, password }).expect(200);
   return { id, c };
@@ -52,7 +52,7 @@ const handedOver = async (m: Man, lines: [string, number][]): Promise<Order> => 
 };
 const items = (o: Order) => t.db.orderItem.findMany({ where: { orderId: o.id }, orderBy: { id: 'asc' } });
 const returned = (m: Man, o: Order) => m.c.post(`/admin/me/orders/${o.id}/outcome`).send({ outcome: 'RETURNED', cashCollected: '0' }).expect(200);
-const intake = (c: TestClient, o: Order, lines: { orderItemId: string; quantity: number }[], note?: string) => c.post(`/admin/orders/${o.id}/returns`).send({ lines, note, reason: 'Other' });
+const intake = (c: TestClient, o: { id: string }, lines: { orderItemId: string; quantity: number }[], note?: string) => c.post(`/admin/orders/${o.id}/returns`).send({ lines, note, reason: 'Other' });
 const check = (c: TestClient, r: ReturnDTO, lines: { fit: number; unfit: number; opened?: boolean; reason?: string }[]) => c.post(`/admin/returns/${r.id}/check`).send({ lines: r.lines.map((l, n) => ({ lineId: l.id, ...lines[n] })) });
 const unfitOf = async (c: TestClient, orderId: string) => ((await c.get('/admin/unfit').expect(200)).body as UnfitItemDTO[]).filter((u) => u.orderId === orderId);
 const setLate = (value: boolean) => admin.put('/admin/settings/returns.late').send({ value }).expect(200);
@@ -76,6 +76,17 @@ afterAll(async () => {
 });
 
 describe('Fit goods go back on-hand on the original Batch', () => {
+  it('does not let a correction count received goods as kept, before or after the check', async () => {
+    const m = await man(); const v = await stocked(await supplier());
+    const { o, line, ret } = await received(m, v, 3, 2);
+    const revise = (keptQuantity: number) => admin.post(`/admin/orders/${o.id}/outcome/change`).send({ outcome: 'PARTIAL_DELIVERY', lines: [{ itemId: line.id, keptQuantity }], cashCollected: '0', note: 'Correcting units kept' });
+    await revise(2).expect(400);
+    await check(admin, ret, [{ fit: 1, unfit: 0 }]).expect(200); // one fit and one recorded missing
+    await revise(2).expect(400);
+    await revise(1).expect(200);
+    expect(await onHand(v.variantId)).toBe(18);
+  });
+
   it('raises on-hand with RETURN movements on the Batch the order took them from, once, and logs received and checked on the order', async () => {
     const m = await man(); const s = await supplier(); const v = await stocked(s);
     const { o, ret } = await received(m, v, 3);
@@ -163,6 +174,52 @@ describe('Limits and missing goods', () => {
     expect((await admin.get(`/admin/returns/${ret.id}`).expect(200)).body.lines[0]).toMatchObject({ fit: 1, unfit: 1, missing: 1 });
   });
 
+  it.each(['explicit zero', 'omitted'])('credits a fully kept second SKU only when confirmed at Pathao partial intake (%s)', async (entry) => {
+    const s = await supplier(); const a = await stocked(s); const b = await stocked(s);
+    const o = (await admin.post('/admin/orders/manual').send({
+      phone: address.phone, name: address.fullName, policeStationId: station.id, line1: address.line1, source: 'PHONE', confirm: true,
+      items: [{ variantId: a.variantId, quantity: 1 }, { variantId: b.variantId, quantity: 2 }],
+    }).expect(201)).body as { id: string; orderNumber: string };
+    const totals = async () => ((await admin.get('/admin/reports/merchandise').query({ from: today, to: today }).expect(200)).body as MerchandiseReportDTO).totals;
+    const before = await totals();
+    const partners = (await admin.get('/admin/delivery-partners').expect(200)).body as DeliveryPartnerDTO[];
+    const stationUrl = `/admin/locations/stations/${station.id}`;
+    await admin.patch(stationUrl).send({ deliveryPartnerId: partners.find((p) => p.courierCode === 'PATHAO')!.id }).expect(200);
+    try {
+      await admin.post('/admin/orders/print').send({ ids: [o.id] }).expect(200);
+      const booked = (await admin.post('/admin/pathao/book').send({ orderIds: [o.id] }).expect(200)).body.results[0];
+      expect(booked.ok).toBe(true);
+      await t.raw().post('/api/v1/webhooks/pathao').set('X-PATHAO-Signature', 'test-pathao-webhook-secret')
+        .send({ consignment_id: booked.consignmentId, merchant_order_id: o.orderNumber, event: 'order.partial-delivery', updated_at: `${today} 12:00:00`, collected_amount: '2000' }).expect(202);
+    } finally { await admin.patch(stationUrl).send({ deliveryPartnerId: station.deliveryPartnerId }).expect(200); }
+
+    const room = (await admin.get(`/admin/orders/${o.id}/returns`).expect(200)).body.room as ReturnRoomDTO;
+    expect(room.status).toBe('PARTIAL_DELIVERY');
+    expect(room.lines.map((l) => l.keptQuantity)).toEqual([null, null]);
+    expect(await totals()).toEqual(before);
+    const refused = { orderItemId: room.lines.find((l) => l.name === a.name)!.itemId, quantity: 1 };
+    const retained = { orderItemId: room.lines.find((l) => l.name === b.name)!.itemId, quantity: 0 };
+    await intake(admin, o, [{ ...refused, quantity: 0 }, retained]).expect(400);
+    const duplicate = await intake(admin, o, [refused, retained, retained]).expect(400);
+    expect(duplicate.body.errors[0].path).toBe('lines.2.orderItemId');
+
+    const explicit = entry === 'explicit zero';
+    const ret = (await intake(admin, o, explicit ? [refused, retained] : [refused]).expect(200)).body as ReturnDTO;
+    expect(ret.lines).toMatchObject([refused]);
+    const expected = explicit ? { units: before.units + 2, value: fromMinor(toMinor(before.value) + 200_000) } : before;
+    expect(await totals()).toEqual(expected);
+    await check(admin, ret, [{ fit: 1, unfit: 0 }]).expect(200);
+    expect(await totals()).toEqual(expected);
+    const after = (await admin.get(`/admin/orders/${o.id}/returns`).expect(200)).body.room as ReturnRoomDTO;
+    expect(after.lines.find((l) => l.itemId === refused.orderItemId)).toMatchObject({ keptQuantity: 0, room: 0, waiting: false });
+    expect(after.lines.find((l) => l.itemId === retained.orderItemId)).toMatchObject({ keptQuantity: explicit ? 2 : null, room: explicit ? 0 : 2, waiting: false });
+    const order = (await admin.get(`/admin/orders/${o.id}`).expect(200)).body;
+    if (explicit) expect(order.logs).toContainEqual(expect.objectContaining({ field: 'keptQuantity', itemId: retained.orderItemId, fromValue: null, toValue: '2' }));
+    const day = order.deliveryDate.slice(0, 10);
+    const shipments = (await admin.get('/admin/reports/pathao').query({ from: day, to: day, day }).expect(200)).body as ShipmentReportDTO;
+    expect(shipments.consignments.find((c) => c.orderId === o.id)?.returned).toBe(explicit ? '1000.00' : null);
+  });
+
   it('takes the returned quantity at intake for orders with no kept quantity (Pathao, status PATCH) and sets it', async () => {
     const m = await man(); const s = await supplier(); const v = await stocked(s);
     const o = await handedOver(m, [[v.variantId, 3]]);
@@ -227,7 +284,8 @@ describe('Supplier return', () => {
     expect(await unfitOf(admin, o.id)).toMatchObject([{ remaining: 1 }]);
     const l = (await admin.get(`/admin/suppliers/${s.id}/ledger`).expect(200)).body;
     expect([l.totalPurchased, l.totalPaid, l.totalReturned, l.balanceToPay]).toEqual(['500.00', '0.00', '75.00', '425.00']);
-    expect(l.lines.at(-1)).toMatchObject({ kind: 'RETURN', amount: '75.00', balance: '425.00' });
+    const credit = l.lines.at(-1);
+    expect(credit).toMatchObject({ kind: 'RETURN', supplierReturnId: r.id, amount: '75.00', balance: '425.00' });
     const mv = await t.db.stockMovement.findMany({ where: { referenceType: 'supplier-return', referenceId: r.id } });
     expect(mv.map((x) => [x.kind, x.quantity, x.batchId])).toEqual([['SUPPLIER_RETURN', 0, v.batchId]]);
     expect(await onHand(v.variantId)).toBe(16);
@@ -236,6 +294,17 @@ describe('Supplier return', () => {
     await store.c.post(`/admin/unfit/${u.id}/supplier-return`).send({ quantity: 2 }).expect(409); // only 1 left
     await store.c.post(`/admin/unfit/${u.id}/supplier-return`).send({ quantity: 1 }).expect(200);
     expect(await unfitOf(admin, o.id)).toEqual([]);
+    // Evidence stays reachable from the exact credit even after the Unfit item leaves the queue.
+    const path = `/admin/supplier-returns/${credit.supplierReturnId}`;
+    const accounts = await staff(['ACCOUNTS']);
+    expect((await accounts.c.get(path).expect(200)).body).toMatchObject({
+      id: r.id, supplierId: s.id, supplierName: s.name, variantId: v.variantId, productName: v.name,
+      batchId: v.batchId, batchCode: r.batchCode, quantity: 3, unitCost: '25.00', amount: '75.00', createdAt: credit.date,
+      note: 'Faulty lot', reason: 'Expired', createdByName: 'Rafiq Hossain', orderId: o.id, purchaseId: before.lines[1].purchaseId,
+    });
+    await store.c.get(path).expect(403);
+    await t.client().get(path).expect(401);
+    await admin.get('/admin/supplier-returns/missing').expect(404);
   });
 
   it('cannot go to the Opening stock Supplier, which is not a real Supplier', async () => {
@@ -266,11 +335,49 @@ describe('Late returns', () => {
       expect(ret.late).toBe(true);
       expect((await t.db.orderItem.findUniqueOrThrow({ where: { id: line.id } })).keptQuantity).toBe(1);
       await check(admin, ret, [{ fit: 1, unfit: 1, reason: 'Opened box' }]).expect(200);
+      await admin.post(`/admin/orders/${o.id}/outcome/change`).send({ outcome: 'RETURNED', cashCollected: '0', note: 'Change after a late return' }).expect(400);
+      expect((await items(o))[0].keptQuantity).toBe(1);
       expect(await onHand(v.variantId)).toBe(18); // 17 after the sale + 1 fit
       expect(await t.db.missingGoods.count({ where: { orderId: o.id } })).toBe(0);
       expect(await unfitOf(admin, o.id)).toMatchObject([{ quantity: 1 }]);
     } finally { await setLate(false); }
     await intake(admin, o, [{ orderItemId: line.id, quantity: 1 }]).expect(400);
+  });
+
+  it.each(['sequential', 'concurrent', 'short'])('settles two open late Returns on different lines once (%s)', async (mode) => {
+    const s = await supplier(); const a = await stocked(s); const b = await stocked(s);
+    // A one-poisha discount rounds away on either line alone, but must survive both checks together.
+    const o = (await admin.post('/admin/orders/manual').send({
+      phone: address.phone, name: address.fullName, line1: address.line1, policeStationId: station.id, source: 'PHONE', confirm: true,
+      items: [a, b].map(({ variantId }) => ({ variantId, quantity: 1 })), discount: '0.01', deliveryCharge: '70',
+    }).expect(201)).body;
+    for (const status of ['PACKED', 'HANDED_OVER']) await admin.patch(`/admin/orders/${o.id}/status`).send({ status, notifyCustomer: false }).expect(200);
+    await admin.post(`/admin/orders/${o.id}/outcome`).send({ outcome: 'DELIVERED', cashCollected: o.grandTotal }).expect(200);
+    const { userId, items: [first, second] } = (await admin.get(`/admin/orders/${o.id}`).expect(200)).body;
+    const customer = async () => {
+      const c = (await admin.get(`/admin/customers/${userId}`).expect(200)).body;
+      return { delivered: c.deliveredCount, returned: c.returnedCount, spent: toMinor(c.totalSpent) };
+    };
+    const before = await customer();
+    await setLate(true);
+    try {
+      const one = (await intake(admin, o, [{ orderItemId: first.id, quantity: 1 }]).expect(200)).body as ReturnDTO;
+      const two = (await intake(admin, o, [{ orderItemId: second.id, quantity: 1 }]).expect(200)).body as ReturnDTO;
+      expect(await customer()).toEqual(before);
+      const short = mode === 'short';
+      const settle = (r: ReturnDTO, fit: number) => check(admin, r, [{ fit, unfit: 0 }]).expect(200);
+      const partial = { ...before, spent: before.spent - 100_000 };
+      if (mode === 'concurrent') await Promise.all([settle(one, 1), settle(two, 1)]);
+      else {
+        await settle(one, 1);
+        expect((await admin.get(`/admin/returns/${two.id}`).expect(200)).body.status).toBe('OPEN');
+        expect(await customer()).toEqual(partial);
+        await settle(two, short ? 0 : 1);
+      }
+      expect(await customer()).toEqual(short ? partial : { delivered: before.delivered - 1, returned: before.returned + 1, spent: before.spent - 199_999 });
+      expect((await admin.get(`/admin/inventory/${first.variantId}/stock-card`).expect(200)).body.onHand).toBe(20);
+      expect((await admin.get(`/admin/inventory/${second.variantId}/stock-card`).expect(200)).body.onHand).toBe(short ? 19 : 20);
+    } finally { await setLate(false); }
   });
 });
 

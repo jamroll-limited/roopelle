@@ -8,7 +8,7 @@ const password = 'Password123';
 const as = async (permissions: string[]) => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('T22_').toUpperCase(), permissions }).expect(201)).body;
   const email = `${uniq('t22')}@test.local`;
-  await admin.post('/admin/staff').send({ name: 'T22 Employee', email, password, roles: [role.name] }).expect(201);
+  await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'T22 Employee', email, password, roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password }).expect(200); return c;
 };
 const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
@@ -24,12 +24,16 @@ const owing = async (owed: string, o: Record<string, unknown> = {}) => {
 
 describe('Pay a Supplier outside a Purchase', () => {
   it('takes the payment off the balance, keeps it on the ledger, gives a receipt and writes an audit entry', async () => {
-    const { s } = await owing('500');
+    const { s, purchase } = await owing('500');
     const r = (await pay(s.id, { amount: '200', method: 'BKASH', reference: 'TX-77', note: 'Part payment' }).expect(201)).body;
     expect(r).toMatchObject({ supplier: { id: s.id, name: s.name }, amount: '200.00', method: 'BKASH', reference: 'TX-77', note: 'Part payment', balanceAfter: '300.00', isAdvance: false, reversalOfId: null, reversedBy: null });
     const l = await ledger(s.id);
     expect(l).toMatchObject({ totalPurchased: '500.00', totalPaid: '200.00', balanceToPay: '300.00', isAdvance: false });
     expect(l.lines.at(-1)).toMatchObject({ kind: 'PAYMENT', amount: '200.00', balance: '300.00', paymentId: r.id, reversed: false });
+    // A later invoice on the same business day must not change a reprinted receipt.
+    const { variantId } = purchase.lines[0];
+    await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: today, lines: [{ variantId, quantity: 1, unitCost: '50', batchCode: uniq('B') }] }).expect(201);
+    expect((await ledger(s.id)).balanceToPay).toBe('350.00');
     expect((await admin.get(`/admin/supplier-payments/${r.id}`).expect(200)).body).toMatchObject({ id: r.id, amount: '200.00', balanceAfter: '300.00', createdByName: expect.any(String) });
     await admin.get('/admin/supplier-payments/missing-id').expect(404);
     await admin.post('/admin/suppliers/missing-id/payments').send({ amount: '1', method: 'CASH' }).expect(404);

@@ -7,10 +7,57 @@ const t = await boot(); const admin = await t.admin();
 afterAll(async () => { await t.app.close(); });
 const password = 'Password123';
 const createRole = async (permissions: string[]) => (await admin.post('/admin/roles').send({ name: uniq('CUSTOM_').toUpperCase(), permissions }).expect(201)).body;
-const employee = async (roles: string[]) => { const email = `${uniq('employee')}@test.local`; const u = (await admin.post('/admin/staff').send({ name: 'Test Employee', email, password, roles }).expect(201)).body; return { ...u, email }; };
+const employee = async (roles: string[]) => { const email = `${uniq('employee')}@test.local`; const u = (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Test Employee', email, password, roles }).expect(201)).body; return { ...u, email }; };
 const login = async (email: string) => { const c = t.client(); await c.post('/auth/login').set('User-Agent', 'Roles test browser').send({ email, password }).expect(200); return c; };
 
 describe('Roles and Employees', () => {
+  it('requires a contact phone and real calendar date, and keeps legacy values unknown until edited', async () => {
+    const roles = ['STORE']; const email = `${uniq('record')}@test.local`;
+    const input = { name: 'Store Employee', email, password, roles, phone: '+8801700000001', joiningDate: '2024-02-29' };
+    for (const patch of [{ phone: undefined }, { phone: '12345' }, { joiningDate: undefined }, { joiningDate: '2023-02-29' }, { joiningDate: '2024-02-29T00:00:00Z' }]) {
+      await admin.post('/admin/staff').send({ ...input, ...patch }).expect(400);
+    }
+    const { id } = (await admin.post('/admin/staff').send({ ...input, status: 'DISABLED' }).expect(201)).body;
+    const record = { id, phone: '01700000001', joiningDate: input.joiningDate, status: 'DISABLED' };
+    expect((await admin.get('/admin/staff').expect(200)).body).toContainEqual(expect.objectContaining(record));
+    const detail = async (key: string) => (await admin.get(`/admin/staff/${key}`).expect(200)).body;
+    expect(await detail(id)).toMatchObject(record);
+    await t.client().post('/auth/login').send({ email, password }).expect(401);
+    const legacy = await t.db.user.create({ data: { name: 'Earlier employee', isStaff: true, email: `${uniq('earlier')}@test.local` } });
+    const url = `/admin/staff/${legacy.id}`;
+    await admin.put(url).send({ roles }).expect(200);
+    expect(await detail(legacy.id)).toMatchObject({ phone: null, joiningDate: null });
+    await admin.put(url).send({ roles, joiningDate: '2024-04-31' }).expect(400);
+    await admin.put(url).send({ roles, phone: '123' }).expect(400);
+    const corrected = { phone: '01700000001', joiningDate: '2019-12-31' };
+    await admin.put(url).send({ roles, ...corrected }).expect(200);
+    expect(await detail(legacy.id)).toMatchObject(corrected);
+    const actorId = (await admin.get('/auth/me').expect(200)).body.user.id;
+    const audit = (await admin.get(`/admin/staff/${actorId}/audit`).expect(200)).body.items;
+    expect(audit).toContainEqual(expect.objectContaining({ action: 'staff.update', actorId, entityId: legacy.id, after: expect.objectContaining(corrected) }));
+  });
+  it('edits only the signed-in Employee’s name and contact without moving Customer identity or privileges', async () => {
+    const customer = t.client();
+    const owner = (await t.register(customer, { name: 'Phone owner', email: `${uniq('owner')}@test.local`, password: 'Customer123' })).body;
+    const { phone } = (await customer.get('/auth/me').expect(200)).body.user;
+    const u = await employee(['STORE']); const c = await login(u.email);
+    const profile = { name: 'Changed Name', phone: `+88${phone}` };
+    await t.client().patch('/account/profile').send(profile).expect(401);
+    for (const patch of [{ email: 'other@test.local' }, { joiningDate: '2020-01-01' }, { roles: ['ADMIN'] }, { status: 'DISABLED' }, { phoneKey: phone }, { phone: '123' }]) {
+      await c.patch('/account/profile').send({ ...profile, ...patch }).expect(400);
+    }
+    await c.put(`/admin/staff/${u.id}`).send({ roles: ['ADMIN'] }).expect(403);
+    expect((await c.get('/auth/me').expect(200)).body.user.name).toBe('Test Employee');
+    const expected = { id: u.id, name: profile.name, phone, email: u.email };
+    expect((await c.patch('/account/profile').send(profile).expect(200)).body).toEqual(expected);
+    expect((await c.get('/auth/me').expect(200)).body.user).toMatchObject({ ...expected, roles: ['STORE'] });
+    expect((await admin.get(`/admin/staff/${u.id}`).expect(200)).body).toMatchObject({ ...expected, joiningDate: '2024-01-01' });
+    expect((await admin.get('/admin/orders/customer-lookup').query({ phone }).expect(200)).body.customer).toMatchObject({ id: owner.id, name: 'Phone owner', phone });
+    await t.client().post('/auth/login').send({ phone, password }).expect(401);
+    expect((await t.client().post('/auth/login').send({ phone, password: 'Customer123' }).expect(200)).body.id).toBe(owner.id);
+    const audit = (await admin.get(`/admin/staff/${u.id}/audit`).expect(200)).body.items;
+    expect(audit).toContainEqual(expect.objectContaining({ action: 'staff.profile', actorId: u.id, entityId: u.id, after: expect.objectContaining({ name: profile.name, phone }) }));
+  });
   it('has exactly the PRD defaults, and Admin cannot lose any Permission', async () => {
     const roles = (await admin.get('/admin/roles').expect(200)).body;
     for (const [name, role] of Object.entries(DEFAULT_ROLES)) {

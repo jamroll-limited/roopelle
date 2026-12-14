@@ -1,4 +1,4 @@
-import type { DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, PartnerKind, PartnerSource } from './enums';
+import type { DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, PartnerKind, PartnerSource, SHIPMENT_STATUSES } from './enums';
 /** API response shapes shared by backend, storefront and admin. Money is always a 2-decimal string. */
 export interface Paginated<T> {
   items: T[];
@@ -123,6 +123,11 @@ export interface SessionUserDTO {
   permissions: string[];
 }
 
+export interface EmployeeDTO {
+  id: string; name: string; email: string | null; phone: string | null; joiningDate: string | null;
+  status: 'ACTIVE' | 'DISABLED'; lastLoginAt: string | null; roles: { role: { name: string } }[];
+}
+
 export interface PaymentMethodDTO { id: string; label: string; description: string | null; available: boolean }
 
 export interface DeliveryInfoDTO { name: string; cost: string; freeOver: string | null; estimatedDays: string | null; codAllowed: boolean }
@@ -203,7 +208,7 @@ export interface ReturnDTO {
   checkedBy: string | null; checkedAt: string | null; lines: ReturnLineDTO[];
 }
 /** What an order still allows to be received per line: the units the Customer refused that no Return or Missing goods row accounts for yet (a Delivered order: what the Customer holds, when Late returns is on). */
-export interface ReturnRoomDTO { orderId: string; status: string; allowed: boolean; reason: string | null; lines: { itemId: string; name: string; variant: string | null; sku: string | null; room: number; waiting: boolean }[] }
+export interface ReturnRoomDTO { orderId: string; status: string; allowed: boolean; reason: string | null; lines: { itemId: string; name: string; variant: string | null; sku: string | null; keptQuantity: number | null; room: number; waiting: boolean }[] }
 /** Unfit stock waiting on the Unfit list. `pending` is held by write-offs waiting for approval, `available` is what can still be written off or sent back. `unitCost` is null for people who may not see costs. */
 export interface UnfitItemDTO {
   id: string; productId: string; productName: string; variantId: string; variantName: string | null; sku: string | null; batchId: string; batchCode: string; expiresAt: string | null;
@@ -257,6 +262,33 @@ export interface AreaReportDTO {
 /** One figure of the Monthly summary. `section` groups rows on screen; `quantity` or `value` is null where the figure has none. */
 export interface SummaryRowDTO { section: string; label: string; quantity: number | null; value: string | null }
 export interface SummaryReportDTO { from: string; to: string; rows: SummaryRowDTO[] }
+
+/** Net merchandise, not fees. Category rows overlap their ancestors; totals count each kept line once. */
+export interface MerchandiseRowDTO { id: string | null; name: string; units: number; value: string }
+export interface MerchandiseReportDTO {
+  from: string; to: string; categories: MerchandiseRowDTO[]; brands: MerchandiseRowDTO[]; totals: { units: number; value: string };
+}
+export interface HandoverReportRowDTO {
+  partnerId: string; name: string; customers: number; invoices: number; discount: string; deliveryCharge: string; delivered: string; returned: string;
+}
+/** Expected is all scanned COD; accepted excludes flagged parcels. Neither number is a cash receipt. */
+export interface AcceptanceRowDTO {
+  id: string; deliveryDate: string; status: HandoverRowDTO['status']; acceptedAt: string | null; scanned: number; flagged: number;
+  expected: string; accepted: string; difference: string;
+}
+export interface HandoverReportDTO {
+  from: string; to: string; partners: { id: string; name: string }[]; rows: HandoverReportRowDTO[]; handovers: AcceptanceRowDTO[];
+}
+/** Days sum all known fees, but only reconciled expected net, payout and difference. Unknown amounts stay null. */
+export interface ShipmentAmountsDTO {
+  cod: string; collected: string | null; returned: string | null; fees: string | null; expectedNet: string | null; payout: string | null; difference: string | null;
+}
+export interface ShipmentDayDTO extends ShipmentAmountsDTO { day: string; shipments: number; reconciled: number; unsettled: number; incomplete: number }
+export interface ShipmentRowDTO extends ShipmentAmountsDTO {
+  day: string; orderId: string; orderNumber: string; consignmentId: string; status: (typeof SHIPMENT_STATUSES)[number]; pathaoStatus: string | null;
+  invoiceId: string | null; settlement: 'RECONCILED' | 'UNSETTLED' | 'INCOMPLETE';
+}
+export interface ShipmentReportDTO { from: string; to: string; rows: ShipmentDayDTO[]; consignments: ShipmentRowDTO[] }
 
 /**
  * Dashboard figures (ticket 25, extended by ticket 35). Each part is left out when the Role may not see it: `orders` needs Order view, `sold` Report view, and each alert count its own area's permission.

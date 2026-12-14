@@ -62,7 +62,7 @@ const evt = (cid: string, event: string, at = '2026-12-15 12:00:00', extra: Reco
 const queue = async () => (await admin.get('/admin/pathao').expect(200)).body as { driver: string; missingConfig: string[]; ready: { id: string; mapped: boolean; cashToCollect: string; consignment: null | { state: string; failureReason: string | null; canClear: boolean } }[]; open: { orderId: string; state: string; needsStaffCheck: boolean; canClear: boolean; trackingUrl: string }[] };
 const staff = async (permissions: string[]) => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('PTH_').toUpperCase(), permissions }).expect(201)).body;
-  const email = `${uniq('pth')}@test.local`; await admin.post('/admin/staff').send({ name: 'Pathao Tester', email, password: 'Password123', roles: [role.name] }).expect(201);
+  const email = `${uniq('pth')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Pathao Tester', email, password: 'Password123', roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password: 'Password123' }).expect(200);
   return c;
 };

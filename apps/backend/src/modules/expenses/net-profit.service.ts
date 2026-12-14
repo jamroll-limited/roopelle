@@ -31,7 +31,8 @@ export class NetProfitService {
       WITH x AS (${SOLD_ORDERS})
       SELECT o.id, o.number, x.status, x.at AS "deliveredAt", (x.charged / 100.0)::numeric(14,2)::text AS sales, (x.late / 100.0)::numeric(14,2)::text AS returned,
         COALESCE((SELECT sum(f.amount) FROM "Refund" f WHERE f."orderId" = o.id), 0)::text AS refunded,
-        COALESCE((SELECT sum(i."unitCost" * COALESCE(i."keptQuantity", i.quantity)) FROM "OrderItem" i WHERE i."orderId" = o.id), 0)::text AS cost
+        COALESCE((SELECT sum(i."unitCost" * COALESCE(i."keptQuantity", i.quantity)) FROM "OrderItem" i
+          WHERE i."orderId" = o.id AND (x.status = 'DELIVERED' OR i."keptQuantity" IS NOT NULL)), 0)::text AS cost
       FROM x JOIN "Order" o ON o.id = x.id
       WHERE x.status IN ('DELIVERED', 'PARTIAL_DELIVERY') AND x.day BETWEEN ${from}::date AND ${to}::date
       ORDER BY x.at DESC, o.number DESC`);

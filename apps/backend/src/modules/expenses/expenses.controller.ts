@@ -1,5 +1,5 @@
 import { BadRequestException, Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { moneySchema, PERMISSIONS as P } from '@roopelle/shared';
+import { dayText as day, moneySchema, PERMISSIONS as P } from '@roopelle/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
@@ -11,7 +11,6 @@ import { ExpensesService, thisMonth } from './expenses.service.js';
 import { NetProfitService } from './net-profit.service.js';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => !Number.isNaN(Date.parse(v)), 'Use a date like 2026-12-14');
 /** Multipart fields arrive as text; the receipt is the optional `image` file. An empty note is no note. */
 const expenseSchema = z.object({
   category: text(80),

@@ -19,7 +19,7 @@ test('Store scans Packed parcels into a Handover; the Delivery man accepts it on
 
   // A Delivery man (Employee + in-house partner) and three Packed orders.
   const name = `Handover Rider ${s}`; const email = `ho${s}@e2e.local`; const password = 'Rider12345';
-  const rider: { id: string } = await (await admin('/admin/staff', 'post', { name, email, password, roles: ['DELIVERY_MAN'] })).json();
+  const rider: { id: string } = await (await admin('/admin/staff', 'post', { phone: '01700000000', joiningDate: '2024-01-01', name, email, password, roles: ['DELIVERY_MAN'] })).json();
   await admin('/admin/delivery-partners', 'post', { kind: 'IN_HOUSE', name, phone: '01711111111', employeeId: rider.id });
   const sku = `HO-${s}`;
   const product: { variants: { id: string }[] } = await (await admin('/admin/products', 'post', { name: `Handover ${sku}`, type: 'SIMPLE', status: 'ACTIVE', variants: [{ sku, regularPrice: '1200', stockQuantity: 50 }] })).json();

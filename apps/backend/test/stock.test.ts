@@ -35,7 +35,7 @@ const confirm = (orderId: string) => admin.post(`/admin/orders/${orderId}/confir
 const password = 'Password123';
 const staff = async (permissions: string[]) => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('CUSTOM_').toUpperCase(), permissions }).expect(201)).body;
-  const email = `${uniq('stock')}@test.local`; await admin.post('/admin/staff').send({ name: 'Stock Tester', email, password, roles: [role.name] }).expect(201);
+  const email = `${uniq('stock')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Stock Tester', email, password, roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password }).expect(200); return c;
 };
 

@@ -38,7 +38,7 @@ const lookup = (path: string) => t.client().get('/redirects').query({ path });
 const upload = (c: typeof admin, report: string, woo: string) => c.post('/admin/redirects/import').attach('report', Buffer.from(report), 'report.csv').attach('woocommerce', Buffer.from(woo), 'woo.csv');
 const staff = async (permissions: string[]) => {
   const role = (await admin.post('/admin/roles').send({ name: uniq('RDR_').toUpperCase(), permissions }).expect(201)).body;
-  const email = `${uniq('rdr')}@test.local`; await admin.post('/admin/staff').send({ name: 'Redirect Tester', email, password: 'Password123', roles: [role.name] }).expect(201);
+  const email = `${uniq('rdr')}@test.local`; await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Redirect Tester', email, password: 'Password123', roles: [role.name] }).expect(201);
   const c = t.client(); await c.post('/auth/login').send({ email, password: 'Password123' }).expect(200);
   return c;
 };

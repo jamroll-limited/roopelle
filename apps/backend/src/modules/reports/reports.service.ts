@@ -1,11 +1,13 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { fromMinor, type AreaLevel, type AreaReportDTO, type AreaRowDTO, type AreaTotalsDTO, type SummaryReportDTO, type SummaryRowDTO } from '@roopelle/shared';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
-import { dhakaDay, PurchasesService } from '../purchases/purchases.service.js';
+import { PurchasesService } from '../purchases/purchases.service.js';
+import { handovers, pathao, type ShipmentInput } from './delivery.js';
+import { merchandise } from './merchandise.js';
+import { reportRange, type RangeInput } from './range.js';
 import { SOLD, SOLD_ORDERS } from './sold.js';
 
-export interface RangeInput { from?: string; to?: string }
 export interface AreaInput extends RangeInput { divisionId?: string; districtId?: string }
 
 const DAY = 86_400_000;
@@ -30,14 +32,9 @@ export const summaryTable = (r: SummaryReportDTO) => ({ head: ['Section', 'Figur
 export class ReportsService {
   constructor(private readonly db: PrismaService, private readonly purchases: PurchasesService) {}
 
-  /** The days asked for; this month so far when none are given. */
-  private range(f: RangeInput) {
-    const today = dhakaDay(new Date());
-    const from = f.from ?? `${today.slice(0, 8)}01`;
-    const to = f.to ?? today;
-    if (from > to) throw new BadRequestException({ message: 'The first day cannot be after the last day', errors: [{ path: 'from', message: 'The first day cannot be after the last day' }] });
-    return { from, to };
-  }
+  merchandise(f: RangeInput) { return merchandise(this.db, reportRange(f)); }
+  handovers(f: RangeInput & { partnerId?: string }) { return handovers(this.db, reportRange(f), f.partnerId); }
+  pathao(f: ShipmentInput, detail = false) { return pathao(this.db, reportRange(f), f, detail); }
 
   /**
    * Sold value and delivered orders by Division, or by the Districts of one Division, or by the Police stations of one District, beside the same number of
@@ -45,7 +42,7 @@ export class ReportsService {
    * Police station are one "No Police station" row at Division level, so a level's rows always add up to its total and to the row above.
    */
   async area(f: AreaInput): Promise<AreaReportDTO> {
-    const { from, to } = this.range(f);
+    const { from, to } = reportRange(f);
     const previousTo = addDays(from, -1);
     const previousFrom = addDays(from, -(Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1));
     let level: AreaLevel = 'DIVISION';
@@ -93,7 +90,7 @@ export class ReportsService {
    * total, Purchases are the Purchase report, loss is the Adjustment report's (applied minus Adjustments at Batch cost), returns are checked Returns.
    */
   async summary(f: RangeInput): Promise<SummaryReportDTO> {
-    const { from, to } = this.range(f);
+    const { from, to } = reportRange(f);
     const rows: SummaryRowDTO[] = [];
     const add = (section: string, label: string, quantity: number | null, value: string | null) => rows.push({ section, label, quantity, value });
     const dayIn = (col: Prisma.Sql) => Prisma.sql`(${col} AT TIME ZONE 'Asia/Dhaka')::date BETWEEN ${from}::date AND ${to}::date`;
@@ -170,15 +167,8 @@ export class ReportsService {
     add('Customers', 'New customers (first order in these days)', who.fresh, null);
     add('Customers', 'Returning customers (ordered in these days and before)', who.again, null);
 
-    // Sales per Brand: the kept lines of orders delivered in these days (a line with no kept quantity yet counts in full)
-    const brands = await this.db.$queryRaw<{ name: string; units: number; minor: string }[]>(Prisma.sql`
-      WITH x AS (${SOLD_ORDERS})
-      SELECT COALESCE(br.name, 'No Brand') AS name, sum(COALESCE(i."keptQuantity", i.quantity))::int AS units,
-        sum(round(i."lineTotal" * 100 * COALESCE(i."keptQuantity", i.quantity) / i.quantity))::text AS minor
-      FROM x JOIN "OrderItem" i ON i."orderId" = x.id LEFT JOIN "Product" p ON p.id = i."productId" LEFT JOIN "Brand" br ON br.id = p."brandId"
-      WHERE x.status IN ('DELIVERED', 'PARTIAL_DELIVERY') AND x.day BETWEEN ${from}::date AND ${to}::date
-      GROUP BY br.id, br.name HAVING sum(COALESCE(i."keptQuantity", i.quantity)) > 0`);
-    for (const b of brands.sort((a, c) => Number(c.minor) - Number(a.minor) || a.name.localeCompare(c.name))) add('Sales per Brand', b.name, b.units, money(b.minor));
+    const { brands } = await merchandise(this.db, { from, to });
+    for (const b of brands) add('Sales per Brand', b.name, b.units, b.value);
 
     return { from, to, rows };
   }

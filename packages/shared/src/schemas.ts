@@ -52,10 +52,13 @@ export const loginSchema = z
 export const forgotPasswordSchema = z.object({ email: emailSchema });
 export const resetPasswordSchema = z.object({ token: z.string().min(20).max(200), password: passwordSchema });
 export const changePasswordSchema = z.object({ currentPassword: z.string().min(1).max(128), newPassword: passwordSchema });
-export const updateProfileSchema = z.object({
-  name: trimmed(120).min(2).optional(),
-  phone: phoneSchema.optional(),
-});
+const contact = { name: trimmed(120).min(2), phone: phoneSchema.transform(normalizeBdPhone) };
+export const updateProfileSchema = z.strictObject(contact).partial().refine((v) => Object.keys(v).length > 0, 'Nothing to change');
+export const dayText = z.iso.date().refine((d) => !d.startsWith('0000-'), 'Enter a valid date');
+const staffDetails = z.object({ phone: contact.phone, joiningDate: dayText });
+const staffAccess = { roles: z.array(z.string()).min(1), status: z.enum(['ACTIVE', 'DISABLED']).optional() };
+export const staffCreateSchema = staffDetails.extend({ ...staffAccess, name: contact.name, email: emailSchema, password: passwordSchema });
+export const staffUpdateSchema = staffDetails.partial().extend(staffAccess);
 /** Staff edit of a Customer; at least one field. `smsOptOut` stops promotional SMS campaigns (order and sign-in SMS still go out). */
 export const customerUpdateSchema = z
   .object({ status: z.enum(['ACTIVE', 'DISABLED']), name: trimmed(120).min(2), phone: phoneSchema, smsOptOut: z.boolean() })
@@ -65,7 +68,7 @@ export const customerUpdateSchema = z
 /* ---------- SMS campaigns ---------- */
 const filterId = z.string().trim().max(64).optional();
 export const smsCampaignFilterSchema = z
-  .object({ tag: z.enum(CUSTOMER_TAGS).optional(), divisionId: filterId, districtId: filterId, policeStationId: filterId, lastOrderFrom: z.string().date().optional(), lastOrderTo: z.string().date().optional() })
+  .object({ tag: z.enum(CUSTOMER_TAGS).optional(), divisionId: filterId, districtId: filterId, policeStationId: filterId, lastOrderFrom: dayText.optional(), lastOrderTo: dayText.optional() })
   .refine((f) => !f.lastOrderFrom || !f.lastOrderTo || f.lastOrderFrom <= f.lastOrderTo, 'Start date must not be after end date');
 export type SmsCampaignFilter = z.infer<typeof smsCampaignFilterSchema>;
 /** Preview and send take the same body, so the confirmed numbers are the ones that are sent. */
@@ -304,9 +307,8 @@ export const supplierInputSchema = z.object({
   isActive: z.boolean().default(true),
 });
 export type SupplierInput = z.infer<typeof supplierInputSchema>;
-const dayText = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31').refine((v) => !Number.isNaN(Date.parse(v)), 'Not a real date');
 /** A Bangladesh calendar month, YYYY-MM. */
-export const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-12');
+export const monthSchema = z.string().regex(/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-12');
 const targetValue = moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero');
 const targetOrders = z.number().int('Use a whole number').min(1, 'Use 1 or more').max(1_000_000).nullish();
 /** Set or change a month Target: the month total and the whole list of per-Employee splits (the list replaces the old one). */
@@ -317,6 +319,17 @@ export const targetSaveSchema = z.object({
 }).refine((d) => new Set(d.splits.map((s) => s.employeeId)).size === d.splits.length, { path: ['splits'], message: 'An Employee is listed twice' });
 export type TargetSaveInput = z.infer<typeof targetSaveSchema>;
 export const targetProgressQuerySchema = z.object({ month: monthSchema.optional() });
+/** A Supplier's offer, not a Purchase. Zero available means the shortage is for reporting only. */
+export const purchaseIssueInputSchema = z.object({
+  supplierId: idSchema,
+  variantId: idSchema,
+  requestedQuantity: z.number().int().min(1).max(1_000_000),
+  availableQuantity: z.number().int().min(0).max(1_000_000),
+  maxUnitPrice: moneySchema,
+  quotedUnitPrice: moneySchema,
+  note: trimmed(500).nullish(),
+});
+export type PurchaseIssueInput = z.infer<typeof purchaseIssueInputSchema>;
 /** One Supplier invoice: its lines each become a Batch. Paid-now is the part paid at the counter; the rest stays owed. */
 export const purchaseInputSchema = z.object({
   supplierId: idSchema,
@@ -335,6 +348,8 @@ export const purchaseInputSchema = z.object({
   })).min(1, 'Add at least one line').max(200),
   /** Purchase plan lines this invoice buys; saving the Purchase marks them done. */
   planLineIds: z.array(idSchema).max(200).optional(),
+  /** The offer closed by this Purchase, even when buying fewer than the available units. */
+  issueId: idSchema.optional(),
 });
 export type PurchaseInput = z.infer<typeof purchaseInputSchema>;
 /** Money paid to a Supplier outside a Purchase. Paying more than the balance needs `confirmAdvance`; BANK and BKASH need a reference. */
@@ -402,8 +417,15 @@ export const attributeInputSchema = z.object({
 
 /* ---------- admin: orders / promotions / shipping / content ---------- */
 export const orderStatusUpdateSchema = z.object({ status: z.enum(ORDER_STATUSES), note: trimmed(1000).optional(), notifyCustomer: z.boolean().default(true) });
-/** Confirm a Pending order, optionally changing line quantities, the discount, the delivery charge and the delivery date (YYYY-MM-DD) first. */
-export const orderConfirmSchema = z.object({ items: z.array(z.object({ itemId: idSchema, quantity: z.number().int().min(1).max(100_000) })).max(200).optional(), discount: moneySchema.optional(), deliveryCharge: moneySchema.optional(), deliveryDate: dayText.optional(), note: trimmed(1000).optional() });
+const confirmLocation = z.object({ divisionId: idSchema, districtId: idSchema, policeStationId: idSchema });
+export const confirmDeliveryQuery = confirmLocation.extend({ subtotal: moneySchema });
+/** Only the order's shipping snapshot is editable. The station supplies the district name. */
+export const orderConfirmSchema = z.object({
+  items: z.array(z.object({ itemId: idSchema, quantity: z.number().int().min(1).max(100_000) })).max(200).optional(),
+  shippingAddress: addressSchema.pick({ fullName: true, phone: true, line1: true, line2: true, area: true, city: true, postcode: true }).partial({ fullName: true, phone: true }).extend(confirmLocation.shape).optional(),
+  packingPartnerId: idSchema.optional(),
+  discount: moneySchema.optional(), deliveryCharge: moneySchema.optional(), deliveryDate: dayText.optional(), note: trimmed(1000).optional(),
+});
 export const orderRejectSchema = z.object({ reason: trimmed(120).min(1), note: trimmed(1000).optional() });
 /** Cancel a Confirmed or Packed order with a reason from the `order.cancelReasons` setting. */
 export const orderCancelSchema = orderRejectSchema;
@@ -429,9 +451,10 @@ export const outcomeChangeSchema = deliveryOutcomeSchema.extend({ note: trimmed(
 /** Store records refused goods that were not brought back: one order line and how many units. */
 export const missingGoodsSchema = z.object({ orderItemId: idSchema, quantity: z.number().int().min(1).max(100_000), note: trimmed(500).optional() });
 export type MissingGoodsInput = z.infer<typeof missingGoodsSchema>;
-/** A Return received for an order: which lines came back and how many units of each, and why (one of the `returns.reasons` Setting, checked by the server). Store checks them afterwards. */
+/** Receive at least one unit. On a Partial delivery with an unknown split, 0 explicitly records that the Customer kept that whole line. */
 export const returnIntakeSchema = z.object({
-  lines: z.array(z.object({ orderItemId: idSchema, quantity: z.number().int().min(1).max(100_000) })).min(1, 'Add at least one line').max(200),
+  lines: z.array(z.object({ orderItemId: idSchema, quantity: z.number().int().min(0).max(100_000) })).min(1, 'Add at least one line').max(200)
+    .refine((lines) => lines.some((l) => l.quantity > 0), 'At least one unit must have come back'),
   reason: trimmed(80).min(1, 'Choose a reason'),
   note: trimmed(500).optional(),
 });

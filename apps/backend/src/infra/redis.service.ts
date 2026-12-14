@@ -19,12 +19,12 @@ export class RedisService implements OnModuleDestroy {
     await this.client.quit().catch(() => undefined);
   }
 
-  async cached<T>(tags: string[], key: string, ttlSeconds: number, load: () => Promise<T>): Promise<T> {
+  async cached<T>(tags: string[], key: string, ttlSeconds: number, load: () => Promise<T>, refresh = false): Promise<T> {
     let full: string;
     try {
       const versions = await this.client.mget(tags.map((t) => `tag:${t}`));
       full = `c:${key}:${versions.map((v) => v ?? '0').join('.')}`;
-      const hit = await this.client.get(full);
+      const hit = refresh ? null : await this.client.get(full);
       if (hit) return JSON.parse(hit) as T;
     } catch {
       return load();

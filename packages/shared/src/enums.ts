@@ -92,6 +92,8 @@ export const PARTNER_KINDS = ['IN_HOUSE', 'COURIER'] as const;
 export type PartnerKind = (typeof PARTNER_KINDS)[number];
 /** Which level of the Zone/Police station lookup supplied a Delivery partner. */
 export type PartnerSource = 'station' | 'zone' | 'fallback';
+/** A booked Pathao consignment or its delivery outcome. */
+export const SHIPMENT_STATUSES = ['BOOKED', 'DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'] as const;
 
 export const PRODUCT_COLLECTION_SOURCES = ['manual', 'featured', 'bestsellers', 'latest', 'on_sale', 'trending', 'category', 'promotion'] as const;
 export type ProductCollectionSource = (typeof PRODUCT_COLLECTION_SOURCES)[number];

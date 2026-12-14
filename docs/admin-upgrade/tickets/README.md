@@ -40,6 +40,19 @@ Each file is one tracer-bullet ticket that cuts through database, API, admin and
 | [34](34-barcode-purchase-save-handover-warning.md) | 3 | Variant barcode, stay on New purchase after save, Handover partner warning | 05, 07, 16 |
 | [35](35-dashboard-day-cards-month-summary.md) | 3 | Dashboard day cards and Current month summary | 07, 09, 25 |
 | [36](36-order-amount-discounts.md) | 3 | Automatic discounts by order amount | 13 |
+| [37](37-customer-list.md) | 3 | Customer list and rates | 04, 33 |
+| [38](38-employee-profile.md) | 3 | Employee records and account profile | 01 |
+| [39](39-merchandise-sales.md) | 3 | Category and brand sales | 23, 29 |
+| [40](40-confirm-destination.md) | 3 | Correct the destination at Confirm | 03, 08, 14 |
+| [41](41-delivery-outcomes.md) | 3 | Require delivery outcomes | 18 |
+| [42](42-mobile-banners.md) | 3 | Mobile banner artwork | 30 |
+| [43](43-supplier-return-detail.md) | 3 | Supplier return details | 07, 23 |
+| [44](44-cancellations.md) | 3 | Cancellation report | 09 |
+| [45](45-handover-report.md) | 3 | Delivery man handover report | 16, 18, 24 |
+| [46](46-pathao-shipments.md) | 3 | Pathao shipments by delivery day | 17, 21, 23 |
+| [47](47-order-list.md) | 3 | Order list filters and totals | 03, 04, 09 |
+| [48](48-purchase-issues.md) | 3 | Purchase issues and one-off buying | 07, 34 |
+| [49](49-dashboard-refresh.md) | 3 | Dashboard Refresh | 35 |
 
 ## Frontier waves
 
@@ -58,6 +71,7 @@ Tickets in the same wave can run in parallel once the waves before them are done
 11. 25
 12. 26
 13. 33, 34, 35, 36
+14. 37–49 (independent rules; coordinate edits to shared forms and fixtures)
 
 Phase 1 ends at 13 (storefront switch-over, WooCommerce retired). Ticket 30 has no blockers and can be picked up at any time.
 

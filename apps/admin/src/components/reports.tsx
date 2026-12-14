@@ -11,17 +11,18 @@ import { A, Head, State, SyncInput, Table, useData, useListState } from './ui';
 const RANGE = ['from', 'to'] as const;
 
 /** First and last day, kept in the URL. Empty means this month so far. */
-function Days() {
+export function Days({ children }: { children?: React.ReactNode }) {
   const s = useListState(); const filtered = RANGE.some((k) => s.get(k));
   return <form role="search" className="panel no-print mb-4 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); s.set(Object.fromEntries(RANGE.map((k) => [k, String(f.get(k) ?? '').trim()]))); }}>
     <div className="w-40"><label className="label" htmlFor="r-from">From</label><SyncInput id="r-from" type="date" name="from" value={s.get('from')} className="field" /></div>
     <div className="w-40"><label className="label" htmlFor="r-to">To</label><SyncInput id="r-to" type="date" name="to" value={s.get('to')} className="field" /></div>
+    {children}
     <button className="btn">Apply</button>
     {filtered && <button type="button" className="btn btn-outline" onClick={() => s.set({ from: '', to: '' })}>This month</button>}
   </form>;
 }
 
-function Export({ url, name }: { url: string; name: string }) {
+export function Export({ url, name }: { url: string; name: string }) {
   const { notify } = useAdmin(); const [exporting, setExporting] = useState(false);
   return <button type="button" className="btn btn-outline btn-sm" disabled={exporting} onClick={async () => { setExporting(true); try { await download(url, name); } catch (e) { notify((e as Error).message); } finally { setExporting(false); } }}><Download size={16} aria-hidden />Export CSV</button>;
 }

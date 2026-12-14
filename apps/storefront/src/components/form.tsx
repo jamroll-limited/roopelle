@@ -1,9 +1,9 @@
 'use client';
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useId, useState } from 'react';
 import { RequestError } from '@/lib/client';
 const Err = createContext<Record<string, string>>({});
 export function Field({ name, label, prefix = '', hint, optional, mark, as, children, ...rest }: { name: string; label: string; prefix?: string; hint?: string; optional?: boolean; /** Show a star on required fields. */ mark?: boolean; as?: 'textarea' | 'select'; children?: React.ReactNode } & React.InputHTMLAttributes<HTMLInputElement>) {
-  const err = useContext(Err)[prefix + name]; const id = `f-${prefix}${name}`.replace(/\./g, '-'); const common = { id, name: prefix + name, required: !optional, 'aria-invalid': !!err, 'aria-describedby': err ? `${id}-e` : undefined, className: 'field' };
+  const err = useContext(Err)[prefix + name]; const id = useId(); const common = { id, name: prefix + name, required: !optional, 'aria-invalid': !!err, 'aria-describedby': err ? `${id}-e` : undefined, className: 'field' };
   return <div><label htmlFor={id} className={`label ${mark && !optional ? 'mark' : ''}`}>{label}{optional && <span className="font-normal"> (optional)</span>}</label>{as === 'textarea' ? <textarea rows={5} {...common} {...(rest as object)} /> : as === 'select' ? <select {...common} {...(rest as object)}>{children}</select> : <input {...common} {...rest} />}{hint && <p className="mt-1 text-sm">{hint}</p>}{err && <p id={`${id}-e`} className="mt-1 text-sm text-brand">{err}</p>}</div>;
 }
 export const values = (f: HTMLFormElement) => Object.fromEntries([...new FormData(f)].filter(([, v]) => v !== '')) as Record<string, string>;

@@ -72,7 +72,10 @@ An entry stating that money paid for an Order went back to the Customer outside 
 _Avoid_: Refund (as if the system moved the money)
 
 **Success rate**:
-A Customer's delivered orders divided by delivered plus returned plus refused orders.
+Delivered (including Partial delivery) divided by delivered plus returned orders. A door refusal is Returned once. Rejected orders do not count. With no outcomes the rate is undefined.
+
+**Return rate**:
+Returned orders divided by all placed orders, undefined when none were placed.
 
 **Customer tag**:
 An automatic label on a Customer (New, Regular, Loyal, Risky) derived from delivered count and Success rate.
@@ -113,6 +116,9 @@ _Avoid_: Stock edit, correction
 
 **Product request**:
 A Customer's ask for a product Roopelle does not stock or has run out of; the staff bell counts New ones, and they feed the Purchase plan.
+
+**Purchase issue**:
+A Supplier offer with insufficient quantity or a different unit price. It records a quote, not stock or debt. One saved Purchase closes the offer even if fewer units were bought.
 
 **Purchase plan**:
 The to-buy list Store works from, built from variants at or below their alert level and from open Product requests; items move into a Purchase when bought.

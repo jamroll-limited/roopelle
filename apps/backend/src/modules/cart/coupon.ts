@@ -1,5 +1,6 @@
-import { percentOf, toMinor } from '@roopelle/shared';
+import { toMinor } from '@roopelle/shared';
 import type { Tx } from '../../infra/prisma.service.js';
+import { percentDiscount } from './discount.js';
 
 export interface CouponLine { productId: string; categoryPaths: { id: string; ancestorIds: string[] }[]; lineMinor: number; onSale: boolean }
 export type CouponResult = { ok: true; couponId: string; code: string; description: string | null; discountMinor: number; freeShipping: boolean } | { ok: false; error: string };
@@ -21,7 +22,7 @@ export async function evaluateCoupon(db: Tx, code: string, lines: CouponLine[], 
   const eligible = lines.filter((l) => (!c.excludeSaleItems || !l.onSale) && (!restricted || c.productIds.includes(l.productId) || l.categoryPaths.some((p) => c.categoryIds.includes(p.id) || p.ancestorIds.some((a) => c.categoryIds.includes(a)))));
   const base = eligible.reduce((s, l) => s + l.lineMinor, 0);
   if (!eligible.length) return { ok: false, error: 'This coupon does not apply to the items in your cart' };
-  let discount = c.type === 'PERCENT' ? percentOf(base, Number(c.value)) : c.type === 'FIXED' ? toMinor(c.value) : 0;
+  let discount = c.type === 'PERCENT' ? percentDiscount(base, c.value) : c.type === 'FIXED' ? toMinor(c.value) : 0;
   if (c.maxDiscount) discount = Math.min(discount, toMinor(c.maxDiscount));
   return { ok: true, couponId: c.id, code: c.code, description: c.description, discountMinor: Math.min(discount, base), freeShipping: c.type === 'FREE_SHIPPING' };
 }

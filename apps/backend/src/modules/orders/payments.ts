@@ -20,7 +20,8 @@ export const sslcommerz = {
     const body = new URLSearchParams({
       store_id: config.SSLCOMMERZ_STORE_ID!, store_passwd: config.SSLCOMMERZ_STORE_PASSWORD!, total_amount: order.grandTotal.toFixed(2), currency: order.currency, tran_id: paymentId,
       success_url: `${cb}/return`, fail_url: `${cb}/return`, cancel_url: `${cb}/return`, ipn_url: `${cb}/ipn`,
-      cus_name: a.fullName, cus_email: order.email ?? (/<([^>]+)>/.exec(config.MAIL_FROM)?.[1] ?? config.MAIL_FROM), // the gateway requires one cus_phone: order.phone, cus_add1: a.line1, cus_city: a.city ?? a.district, cus_postcode: a.postcode ?? '0000', cus_country: 'Bangladesh',
+      cus_name: a.fullName, cus_email: order.email ?? (/<([^>]+)>/.exec(config.MAIL_FROM)?.[1] ?? config.MAIL_FROM), // the gateway requires one
+      cus_phone: order.phone, cus_add1: a.line1, cus_city: a.city ?? a.district, cus_postcode: a.postcode ?? '0000', cus_country: 'Bangladesh',
       shipping_method: 'Courier', num_of_item: '1', ship_name: a.fullName, ship_add1: a.line1, ship_city: a.city ?? a.district, ship_postcode: a.postcode ?? '0000', ship_country: 'Bangladesh',
       product_name: productNames.slice(0, 250), product_category: 'Beauty', product_profile: 'physical-goods',
     });

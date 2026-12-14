@@ -1,5 +1,5 @@
 import { Controller, Get, Param, Post, Req } from '@nestjs/common';
-import { normalizeBdPhone, PERMISSIONS as P } from '@roopelle/shared';
+import { dayText as day, normalizeBdPhone, PERMISSIONS as P } from '@roopelle/shared';
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
 import { RequirePermission, type AppRequest } from '../../common/auth.js';
@@ -8,7 +8,6 @@ import { PrismaService } from '../../infra/prisma.service.js';
 import { OrderSmsService } from '../orders/order-sms.service.js';
 import { pageQuery } from './admin-catalog.controller.js';
 
-const day = z.string().date();
 const query = pageQuery.extend({ purpose: z.string().trim().max(80).optional(), result: z.enum(['PENDING', 'SENT', 'FAILED', 'SKIPPED']).optional(), campaignId: z.string().max(64).optional(), orderId: z.string().max(64).optional(), from: day.optional(), to: day.optional() }).refine((q) => !q.from || !q.to || q.from <= q.to, 'Start date must not be after end date');
 
 @Controller('admin/sms-log')

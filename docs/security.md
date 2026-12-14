@@ -5,7 +5,7 @@
 | Passwords | argon2id; constant-time path for unknown emails | yes |
 | Sessions | Random 256-bit token, only its SHA-256 is stored; HttpOnly, SameSite=Lax, Secure in production (the API refuses to start otherwise) | yes |
 | CSRF | Origin allow-list on every state-changing request; payment callbacks are exempt and verified with the provider | yes |
-| Authorisation | Permission checked in the backend for every admin endpoint; cost price hidden by permission; sales figures need `report.view`, order export needs `order.edit` | yes |
+| Authorisation | Permission checked in the backend for every admin endpoint; unit costs need `product.cost`; sales reports need `report.view` except area sales and its CSV, which also accept `report.area`; order export needs `order.edit` | yes |
 | Order privacy | Owner, or holder of a one-time random token; others get 404. Tracking needs matching contact and returns no address | yes |
 | Prices, stock, totals, coupons | Computed by the backend under row locks | yes, with concurrent buyers |
 | Payments | Paid only after SSLCommerz validation of transaction, amount and currency. No card data stored | refusal tested; **real gateway not** |

@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { ALL_PERMISSIONS, bannerInputSchema, checkOrderSmsTemplate, couponInputSchema, discountInputSchema, emailSchema, homepageSectionInputSchema, manualOrderSchema, moneySchema, needsConfirmPermission, orderCancelSchema, orderConfirmSchema, orderRejectSchema, orderStatusUpdateSchema, packagingInputSchema, passwordSchema, PERMISSIONS as P, shipmentInputSchema, slugSchema } from "@roopelle/shared";
+import { ALL_PERMISSIONS, bannerInputSchema, checkOrderSmsTemplate, confirmDeliveryQuery, couponInputSchema, discountInputSchema, homepageSectionInputSchema, manualOrderSchema, moneySchema, needsConfirmPermission, orderCancelSchema, orderConfirmSchema, orderRejectSchema, orderStatusUpdateSchema, packagingInputSchema, PERMISSIONS as P, shipmentInputSchema, slugSchema, staffCreateSchema, staffUpdateSchema } from "@roopelle/shared";
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
 import { RequirePermission, type AppRequest } from '../../common/auth.js';
@@ -22,8 +22,8 @@ import { cleanHtml } from './products.service.js';
 const noteSchema = z.object({ body: z.string().trim().min(1).max(2000) });
 const pageSchema = z.object({ slug: slugSchema, title: z.string().trim().min(1).max(200), content: z.string().max(200_000), seoTitle: z.string().max(200).nullish(), seoDescription: z.string().max(400).nullish(), isPublished: z.boolean().default(true) });
 const settingSchema = z.object({ value: z.json() });
-const staffSchema = z.object({ name: z.string().trim().min(2).max(120), email: emailSchema, password: passwordSchema, roles: z.array(z.string()).min(1) });
-const rolesSchema = z.object({ roles: z.array(z.string()).min(1), status: z.enum(['ACTIVE', 'DISABLED']).optional() });
+const staffSelect = { id: true, name: true, email: true, phone: true, joiningDate: true, status: true, lastLoginAt: true, roles: { select: { role: { select: { name: true } } } } } as const;
+const staffRecord = (u: Prisma.UserGetPayload<{ select: typeof staffSelect }>) => ({ ...u, joiningDate: u.joiningDate?.toISOString().slice(0, 10) ?? null });
 const permissionSetSchema = z.object({ permissions: z.array(z.enum(ALL_PERMISSIONS)).max(ALL_PERMISSIONS.length) });
 const roleSchema = permissionSetSchema.extend({ name: z.string().trim().min(2).max(80).regex(/^[A-Z][A-Z0-9_]*$/, 'Use uppercase letters, numbers and underscores'), description: z.string().trim().max(500).optional() });
 const requestStatus = z.object({ status: z.enum(['NEW', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']) });
@@ -32,6 +32,7 @@ const reviewStatus = z.object({ status: z.enum(['APPROVED', 'REJECTED']) });
 const orderSchema = z.object({ ids: z.array(z.string()).min(1).max(100) });
 const lookupQuery = z.object({ phone: z.string().trim().min(1).max(30) });
 const variantQuery = z.object({ q: z.string().trim().max(100).optional() });
+const customerOptionsQuery = z.object({ q: z.string().trim().max(120).optional(), id: z.string().max(64).optional() });
 const chargeQuery = z.object({ policeStationId: z.string().min(1).max(64), subtotal: moneySchema.default('0') });
 const promotionSchema = z.object({ name: z.string().trim().min(1).max(120), slug: slugSchema, description: z.string().max(500).nullish(), startsAt: z.coerce.date().nullish(), endsAt: z.coerce.date().nullish(), isActive: z.boolean().default(true), productIds: z.array(z.string()).max(500).default([]) });
 
@@ -48,6 +49,13 @@ export class AdminStoreController {
   }
 
   /* ---------- orders ---------- */
+  @RequirePermission(P.ORDER_VIEW) @Get('orders/customer-options') customerOptions(@ZQuery(customerOptionsQuery) q: z.infer<typeof customerOptionsQuery>) {
+    const phone = q.q?.replace(/[\s-]/g, '').replace(/^\+?88(?=01)/, '');
+    return this.db.user.findMany({
+      where: { isStaff: false, orders: { some: {} }, id: q.id || undefined, ...(q.q ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { phone: { contains: phone } }] } : {}) },
+      select: { id: true, name: true, phone: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], take: 20,
+    });
+  }
   /* Manual orders: declared before `orders/:id`, so these words are never read as an id. All need Create orders. */
   @RequirePermission(P.ORDER_CREATE) @Get('orders/customer-lookup') customerLookup(@ZQuery(lookupQuery) q: z.infer<typeof lookupQuery>) { return this.customers.lookup(q.phone); }
   @RequirePermission(P.ORDER_CREATE) @Get('orders/variants') variants(@ZQuery(variantQuery) q: z.infer<typeof variantQuery>) { return this.orders.variants(q.q); }
@@ -72,8 +80,9 @@ export class AdminStoreController {
   @RequirePermission(P.ORDER_CONFIRM) @Get('orders/reject-reasons') async rejectReasons() { return { reasons: await this.orders.rejectReasons() }; }
   /** The reasons a Cancel can give (the `order.cancelReasons` setting), for the Cancel dialog. */
   @RequirePermission(P.ORDER_CANCEL) @Get('orders/cancel-reasons') async cancelReasons() { return { reasons: await this.orders.cancelReasons() }; }
-  @RequirePermission(P.ORDER_VIEW) @Get('orders/:id') async order(@Param('id') id: string) {
-    const o = await this.db.order.findUnique({ where: { id }, omit: { accessTokenHash: true, ip: true, userAgent: true }, include: { ...orderInclude, advances: false, addresses: { include: { policeStation: { select: { name: true } } } }, statusHistory: { orderBy: { createdAt: 'asc' } }, notes: { orderBy: { createdAt: 'desc' } }, logs: { orderBy: { createdAt: 'asc' }, include: { actor: { select: { name: true } } } }, smsLogs: { orderBy: { createdAt: 'desc' } }, createdBy: { select: { id: true, name: true } }, targetCredit: { select: { id: true, name: true } }, consignment: true } });
+  @RequirePermission(P.ORDER_VIEW) @Get('orders/:id') async order(@Param('id') id: string, @Req() req: AppRequest) {
+    const items = { omit: { unitCost: !req.user!.permissions.includes(P.PRODUCT_COST) } };
+    const o = await this.db.order.findUnique({ where: { id }, omit: { accessTokenHash: true, ip: true, userAgent: true }, include: { ...orderInclude, items, advances: false, packingPartner: { select: { id: true, name: true, kind: true } }, addresses: { include: { policeStation: { select: { name: true } } } }, statusHistory: { orderBy: { createdAt: 'asc' } }, notes: { orderBy: { createdAt: 'desc' } }, logs: { orderBy: { createdAt: 'asc' }, include: { actor: { select: { name: true } } } }, smsLogs: { orderBy: { createdAt: 'desc' } }, createdBy: { select: { id: true, name: true } }, targetCredit: { select: { id: true, name: true } }, consignment: true } });
     if (!o) throw new NotFoundException();
     // The customer's record, so staff can see how reliable they are before confirming.
     const u = o.userId ? await this.db.user.findUnique({ where: { id: o.userId }, select: { id: true, ordersCount: true, deliveredCount: true, returnedCount: true, rejectedCount: true, tag: true } }) : null;
@@ -89,11 +98,14 @@ export class AdminStoreController {
     await this.audit.log(req.user!.id, 'order.status', 'Order', id, before, { status: o.status }, req.ip);
     return { id: o.id, status: o.status, paymentStatus: o.paymentStatus };
   }
+  @RequirePermission(P.ORDER_CONFIRM) @Get('orders/:id/confirm-delivery') previewDelivery(@Param('id') id: string, @ZQuery(confirmDeliveryQuery) q: z.infer<typeof confirmDeliveryQuery>) {
+    return this.orders.previewDelivery(id, q);
+  }
   /** Confirm a Pending order: edits, stock, invoice number and delivery date in one go. Short stock is a 409 listing the lines. */
   @RequirePermission(P.ORDER_CONFIRM) @HttpCode(200) @Post('orders/:id/confirm') async confirm(@Param('id') id: string, @ZBody(orderConfirmSchema) b: z.infer<typeof orderConfirmSchema>, @Req() req: AppRequest) {
     const o = await this.orders.confirm(id, req.user!.id, b);
-    await this.log(req, 'order.confirm', 'Order', id, { status: o.status, invoiceNumber: o.invoiceNumber, deliveryDate: o.deliveryDate, grandTotal: o.grandTotal, edited: !!(b.items?.length || b.discount !== undefined || b.deliveryCharge !== undefined) });
-    return { id: o.id, status: o.status, invoiceNumber: o.invoiceNumber, deliveryDate: o.deliveryDate, grandTotal: o.grandTotal, targetCreditId: o.targetCreditId };
+    await this.log(req, 'order.confirm', 'Order', id, { status: o.status, invoiceNumber: o.invoiceNumber, deliveryDate: o.deliveryDate, grandTotal: o.grandTotal, packingPartnerId: o.packingPartnerId, edited: !!(b.items?.length || b.discount !== undefined || b.deliveryCharge !== undefined || b.shippingAddress || b.packingPartnerId) });
+    return { id: o.id, status: o.status, invoiceNumber: o.invoiceNumber, deliveryDate: o.deliveryDate, grandTotal: o.grandTotal, shippingTotal: o.shippingTotal, packingPartnerId: o.packingPartnerId, targetCreditId: o.targetCreditId };
   }
   @RequirePermission(P.ORDER_CONFIRM) @HttpCode(200) @Post('orders/:id/reject') async reject(@Param('id') id: string, @ZBody(orderRejectSchema) b: z.infer<typeof orderRejectSchema>, @Req() req: AppRequest) {
     const o = await this.orders.reject(id, req.user!.id, b);
@@ -203,7 +215,7 @@ export class AdminStoreController {
     if (key.startsWith('customers.')) await this.customers.retagAll();
     return s;
   }
-  @RequirePermission(P.EMPLOYEE_MANAGE) @Get('staff') staff() { return this.db.user.findMany({ where: { isStaff: true }, select: { id: true, name: true, email: true, status: true, lastLoginAt: true, roles: { select: { role: { select: { name: true } } } } } }); }
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Get('staff') async staff() { return (await this.db.user.findMany({ where: { isStaff: true }, select: staffSelect })).map(staffRecord); }
   @RequirePermission(P.EMPLOYEE_MANAGE) @Get('roles') roles() { return this.db.role.findMany({ orderBy: [{ createdAt: 'asc' }, { name: 'asc' }], include: { permissions: { include: { permission: true } } } }); }
   @RequirePermission(P.EMPLOYEE_MANAGE) @Post('roles') async createRole(@ZBody(roleSchema) b: z.infer<typeof roleSchema>, @Req() req: AppRequest) {
     const permissions = await this.db.permission.findMany({ where: { key: { in: b.permissions } } });
@@ -221,9 +233,9 @@ export class AdminStoreController {
     return { ok: true };
   }
   @RequirePermission(P.EMPLOYEE_MANAGE) @Get('staff/:id') async employee(@Param('id') id: string) {
-    const user = await this.db.user.findFirst({ where: { id, isStaff: true }, select: { id: true, name: true, email: true, status: true, lastLoginAt: true, roles: { select: { role: { select: { name: true } } } } } });
+    const user = await this.db.user.findFirst({ where: { id, isStaff: true }, select: staffSelect });
     if (!user) throw new NotFoundException();
-    return user;
+    return staffRecord(user);
   }
   @RequirePermission(P.EMPLOYEE_MANAGE) @Get('staff/:id/login-history') async loginHistory(@Param('id') id: string, @ZQuery(pageQuery) q: PageQuery) {
     await this.employee(id);
@@ -238,13 +250,13 @@ export class AdminStoreController {
     return this.list(total, items, q);
   }
   private async roleIds(names: string[]) { const r = await this.db.role.findMany({ where: { name: { in: names } } }); if (r.length !== new Set(names).size) throw new BadRequestException('Unknown role'); return r.map((x) => ({ roleId: x.id })); }
-  @RequirePermission(P.EMPLOYEE_MANAGE) @Post('staff') async createStaff(@ZBody(staffSchema) b: z.infer<typeof staffSchema>, @Req() req: AppRequest) {
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Post('staff') async createStaff(@ZBody(staffCreateSchema) b: z.infer<typeof staffCreateSchema>, @Req() req: AppRequest) {
     const roles = await this.roleIds(b.roles);
-    const u = await this.db.user.create({ data: { name: b.name, email: b.email, passwordHash: await hashPassword(b.password), isStaff: true, roles: { create: roles } }, select: { id: true, email: true } }).catch((e) => { throw dup(e); });
-    await this.log(req, 'staff.create', 'User', u.id, { email: u.email, roles: b.roles });
+    const u = await this.db.user.create({ data: { name: b.name, email: b.email, phone: b.phone, joiningDate: new Date(b.joiningDate), status: b.status, passwordHash: await hashPassword(b.password), isStaff: true, roles: { create: roles } }, select: { id: true, email: true } }).catch((e) => { throw dup(e); });
+    await this.log(req, 'staff.create', 'User', u.id, { email: u.email, phone: b.phone, joiningDate: b.joiningDate, status: b.status ?? 'ACTIVE', roles: b.roles });
     return u;
   }
-  @RequirePermission(P.EMPLOYEE_MANAGE) @Put('staff/:id') async updateStaff(@Param('id') id: string, @ZBody(rolesSchema) b: z.infer<typeof rolesSchema>, @Req() req: AppRequest) {
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Put('staff/:id') async updateStaff(@Param('id') id: string, @ZBody(staffUpdateSchema) b: z.infer<typeof staffUpdateSchema>, @Req() req: AppRequest) {
     if (id === req.user!.id) throw new BadRequestException('You cannot change your own access');
     const roles = await this.roleIds(b.roles);
     await this.db.$transaction(async (tx) => {
@@ -257,7 +269,7 @@ export class AdminStoreController {
         if (!others) throw new BadRequestException('Cannot remove the last active Admin');
       }
       await tx.userRole.deleteMany({ where: { userId: id } });
-      await tx.user.update({ where: { id }, data: { status: b.status, roles: { create: roles } } });
+      await tx.user.update({ where: { id }, data: { phone: b.phone, joiningDate: b.joiningDate ? new Date(b.joiningDate) : undefined, status: b.status, roles: { create: roles } } });
       if (b.status === 'DISABLED') await tx.session.deleteMany({ where: { userId: id } });
     });
     await this.log(req, 'staff.update', 'User', id, b);
