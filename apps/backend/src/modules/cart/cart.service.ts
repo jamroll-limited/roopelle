@@ -6,7 +6,8 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
 import { availableQuantity, currentPrice } from '../catalog/pricing.js';
 import { evaluateCoupon, type CouponResult } from './coupon.js';
-import { delivery, packagingOptions, type DeliveryZone, type Packaging, type ShippingOption } from './shipping.js';
+import { activeDiscount, type DiscountResult } from './discount.js';
+import { delivery, packagingOptions, type Charge, type DeliveryZone, type Packaging } from './shipping.js';
 
 const GUEST_DAYS = 30;
 export const cartInclude = {
@@ -20,7 +21,9 @@ export type CartRow = Prisma.CartGetPayload<{ include: typeof cartInclude }>;
 export interface Quote {
   lines: { item: CartRow['items'][number]; unit: number; regular: number; line: number; max: number; issue: string | null; onSale: boolean }[];
   subtotal: number; discount: number; shipping: number | null; total: number; coupon: CouponResult | null;
-  options: ShippingOption[]; selected: ShippingOption | null; zones: DeliveryZone[]; packagings: Packaging[]; packaging: Packaging | null; issues: string[];
+  /** The automatic Discount, and the coupon's share after it (the coupon never takes more than the items total leaves). `discount` is the sum of both. */
+  auto: DiscountResult | null; couponMinor: number;
+  charge: Charge | null; zones: DeliveryZone[]; packagings: Packaging[]; packaging: Packaging | null; issues: string[];
 }
 
 @Injectable()
@@ -57,17 +60,18 @@ export class CartService {
     const coupon = cart.couponCode && lines.length
       ? await evaluateCoupon(db, cart.couponCode, lines.map((l) => ({ productId: l.item.variant.productId, lineMinor: l.line, onSale: l.onSale, categoryPaths: l.item.variant.product.categories.map((c) => ({ id: c.categoryId, ancestorIds: ancestors(c.categoryId) })) })), who)
       : null;
-    const discount = coupon?.ok ? coupon.discountMinor : 0;
-    const { options, zones } = lines.length ? await delivery(db, cart.district, subtotal - discount, coupon?.ok === true && coupon.freeShipping) : { options: [], zones: [] };
+    const auto = lines.length ? await activeDiscount(db, subtotal) : null;
+    const couponMinor = coupon?.ok ? Math.min(coupon.discountMinor, subtotal - (auto?.amountMinor ?? 0)) : 0;
+    const discount = (auto?.amountMinor ?? 0) + couponMinor;
+    const { charge, zones } = lines.length ? await delivery(db, { district: cart.district, policeStationId: cart.policeStationId }, subtotal - discount, coupon?.ok === true && coupon.freeShipping) : { charge: null, zones: [] };
     const packagings = lines.length ? await packagingOptions(db, subtotal - discount) : [];
     const packaging = packagings.find((p) => p.id === cart.packagingOptionId) ?? packagings[0] ?? null;
-    const selected = options.find((o) => o.id === cart.shippingMethodId) ?? options[0] ?? null;
-    const shipping = selected?.costMinor ?? null;
-    return { lines, subtotal, discount, shipping, total: subtotal - discount + (shipping ?? 0) + (packaging?.costMinor ?? 0), coupon, options, selected, zones, packagings, packaging, issues: lines.filter((l) => l.issue).map((l) => `${l.item.variant.product.name}: ${l.issue}`) };
+    const shipping = charge?.costMinor ?? null;
+    return { lines, subtotal, discount, shipping, total: subtotal - discount + (shipping ?? 0) + (packaging?.costMinor ?? 0), coupon, auto, couponMinor, charge, zones, packagings, packaging, issues: lines.filter((l) => l.issue).map((l) => `${l.item.variant.product.name}: ${l.issue}`) };
   }
 
   async dto(cart: CartRow | null, who: { userId?: string }): Promise<CartDTO> {
-    if (!cart) return { id: '', items: [], itemCount: 0, subtotal: '0.00', discountTotal: '0.00', shippingTotal: null, grandTotal: '0.00', coupon: null, couponError: null, shippingOptions: [], selectedShippingMethodId: null, deliveryZones: [], packagingOptions: [], selectedPackagingId: null, packagingTotal: '0.00', district: null, freeShippingThreshold: null, issues: [] };
+    if (!cart) return { id: '', items: [], itemCount: 0, subtotal: '0.00', discountTotal: '0.00', shippingTotal: null, grandTotal: '0.00', coupon: null, discount: null, couponError: null, delivery: null, deliveryZones: [], packagingOptions: [], selectedPackagingId: null, packagingTotal: '0.00', district: null, policeStationId: null, freeShippingThreshold: null, issues: [] };
     const q = await this.quote(cart, who);
     return {
       id: cart.id,
@@ -82,14 +86,15 @@ export class CartService {
       }),
       itemCount: cart.items.reduce((s, i) => s + i.quantity, 0), subtotal: fromMinor(q.subtotal), discountTotal: fromMinor(q.discount),
       shippingTotal: q.shipping === null ? null : fromMinor(q.shipping), grandTotal: fromMinor(q.total),
-      coupon: q.coupon?.ok ? { code: q.coupon.code, description: q.coupon.description, discount: fromMinor(q.coupon.discountMinor), freeShipping: q.coupon.freeShipping } : null,
+      coupon: q.coupon?.ok ? { code: q.coupon.code, description: q.coupon.description, discount: fromMinor(q.couponMinor), freeShipping: q.coupon.freeShipping } : null,
+      discount: q.auto ? { name: q.auto.name, amount: fromMinor(q.auto.amountMinor) } : null,
       couponError: q.coupon && !q.coupon.ok ? q.coupon.error : null,
-      shippingOptions: q.options.map((o) => ({ id: o.id, name: o.name, cost: fromMinor(o.costMinor), estimatedDays: o.estimatedDays, codAllowed: o.codAllowed, isFree: o.costMinor === 0 })),
+      delivery: q.charge && { zone: q.charge.zoneName, estimatedDays: q.charge.estimatedDays, codAllowed: q.charge.codAllowed, isFree: q.charge.costMinor === 0, source: q.charge.source },
       deliveryZones: q.zones.map((z) => ({ id: z.id, name: z.name, cost: fromMinor(z.costMinor), isFree: z.costMinor === 0, isSelected: z.isSelected })),
       packagingOptions: q.packagings.map((p) => ({ id: p.id, name: p.name, imageUrl: p.imageUrl, cost: fromMinor(p.costMinor), price: fromMinor(p.priceMinor), freeOverAmount: p.freeOverMinor === null ? null : fromMinor(p.freeOverMinor), features: p.features })),
       selectedPackagingId: q.packaging?.id ?? null, packagingTotal: fromMinor(q.packaging?.costMinor ?? 0),
-      selectedShippingMethodId: q.selected?.id ?? null, district: cart.district,
-      freeShippingThreshold: q.selected?.freeOverMinor ? fromMinor(q.selected.freeOverMinor) : null, issues: q.issues,
+      district: cart.district, policeStationId: cart.policeStationId,
+      freeShippingThreshold: q.charge?.freeOverMinor ? fromMinor(q.charge.freeOverMinor) : null, issues: q.issues,
     };
   }
   private async result(cartId: string, req: AppRequest) {
@@ -134,11 +139,18 @@ export class CartService {
     await this.db.cart.update({ where: { id: cart.id }, data: { couponCode: code } });
     return this.result(cart.id, req);
   }
-  async setShipping(req: AppRequest, d: { district?: string; shippingMethodId?: string; packagingOptionId?: string }) {
+  /** A Police station decides the Zone and fixes the district; a district alone clears the station and is priced by its stations' shared Zone or the fallback. */
+  async setShipping(req: AppRequest, d: { district?: string; policeStationId?: string; packagingOptionId?: string }) {
     const cart = await this.find(req);
     if (!cart) throw new BadRequestException('Your cart is empty');
     if (d.packagingOptionId && !(await this.db.packagingOption.count({ where: { id: d.packagingOptionId, isActive: true } }))) throw new BadRequestException('This packaging is not available');
-    await this.db.cart.update({ where: { id: cart.id }, data: { ...(d.district !== undefined ? { district: d.district, shippingMethodId: null } : {}), ...(d.shippingMethodId ? { shippingMethodId: d.shippingMethodId } : {}), ...(d.packagingOptionId ? { packagingOptionId: d.packagingOptionId } : {}) } });
+    let where: { district: string; policeStationId: string | null } | undefined;
+    if (d.policeStationId) {
+      const station = await this.db.policeStation.findFirst({ where: { id: d.policeStationId, isActive: true }, select: { id: true, district: { select: { name: true } } } });
+      if (!station) throw new BadRequestException('This Police station is not available');
+      where = { district: station.district.name, policeStationId: station.id };
+    } else if (d.district !== undefined) where = { district: d.district, policeStationId: null };
+    await this.db.cart.update({ where: { id: cart.id }, data: { ...where, ...(d.packagingOptionId ? { packagingOptionId: d.packagingOptionId } : {}) } });
     return this.result(cart.id, req);
   }
 

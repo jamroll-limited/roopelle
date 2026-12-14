@@ -1,0 +1,14 @@
+/// One row per status change of a Product request: the Employee, the time and the required note.
+model ProductRequestStatusChange {
+  id         String         @id @default(cuid())
+  requestId  String
+  fromStatus RequestStatus?
+  toStatus   RequestStatus
+  note       String
+  actorId    String?
+  createdAt  DateTime       @default(now()) @db.Timestamptz(3)
+  request    ProductRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  actor      User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([requestId, createdAt])
+}

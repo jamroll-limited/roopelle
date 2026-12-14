@@ -1,6 +1,6 @@
-import { CanActivate, createParamDecorator, ExecutionContext, ForbiddenException, HttpException, Injectable, SetMetadata, UnauthorizedException } from '@nestjs/common';
+import { applyDecorators, CanActivate, createParamDecorator, ExecutionContext, ForbiddenException, HttpException, Injectable, SetMetadata, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { Permission, SessionUserDTO } from '@roopelle/shared';
+import { ALL_PERMISSIONS, type Permission, type SessionUserDTO } from '@roopelle/shared';
 import type { Request } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { config } from '../config.js';
@@ -21,10 +21,13 @@ export const CurrentUser = createParamDecorator((_: unknown, ctx: ExecutionConte
 
 const AUTH = 'auth:required';
 const PERMS = 'auth:perms';
+const ANY_PERMS = 'auth:any-perms';
 const RATE = 'rate';
 export const RequireAuth = () => SetMetadata(AUTH, true);
 /** Staff + all listed permissions. */
 export const RequirePermission = (...p: Permission[]) => SetMetadata(PERMS, p);
+/** Staff + at least one of the listed permissions. Checked in the guard, so a caller without them gets 403 before any body validation. */
+export const RequireAnyPermission = (...p: Permission[]) => applyDecorators(SetMetadata(PERMS, []), SetMetadata(ANY_PERMS, p));
 export const RateLimit = (limit: number, windowSeconds: number) => SetMetadata(RATE, { limit, windowSeconds });
 
 const IDLE_EXTEND_MS = 24 * 3600_000;
@@ -57,6 +60,8 @@ export class AppGuard implements CanActivate {
     if (perms) {
       if (!req.user!.isStaff) throw new ForbiddenException();
       if (!perms.every((p) => req.user!.permissions.includes(p))) throw new ForbiddenException('You do not have permission for this action');
+      const any = meta<Permission[]>(ANY_PERMS);
+      if (any && !any.some((p) => req.user!.permissions.includes(p))) throw new ForbiddenException('You do not have permission for this action');
     }
     return true;
   }
@@ -71,7 +76,7 @@ export class AppGuard implements CanActivate {
     req.user = {
       id: s.user.id, email: s.user.email, name: s.user.name, phone: s.user.phone, isStaff: s.user.isStaff,
       roles: s.user.roles.map((r) => r.role.name),
-      permissions: s.user.isStaff ? [...new Set(s.user.roles.flatMap((r) => r.role.permissions.map((p) => p.permission.key)))] : [],
+      permissions: s.user.isStaff ? (s.user.roles.some((r) => r.role.name === 'ADMIN') ? ALL_PERMISSIONS : [...new Set(s.user.roles.flatMap((r) => r.role.permissions.map((p) => p.permission.key)))]) : [],
     };
     if (Date.now() - s.lastUsedAt.getTime() > IDLE_EXTEND_MS) await this.db.session.updateMany({ where: { id: s.id }, data: { lastUsedAt: new Date() } });
   }

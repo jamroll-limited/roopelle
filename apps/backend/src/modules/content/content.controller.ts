@@ -42,7 +42,7 @@ export class ContentController {
 export class MediaController {
   constructor(private readonly storage: StorageService) {}
   @HttpCode(200) @Get(':folder/:file') async file(@Param('folder') folder: string, @Param('file') file: string, @Res() res: Response) {
-    if (folder === 'requests' || !/^[a-z-]+$/.test(folder) || !/^[a-f0-9-]+\.webp$/.test(file)) throw new NotFoundException();
+    if (['requests', 'adjustments', 'drop', 'expenses'].includes(folder) || !/^[a-z-]+$/.test(folder) || !/^[a-f0-9-]+\.webp$/.test(file)) throw new NotFoundException();
     const data = await this.storage.read(`public/${folder}/${file}`);
     res.set({ 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' }).send(data);
   }

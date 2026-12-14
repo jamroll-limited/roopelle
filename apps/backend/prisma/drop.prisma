@@ -1,0 +1,77 @@
+/**
+ * ===================================================== drop customers
+ * A Drop batch is a snapshot of Customers who have not ordered for 30, 60 or 90 days, split among callers. Written only
+ * by DropService (src/modules/drop). Recovered orders are not stored: DropService.recovery() works them out from the
+ * calls and the Customer's orders, so the batch totals and the contacts always agree.
+ */
+
+enum DropBatchStatus {
+  OPEN
+  CLOSED
+}
+
+/// One build: the day range and filter it was built with, and who built it.
+model DropBatch {
+  id          String          @id @default(cuid())
+  /// 30, 60 or 90: a Customer had no order in this many days when the batch was built.
+  days        Int
+  /// The optional tag and area filter as sent: tag, divisionId, districtId, policeStationId.
+  filter      Json
+  status      DropBatchStatus @default(OPEN)
+  createdById String?
+  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
+  closedAt    DateTime?       @db.Timestamptz(3)
+  closedById  String?
+
+  createdBy User?         @relation("DropBatchCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  closedBy  User?         @relation("DropBatchClosedBy", fields: [closedById], references: [id], onDelete: SetNull)
+  contacts  DropContact[]
+
+  @@index([status, createdAt])
+}
+
+/// A Customer in a batch, as they were at build time. `callerId` can change (a move); calls stay with the contact.
+model DropContact {
+  id           String      @id @default(cuid())
+  batchId      String
+  customerId   String
+  callerId     String
+  /// Copy of the batch being open. The database allows one open contact per Customer (partial unique index `DropContact_one_open`, see the migration), and a Customer can leave only by the batch closing.
+  open         Boolean     @default(true)
+  customerName String
+  phone        String?
+  tag          CustomerTag
+  ordersCount  Int
+  totalSpent   Decimal     @db.Decimal(12, 2)
+  lastOrderAt  DateTime?   @db.Timestamptz(3)
+  createdAt    DateTime    @default(now()) @db.Timestamptz(3)
+
+  batch    DropBatch  @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  customer User       @relation("DropContactCustomer", fields: [customerId], references: [id], onDelete: Cascade)
+  caller   User       @relation("DropContactCaller", fields: [callerId], references: [id], onDelete: Restrict)
+  calls    DropCall[]
+
+  @@unique([batchId, customerId])
+  @@index([batchId, callerId])
+  @@index([callerId, open])
+  @@index([customerId])
+}
+
+/// One call: an outcome from the `drop.callOutcomes` setting, a required note, an optional screenshot. Append-only; `callerId` is who called, so credit stays with them if the contact is moved later.
+model DropCall {
+  id            String   @id @default(cuid())
+  contactId     String
+  callerId      String
+  /// Kept as text so editing the list never rewrites history.
+  outcome       String
+  note          String
+  /// Storage key of the optional screenshot; served only to staff.
+  screenshotKey String?
+  calledAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  contact DropContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  caller  User        @relation("DropCallCaller", fields: [callerId], references: [id], onDelete: Restrict)
+
+  @@index([contactId, calledAt])
+  @@index([callerId, calledAt])
+}

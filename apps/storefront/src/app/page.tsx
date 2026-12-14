@@ -1,6 +1,7 @@
 import { ArrowUpRight } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { BannerImage } from '@/components/banner';
 import { Countdown } from '@/components/countdown';
 import { Cta, CTA_BAND } from '@/components/cta';
 import { Hero } from '@/components/hero';
@@ -13,11 +14,6 @@ import { canonical, getHomepage, type Section } from '@/lib/api';
 export const revalidate = 60;
 export const metadata = canonical('/');
 const compact = (n: number) => (n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`);
-type Banner = NonNullable<Section['banners']>[number];
-function BannerImage({ b, sizes, className }: { b: Banner; sizes: string; className: string }) {
-  const im = <Image src={b.imageUrl} alt={b.title ?? ''} fill sizes={sizes} className="object-cover" />; const cls = `relative block overflow-hidden ${className}`;
-  return b.linkUrl ? <Link href={b.linkUrl} className={cls} aria-label={b.title ?? undefined}>{im}</Link> : <span className={cls}>{im}</span>;
-}
 const ViewMore = ({ s }: { s: Section }) => s.config.viewMoreUrl ? <div className="mt-8 text-center lg:mt-10"><Link href={s.config.viewMoreUrl} className="btn btn-lg min-w-43" aria-label={`View more: ${s.title ?? 'products'}`}>View more</Link></div> : null;
 const name = (s: Section, fallback: string) => s.title?.replace(/\n/g, ' ') ?? fallback;
 

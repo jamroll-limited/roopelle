@@ -1,0 +1,38 @@
+/**
+ * ===================================================== monthly targets (ticket 26)
+ * One Target per Bangladesh calendar month: a sales value to reach and, optionally, a number of delivered orders. It may be split per Employee (an order-team
+ * member, credited by `Order.targetCreditId`, or a Delivery man, credited by the orders on his accepted Handovers). Splits are not required to add up to the month
+ * total: the API shows the difference. A past month is locked. Written only by TargetsService; achievement is never stored, it is worked out on read.
+ */
+model Target {
+  id          String   @id @default(cuid())
+  /// The Bangladesh calendar month as YYYY-MM. Unique: one Target per month.
+  month       String   @unique
+  /// Value to reach (delivered minus returns), above zero (CHECK in the migration).
+  salesValue  Decimal  @db.Decimal(12, 2)
+  /// Delivered orders to reach; null when the month has no order-count goal. Above zero when set (CHECK).
+  orderCount  Int?
+  createdById String?
+  updatedById String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  createdBy User?         @relation("TargetCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?         @relation("TargetUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  splits    TargetSplit[]
+}
+
+/// One Employee's share of a month Target. Deleted with its Target (the whole list is replaced on save).
+model TargetSplit {
+  id         String  @id @default(cuid())
+  targetId   String
+  employeeId String
+  salesValue Decimal @db.Decimal(12, 2)
+  orderCount Int?
+
+  target   Target @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  employee User   @relation("TargetSplitEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([targetId, employeeId])
+  @@index([employeeId])
+}

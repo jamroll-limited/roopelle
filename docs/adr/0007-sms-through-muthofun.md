@@ -1,0 +1,3 @@
+# SMS goes through Muthofun, one gateway for every message
+
+OTP, the five order SMS and SMS campaigns all go through Muthofun (Muthobarta), the gateway and account b-store already uses, so the same token works and is already proven to deliver to Bangladeshi numbers. The driver is the one b-store uses: a send only counts when Muthofun answers code 200 with a Pending or Delivered row for the same number, and the reply is never logged because it holds the number and the message. Without a key the backend prints messages to the console, and production refuses to start sending. We give up a second gateway as fallback; if Muthofun is down, OTP sign-in waits, and staff can still confirm orders without SMS.

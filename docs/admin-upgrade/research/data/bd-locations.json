@@ -1,0 +1,4964 @@
+{
+ "meta": {
+  "generated": "2026-12-13",
+  "counts": {
+   "divisions": 8,
+   "districts": 64,
+   "police_stations": 612,
+   "upazila": 495,
+   "metro_thana": 117
+  },
+  "id_scheme": "division/district/upazila id = BBS geocode (e.g. BD30, BD3026, BD30260072). Metro thanas have no public BBS code, so id = MT-<district BBS code>-<slug>.",
+  "sources": [
+   {
+    "name": "nuhil/bangladesh-geocode",
+    "url": "https://github.com/nuhil/bangladesh-geocode",
+    "licence": "MIT",
+    "used_for": "divisions, districts, upazilas, Bangla names, BBS codes"
+   },
+   {
+    "name": "HDX COD-AB Bangladesh (BBS via OCHA)",
+    "url": "https://data.humdata.org/dataset/cod-ab-bgd",
+    "licence": "CC BY-IGO",
+    "used_for": "cross-check: every division/district/upazila BBS code matches"
+   },
+   {
+    "name": "Bangladesh Police unit pages",
+    "url": "https://www.police.gov.bd/",
+    "licence": "public government information",
+    "used_for": "metro police station English names (DMP 49, CMP 16, KMP 8, RMP 4, SMP 6, BMP 4)"
+   },
+   {
+    "name": "Gazipur Metropolitan Police",
+    "url": "https://gmp.gov.bd/",
+    "licence": "public government information",
+    "used_for": "GMP station English names"
+   },
+   {
+    "name": "Rangpur Metropolitan Police",
+    "url": "https://rpmp.gov.bd/",
+    "licence": "public government information",
+    "used_for": "RpMP station Bangla names"
+   },
+   {
+    "name": "Bangla Wikipedia metro police articles",
+    "url": "https://bn.wikipedia.org/",
+    "licence": "CC BY-SA 4.0 (names are facts)",
+    "used_for": "metro station Bangla names; stations newer than police.gov.bd pages (secondary, verify)"
+   }
+  ],
+  "caveats": [
+   "Rows whose source says 'ours' were transliterated by us; verify before launch.",
+   "Rows with name source bn.wikipedia are newer stations not yet on police.gov.bd; verify before launch.",
+   "Metro stations that are the same police station as a district upazila were folded into the upazila: BMP Kotwali Model = upazila Barishal Sadar (Kotwali); CMP Karnaphuli = upazila Karnaphuli; GMP Sadar = upazila Gazipur Sadar; RMP Paba = upazila Paba; SMP South Surma = upazila Dakkhin Surma.",
+   "Narayanganj and Cumilla have city corporations but no metropolitan police; their upazilas cover them."
+  ]
+ },
+ "divisions": [
+  {
+   "id": "BD10",
+   "name": "Barishal",
+   "bn_name": "বরিশাল",
+   "districts": [
+    {
+     "id": "BD1004",
+     "name": "Barguna",
+     "bn_name": "বরগুনা",
+     "police_stations": [
+      {
+       "id": "BD10040009",
+       "name": "Amtali",
+       "bn_name": "আমতলী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10040019",
+       "name": "Bamna",
+       "bn_name": "বামনা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10040028",
+       "name": "Barguna Sadar",
+       "bn_name": "বরগুনা সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10040047",
+       "name": "Betagi",
+       "bn_name": "বেতাগী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10040085",
+       "name": "Patharghata",
+       "bn_name": "পাথরঘাটা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10040090",
+       "name": "Taltali",
+       "bn_name": "তালতলি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD1006",
+     "name": "Barishal",
+     "bn_name": "বরিশাল",
+     "police_stations": [
+      {
+       "id": "BD10060002",
+       "name": "Agailjhara",
+       "bn_name": "আগৈলঝাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD1006-airport",
+       "name": "Airport",
+       "bn_name": "বিমানবন্দর",
+       "kind": "metro_thana",
+       "unit": "BMP",
+       "source": "name: police.gov.bd; bn_name: ours"
+      },
+      {
+       "id": "BD10060003",
+       "name": "Babuganj",
+       "bn_name": "বাবুগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10060007",
+       "name": "Bakerganj",
+       "bn_name": "বাকেরগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10060010",
+       "name": "Banaripara",
+       "bn_name": "বানারীপাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD1006-bandar",
+       "name": "Bandar",
+       "bn_name": "বন্দর",
+       "kind": "metro_thana",
+       "unit": "BMP",
+       "source": "name: police.gov.bd; bn_name: ours"
+      },
+      {
+       "id": "BD10060051",
+       "name": "Barishal Sadar (Kotwali)",
+       "bn_name": "বরিশাল সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10060032",
+       "name": "Gaurnadi",
+       "bn_name": "গৌরনদী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10060036",
+       "name": "Hijla",
+       "bn_name": "হিজলা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD1006-kawnia",
+       "name": "Kawnia",
+       "bn_name": "কাউনিয়া",
+       "kind": "metro_thana",
+       "unit": "BMP",
+       "source": "name: police.gov.bd; bn_name: ours"
+      },
+      {
+       "id": "BD10060062",
+       "name": "Mehendiganj",
+       "bn_name": "মেহেন্দিগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10060069",
+       "name": "Muladi",
+       "bn_name": "মুলাদী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10060094",
+       "name": "Ujirpur",
+       "bn_name": "উজিরপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD1009",
+     "name": "Bhola",
+     "bn_name": "ভোলা",
+     "police_stations": [
+      {
+       "id": "BD10090018",
+       "name": "Bhola Sadar",
+       "bn_name": "ভোলা সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10090021",
+       "name": "Borhanuddin",
+       "bn_name": "বোরহান উদ্দিন",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10090025",
+       "name": "Charfasson",
+       "bn_name": "চরফ্যাশন",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10090029",
+       "name": "Daulatkhan",
+       "bn_name": "দৌলতখান",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10090054",
+       "name": "Lalmohan",
+       "bn_name": "লালমোহন",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10090065",
+       "name": "Monpura",
+       "bn_name": "মনপুরা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10090091",
+       "name": "Tazumuddin",
+       "bn_name": "তজুমদ্দিন",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD1042",
+     "name": "Jhalokati",
+     "bn_name": "ঝালকাঠি",
+     "police_stations": [
+      {
+       "id": "BD10420040",
+       "name": "Jhalokathi Sadar",
+       "bn_name": "ঝালকাঠি সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10420043",
+       "name": "Kanthalia",
+       "bn_name": "কাঠালিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10420073",
+       "name": "Nalchhity",
+       "bn_name": "নলছিটি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10420084",
+       "name": "Rajapur",
+       "bn_name": "রাজাপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD1078",
+     "name": "Patuakhali",
+     "bn_name": "পটুয়াখালী",
+     "police_stations": [
+      {
+       "id": "BD10780038",
+       "name": "Bauphal",
+       "bn_name": "বাউফল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10780052",
+       "name": "Dashmina",
+       "bn_name": "দশমিনা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10780055",
+       "name": "Dumki",
+       "bn_name": "দুমকি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10780057",
+       "name": "Galachipa",
+       "bn_name": "গলাচিপা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10780066",
+       "name": "Kalapara",
+       "bn_name": "কলাপাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10780076",
+       "name": "Mirzaganj",
+       "bn_name": "মির্জাগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10780095",
+       "name": "Patuakhali Sadar",
+       "bn_name": "পটুয়াখালী সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10780097",
+       "name": "Rangabali",
+       "bn_name": "রাঙ্গাবালী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD1079",
+     "name": "Pirojpur",
+     "bn_name": "পিরোজপুর",
+     "police_stations": [
+      {
+       "id": "BD10790014",
+       "name": "Bhandaria",
+       "bn_name": "ভান্ডারিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10790090",
+       "name": "Indurkani",
+       "bn_name": "ইন্দুরকানী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10790047",
+       "name": "Kawkhali",
+       "bn_name": "কাউখালী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10790058",
+       "name": "Mathbaria",
+       "bn_name": "মঠবাড়ীয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10790076",
+       "name": "Nazirpur",
+       "bn_name": "নাজিরপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10790087",
+       "name": "Nesarabad (Swarupkathi)",
+       "bn_name": "নেছারাবাদ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD10790080",
+       "name": "Pirojpur Sadar",
+       "bn_name": "পিরোজপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BD20",
+   "name": "Chattogram",
+   "bn_name": "চট্টগ্রাম",
+   "districts": [
+    {
+     "id": "BD2003",
+     "name": "Bandarban",
+     "bn_name": "বান্দরবান",
+     "police_stations": [
+      {
+       "id": "BD20030004",
+       "name": "Alikadam",
+       "bn_name": "আলীকদম",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20030014",
+       "name": "Bandarban Sadar",
+       "bn_name": "বান্দরবান সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20030051",
+       "name": "Lama",
+       "bn_name": "লামা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20030073",
+       "name": "Naikkhongchhari",
+       "bn_name": "নাইক্ষ্যংছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20030089",
+       "name": "Rowangchhari",
+       "bn_name": "রোয়াংছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20030091",
+       "name": "Ruma",
+       "bn_name": "রুমা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20030095",
+       "name": "Thanchi",
+       "bn_name": "থানচি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD2012",
+     "name": "Brahmanbaria",
+     "bn_name": "ব্রাহ্মণবাড়িয়া",
+     "police_stations": [
+      {
+       "id": "BD20120002",
+       "name": "Akhaura",
+       "bn_name": "আখাউড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20120033",
+       "name": "Ashuganj",
+       "bn_name": "আশুগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20120004",
+       "name": "Banchharampur",
+       "bn_name": "বাঞ্ছারামপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20120007",
+       "name": "Bijoynagar",
+       "bn_name": "বিজয়নগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20120013",
+       "name": "Brahmanbaria Sadar",
+       "bn_name": "ব্রাহ্মণবাড়িয়া সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20120063",
+       "name": "Kasba",
+       "bn_name": "কসবা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20120085",
+       "name": "Nabinagar",
+       "bn_name": "নবীনগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20120090",
+       "name": "Nasirnagar",
+       "bn_name": "নাসিরনগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20120094",
+       "name": "Sarail",
+       "bn_name": "সরাইল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD2013",
+     "name": "Chandpur",
+     "bn_name": "চাঁদপুর",
+     "police_stations": [
+      {
+       "id": "BD20130022",
+       "name": "Chandpur Sadar",
+       "bn_name": "চাঁদপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20130045",
+       "name": "Faridganj",
+       "bn_name": "ফরিদগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20130047",
+       "name": "Haimchar",
+       "bn_name": "হাইমচর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20130049",
+       "name": "Hajiganj",
+       "bn_name": "হাজীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20130058",
+       "name": "Kachua",
+       "bn_name": "কচুয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20130076",
+       "name": "Matlab Dakkhin",
+       "bn_name": "মতলব দক্ষিণ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20130079",
+       "name": "Matlab Uttar",
+       "bn_name": "মতলব উত্তর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20130095",
+       "name": "Shahrasti",
+       "bn_name": "শাহরাস্তি\t",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD2015",
+     "name": "Chattogram",
+     "bn_name": "চট্টগ্রাম",
+     "police_stations": [
+      {
+       "id": "MT-BD2015-akbar-shah",
+       "name": "Akbar Shah",
+       "bn_name": "আকবরশাহ",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD20150004",
+       "name": "Anwara",
+       "bn_name": "আনোয়ারা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD2015-bakalia",
+       "name": "Bakalia",
+       "bn_name": "বাকলিয়া",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD2015-bandar",
+       "name": "Bandar",
+       "bn_name": "বন্দর",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD20150008",
+       "name": "Banshkhali",
+       "bn_name": "বাঁশখালী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD2015-bayazid-bostami",
+       "name": "Bayazid Bostami",
+       "bn_name": "বায়েজিদ বোস্তামী",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD20150012",
+       "name": "Boalkhali",
+       "bn_name": "বোয়ালখালী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20150018",
+       "name": "Chandanaish",
+       "bn_name": "চন্দনাইশ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD2015-chandgaon",
+       "name": "Chandgaon",
+       "bn_name": "চান্দগাঁও",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD2015-chawkbazar",
+       "name": "Chawkbazar",
+       "bn_name": "চকবাজার",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD2015-double-mooring",
+       "name": "Double Mooring",
+       "bn_name": "ডবলমুরিং",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD2015-epz",
+       "name": "EPZ",
+       "bn_name": "ইপিজেড",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD20150033",
+       "name": "Fatikchhari",
+       "bn_name": "ফটিকছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD2015-halishahar",
+       "name": "Halishahar",
+       "bn_name": "হালিশহর",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD20150037",
+       "name": "Hathazari",
+       "bn_name": "হাটহাজারী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20150039",
+       "name": "Karnaphuli",
+       "bn_name": "কর্ণফুলী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD2015-khulshi",
+       "name": "Khulshi",
+       "bn_name": "খুলশী",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD2015-kotwali",
+       "name": "Kotwali",
+       "bn_name": "কোতোয়ালী",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD20150047",
+       "name": "Lohagara",
+       "bn_name": "লোহাগাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20150053",
+       "name": "Mirsarai",
+       "bn_name": "মীরসরাই",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD2015-pahartali",
+       "name": "Pahartali",
+       "bn_name": "পাহাড়তলী",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD2015-panchlaish",
+       "name": "Panchlaish",
+       "bn_name": "পাঁচলাইশ",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD2015-patenga",
+       "name": "Patenga",
+       "bn_name": "পতেঙ্গা",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD20150061",
+       "name": "Patiya",
+       "bn_name": "পটিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20150070",
+       "name": "Rangunia",
+       "bn_name": "রাঙ্গুনিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20150074",
+       "name": "Raozan",
+       "bn_name": "রাউজান",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD2015-sadarghat",
+       "name": "Sadarghat",
+       "bn_name": "সদরঘাট",
+       "kind": "metro_thana",
+       "unit": "CMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD20150078",
+       "name": "Sandwip",
+       "bn_name": "সন্দ্বীপ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20150082",
+       "name": "Satkania",
+       "bn_name": "সাতকানিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20150086",
+       "name": "Sitakunda",
+       "bn_name": "সীতাকুন্ড",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD2022",
+     "name": "Cox's Bazar",
+     "bn_name": "কক্সবাজার",
+     "police_stations": [
+      {
+       "id": "BD20220016",
+       "name": "Chakaria",
+       "bn_name": "চকরিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20220024",
+       "name": "Coxs Bazar Sadar",
+       "bn_name": "কক্সবাজার সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20220032",
+       "name": "Eidgaon",
+       "bn_name": "ঈদগাঁও",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20220045",
+       "name": "Kutubdia",
+       "bn_name": "কুতুবদিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20220049",
+       "name": "Maheshkhali",
+       "bn_name": "মহেশখালী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20220056",
+       "name": "Pekua",
+       "bn_name": "পেকুয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20220066",
+       "name": "Ramu",
+       "bn_name": "রামু",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20220090",
+       "name": "Teknaf",
+       "bn_name": "টেকনাফ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20220094",
+       "name": "Ukhia",
+       "bn_name": "উখিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD2019",
+     "name": "Cumilla",
+     "bn_name": "কুমিল্লা",
+     "police_stations": [
+      {
+       "id": "BD20190067",
+       "name": "Adarsha Sadar",
+       "bn_name": "কুমিল্লা আদর্শ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190009",
+       "name": "Barura",
+       "bn_name": "বরুড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190015",
+       "name": "Brahmanpara",
+       "bn_name": "ব্রাহ্মণপাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190018",
+       "name": "Burichang",
+       "bn_name": "বুড়িচং",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190027",
+       "name": "Chandina",
+       "bn_name": "চান্দিনা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190031",
+       "name": "Chauddagram",
+       "bn_name": "চৌদ্দগ্রাম",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190036",
+       "name": "Daudkandi",
+       "bn_name": "দাউদকান্দি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190040",
+       "name": "Debidwar",
+       "bn_name": "দেবিদ্বার",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190054",
+       "name": "Homna",
+       "bn_name": "হোমনা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190072",
+       "name": "Laksam",
+       "bn_name": "লাকসাম",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190073",
+       "name": "Lalmai",
+       "bn_name": "লালমাই",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190074",
+       "name": "Manoharganj",
+       "bn_name": "মনোহরগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190075",
+       "name": "Meghna",
+       "bn_name": "মেঘনা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190081",
+       "name": "Muradnagar",
+       "bn_name": "মুরাদনগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190087",
+       "name": "Nangalkot",
+       "bn_name": "নাঙ্গলকোট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190033",
+       "name": "Sadar Dakkhin",
+       "bn_name": "সদর দক্ষিণ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20190094",
+       "name": "Titas",
+       "bn_name": "তিতাস",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD2030",
+     "name": "Feni",
+     "bn_name": "ফেনী",
+     "police_stations": [
+      {
+       "id": "BD20300014",
+       "name": "Chhagalnaiya",
+       "bn_name": "ছাগলনাইয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20300025",
+       "name": "Daganbhuiyan",
+       "bn_name": "দাগনভূঞা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20300029",
+       "name": "Feni Sadar",
+       "bn_name": "ফেনী সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20300041",
+       "name": "Fulgazi",
+       "bn_name": "ফুলগাজী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20300051",
+       "name": "Parashuram",
+       "bn_name": "পরশুরাম",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20300094",
+       "name": "Sonagazi",
+       "bn_name": "সোনাগাজী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD2046",
+     "name": "Khagrachhari",
+     "bn_name": "খাগড়াছড়ি",
+     "police_stations": [
+      {
+       "id": "BD20460043",
+       "name": "Dighinala",
+       "bn_name": "দিঘীনালা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20460047",
+       "name": "Guimara",
+       "bn_name": "গুইমারা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20460049",
+       "name": "Khagrachhari Sadar",
+       "bn_name": "খাগড়াছড়ি সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20460061",
+       "name": "Lakkhichhari",
+       "bn_name": "লক্ষীছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20460065",
+       "name": "Mahalchhari",
+       "bn_name": "মহালছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20460067",
+       "name": "Manikchhari",
+       "bn_name": "মানিকছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20460070",
+       "name": "Matiranga",
+       "bn_name": "মাটিরাঙ্গা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20460077",
+       "name": "Panchhari",
+       "bn_name": "পানছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20460080",
+       "name": "Ramgarh",
+       "bn_name": "রামগড়",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD2051",
+     "name": "Lakshmipur",
+     "bn_name": "লক্ষ্মীপুর",
+     "police_stations": [
+      {
+       "id": "BD20510033",
+       "name": "Kamalnagar",
+       "bn_name": "কমলনগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20510043",
+       "name": "Lakshmipur Sadar",
+       "bn_name": "লক্ষ্মীপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20510058",
+       "name": "Raipur",
+       "bn_name": "রায়পুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20510065",
+       "name": "Ramganj",
+       "bn_name": "রামগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20510073",
+       "name": "Ramgati",
+       "bn_name": "রামগতি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD2075",
+     "name": "Noakhali",
+     "bn_name": "নোয়াখালী",
+     "police_stations": [
+      {
+       "id": "BD20750007",
+       "name": "Begumganj",
+       "bn_name": "বেগমগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20750010",
+       "name": "Chatkhil",
+       "bn_name": "চাটখিল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20750021",
+       "name": "Companiganj",
+       "bn_name": "কোম্পানীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20750036",
+       "name": "Hatiya",
+       "bn_name": "হাতিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20750047",
+       "name": "Kabirhat",
+       "bn_name": "কবিরহাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20750087",
+       "name": "Noakhali Sadar",
+       "bn_name": "নোয়াখালী সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20750080",
+       "name": "Senbag",
+       "bn_name": "সেনবাগ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20750083",
+       "name": "Sonaimuri",
+       "bn_name": "সোনাইমুড়ী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20750085",
+       "name": "Subarnachar",
+       "bn_name": "সুবর্ণচর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD2084",
+     "name": "Rangamati",
+     "bn_name": "রাঙ্গামাটি",
+     "police_stations": [
+      {
+       "id": "BD20840007",
+       "name": "Baghaichhari",
+       "bn_name": "বাঘাইছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20840021",
+       "name": "Barkal",
+       "bn_name": "বরকল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20840029",
+       "name": "Belaichhari",
+       "bn_name": "বিলাইছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20840047",
+       "name": "Jurachhari",
+       "bn_name": "জুরাছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20840036",
+       "name": "Kaptai",
+       "bn_name": "কাপ্তাই",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20840025",
+       "name": "Kawkhali",
+       "bn_name": "কাউখালী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20840058",
+       "name": "Langadu",
+       "bn_name": "লংগদু",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20840075",
+       "name": "Naniarchar",
+       "bn_name": "নানিয়ারচর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20840078",
+       "name": "Rajasthali",
+       "bn_name": "রাজস্থলী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD20840087",
+       "name": "Rangamati Sadar",
+       "bn_name": "রাঙ্গামাটি সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BD30",
+   "name": "Dhaka",
+   "bn_name": "ঢাকা",
+   "districts": [
+    {
+     "id": "BD3026",
+     "name": "Dhaka",
+     "bn_name": "ঢাকা",
+     "police_stations": [
+      {
+       "id": "MT-BD3026-adabor",
+       "name": "Adabor",
+       "bn_name": "আদাবর",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-airport",
+       "name": "Airport",
+       "bn_name": "বিমানবন্দর",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-badda",
+       "name": "Badda",
+       "bn_name": "বাড্ডা",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-banani",
+       "name": "Banani",
+       "bn_name": "বনানী",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-bangshal",
+       "name": "Bangshal",
+       "bn_name": "বংশাল",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-bhashantek",
+       "name": "Bhashantek",
+       "bn_name": "ভাষানটেক",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-cantonment",
+       "name": "Cantonment",
+       "bn_name": "ক্যান্টনমেন্ট",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-chawkbazar",
+       "name": "Chawkbazar",
+       "bn_name": "চকবাজার",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-dakshinkhan",
+       "name": "Dakshinkhan",
+       "bn_name": "দক্ষিণখান",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-darus-salam",
+       "name": "Darus Salam",
+       "bn_name": "দারুস সালাম",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-demra",
+       "name": "Demra",
+       "bn_name": "ডেমরা",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD30260014",
+       "name": "Dhamrai",
+       "bn_name": "ধামরাই",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD3026-dhanmondi",
+       "name": "Dhanmondi",
+       "bn_name": "ধানমন্ডি",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD30260018",
+       "name": "Dohar",
+       "bn_name": "দোহার",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD3026-gandaria",
+       "name": "Gandaria",
+       "bn_name": "গেন্ডারিয়া",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-gulshan",
+       "name": "Gulshan",
+       "bn_name": "গুলশান",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-hatirjheel",
+       "name": "Hatirjheel",
+       "bn_name": "হাতিরঝিল",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-hazaribagh",
+       "name": "Hazaribagh",
+       "bn_name": "হাজারীবাগ",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-jatrabari",
+       "name": "Jatrabari",
+       "bn_name": "যাত্রাবাড়ী",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-kadamtali",
+       "name": "Kadamtali",
+       "bn_name": "কদমতলী",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-kafrul",
+       "name": "Kafrul",
+       "bn_name": "কাফরুল",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-kalabagan",
+       "name": "Kalabagan",
+       "bn_name": "কলাবাগান",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-kamrangirchar",
+       "name": "Kamrangirchar",
+       "bn_name": "কামরাঙ্গীরচর",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD30260038",
+       "name": "Keraniganj",
+       "bn_name": "কেরাণীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD3026-khilgaon",
+       "name": "Khilgaon",
+       "bn_name": "খিলগাঁও",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-khilkhet",
+       "name": "Khilkhet",
+       "bn_name": "খিলক্ষেত",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-kotwali",
+       "name": "Kotwali",
+       "bn_name": "কোতোয়ালী",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-lalbagh",
+       "name": "Lalbagh",
+       "bn_name": "লালবাগ",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-mirpur-model",
+       "name": "Mirpur Model",
+       "bn_name": "মিরপুর",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-mohammadpur",
+       "name": "Mohammadpur",
+       "bn_name": "মোহাম্মদপুর",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-motijheel",
+       "name": "Motijheel",
+       "bn_name": "মতিঝিল",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-mugda",
+       "name": "Mugda",
+       "bn_name": "মুগদা",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD30260062",
+       "name": "Nawabganj",
+       "bn_name": "নবাবগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD3026-new-market",
+       "name": "New Market",
+       "bn_name": "নিউ মার্কেট",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-pallabi",
+       "name": "Pallabi",
+       "bn_name": "পল্লবী",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-paltan-model",
+       "name": "Paltan Model",
+       "bn_name": "পল্টন",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-ramna-model",
+       "name": "Ramna Model",
+       "bn_name": "রমনা",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-rampura",
+       "name": "Rampura",
+       "bn_name": "রামপুরা",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-rupnagar",
+       "name": "Rupnagar",
+       "bn_name": "রূপনগর",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-sabujbagh",
+       "name": "Sabujbagh",
+       "bn_name": "সবুজবাগ",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD30260072",
+       "name": "Savar",
+       "bn_name": "সাভার",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD3026-shah-ali",
+       "name": "Shah Ali",
+       "bn_name": "শাহ আলী",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-shahbagh",
+       "name": "Shahbagh",
+       "bn_name": "শাহবাগ",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-shahjahanpur",
+       "name": "Shahjahanpur",
+       "bn_name": "শাহজাহানপুর",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-sher-e-bangla-nagar",
+       "name": "Sher-e-Bangla Nagar",
+       "bn_name": "শেরে বাংলা নগর",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-shyampur",
+       "name": "Shyampur",
+       "bn_name": "শ্যামপুর",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-sutrapur",
+       "name": "Sutrapur",
+       "bn_name": "সূত্রাপুর",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-tejgaon",
+       "name": "Tejgaon",
+       "bn_name": "তেজগাঁও",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-tejgaon-industrial-area",
+       "name": "Tejgaon Industrial Area",
+       "bn_name": "তেজগাঁও শিল্পাঞ্চল",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-turag",
+       "name": "Turag",
+       "bn_name": "তুরাগ",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-uttara-east",
+       "name": "Uttara East",
+       "bn_name": "উত্তরা পূর্ব",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-uttara-west",
+       "name": "Uttara West",
+       "bn_name": "উত্তরা পশ্চিম",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-uttarkhan",
+       "name": "Uttarkhan",
+       "bn_name": "উত্তরখান",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-vatara",
+       "name": "Vatara",
+       "bn_name": "ভাটারা",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3026-wari",
+       "name": "Wari",
+       "bn_name": "ওয়ারী",
+       "kind": "metro_thana",
+       "unit": "DMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      }
+     ]
+    },
+    {
+     "id": "BD3029",
+     "name": "Faridpur",
+     "bn_name": "ফরিদপুর",
+     "police_stations": [
+      {
+       "id": "BD30290003",
+       "name": "Alfadanga",
+       "bn_name": "আলফাডাঙ্গা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30290010",
+       "name": "Bhanga",
+       "bn_name": "ভাঙ্গা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30290018",
+       "name": "Boalmari",
+       "bn_name": "বোয়ালমারী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30290021",
+       "name": "Char Bhadrasan",
+       "bn_name": "চরভদ্রাসন",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30290047",
+       "name": "Faridpur Sadar",
+       "bn_name": "ফরিদপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30290056",
+       "name": "Madhukhali",
+       "bn_name": "মধুখালী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30290062",
+       "name": "Nagarkanda",
+       "bn_name": "নগরকান্দা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30290084",
+       "name": "Sadarpur",
+       "bn_name": "সদরপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30290090",
+       "name": "Saltha",
+       "bn_name": "সালথা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD3033",
+     "name": "Gazipur",
+     "bn_name": "গাজীপুর",
+     "police_stations": [
+      {
+       "id": "MT-BD3033-basan",
+       "name": "Basan",
+       "bn_name": "বাসন",
+       "kind": "metro_thana",
+       "unit": "GMP",
+       "source": "name: gmp.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3033-gachha",
+       "name": "Gachha",
+       "bn_name": "গাছা",
+       "kind": "metro_thana",
+       "unit": "GMP",
+       "source": "name: gmp.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD30330030",
+       "name": "Gazipur Sadar",
+       "bn_name": "গাজীপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30330032",
+       "name": "Kaliakair",
+       "bn_name": "কালিয়াকৈর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30330034",
+       "name": "Kaliganj",
+       "bn_name": "কালীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30330036",
+       "name": "Kapasia",
+       "bn_name": "কাপাসিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD3033-kashimpur",
+       "name": "Kashimpur",
+       "bn_name": "কাশিমপুর",
+       "kind": "metro_thana",
+       "unit": "GMP",
+       "source": "name: gmp.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3033-konabari",
+       "name": "Konabari",
+       "bn_name": "কোনাবাড়ী",
+       "kind": "metro_thana",
+       "unit": "GMP",
+       "source": "name: gmp.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3033-pubail",
+       "name": "Pubail",
+       "bn_name": "পূবাইল",
+       "kind": "metro_thana",
+       "unit": "GMP",
+       "source": "name: gmp.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD30330086",
+       "name": "Sreepur",
+       "bn_name": "শ্রীপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD3033-tongi-east",
+       "name": "Tongi East",
+       "bn_name": "টঙ্গী পূর্ব",
+       "kind": "metro_thana",
+       "unit": "GMP",
+       "source": "name: gmp.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD3033-tongi-west",
+       "name": "Tongi West",
+       "bn_name": "টঙ্গী পশ্চিম",
+       "kind": "metro_thana",
+       "unit": "GMP",
+       "source": "name: gmp.gov.bd; bn_name: bn.wikipedia"
+      }
+     ]
+    },
+    {
+     "id": "BD3035",
+     "name": "Gopalganj",
+     "bn_name": "গোপালগঞ্জ",
+     "police_stations": [
+      {
+       "id": "BD30350032",
+       "name": "Gopalganj Sadar",
+       "bn_name": "গোপালগঞ্জ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30350043",
+       "name": "Kashiani",
+       "bn_name": "কাশিয়ানী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30350051",
+       "name": "Kotalipara",
+       "bn_name": "কোটালীপাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30350058",
+       "name": "Muksudpur",
+       "bn_name": "মুকসুদপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30350091",
+       "name": "Tungipara",
+       "bn_name": "টুংগীপাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD3048",
+     "name": "Kishoreganj",
+     "bn_name": "কিশোরগঞ্জ",
+     "police_stations": [
+      {
+       "id": "BD30480002",
+       "name": "Austagram",
+       "bn_name": "অষ্টগ্রাম",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480006",
+       "name": "Bajitpur",
+       "bn_name": "বাজিতপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480011",
+       "name": "Bhairab",
+       "bn_name": "ভৈরব",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480027",
+       "name": "Hossainpur",
+       "bn_name": "হোসেনপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480033",
+       "name": "Itna",
+       "bn_name": "ইটনা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480042",
+       "name": "Karimganj",
+       "bn_name": "করিমগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480045",
+       "name": "Katiadi",
+       "bn_name": "কটিয়াদী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480049",
+       "name": "Kishoreganj Sadar",
+       "bn_name": "কিশোরগঞ্জ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480054",
+       "name": "Kuliarchar",
+       "bn_name": "কুলিয়ারচর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480059",
+       "name": "Mithamain",
+       "bn_name": "মিঠামইন",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480076",
+       "name": "Nikli",
+       "bn_name": "নিকলী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480079",
+       "name": "Pakundia",
+       "bn_name": "পাকুন্দিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30480092",
+       "name": "Tarail",
+       "bn_name": "তাড়াইল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD3054",
+     "name": "Madaripur",
+     "bn_name": "মাদারীপুর",
+     "police_stations": [
+      {
+       "id": "BD30540018",
+       "name": "Dasar",
+       "bn_name": "ডাসার",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30540040",
+       "name": "Kalkini",
+       "bn_name": "কালকিনি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30540054",
+       "name": "Madaripur Sadar",
+       "bn_name": "মাদারীপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30540080",
+       "name": "Rajoir",
+       "bn_name": "রাজৈর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30540087",
+       "name": "Shibchar",
+       "bn_name": "শিবচর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD3056",
+     "name": "Manikganj",
+     "bn_name": "মানিকগঞ্জ",
+     "police_stations": [
+      {
+       "id": "BD30560010",
+       "name": "Daulatpur",
+       "bn_name": "দৌলতপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30560022",
+       "name": "Ghior",
+       "bn_name": "ঘিওর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30560028",
+       "name": "Harirampur",
+       "bn_name": "হরিরামপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30560046",
+       "name": "Manikganj Sadar",
+       "bn_name": "মানিকগঞ্জ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30560070",
+       "name": "Saturia",
+       "bn_name": "সাটুরিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30560078",
+       "name": "Shibalay",
+       "bn_name": "শিবালয়",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30560082",
+       "name": "Singair",
+       "bn_name": "সিংগাইর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD3059",
+     "name": "Munshiganj",
+     "bn_name": "মুন্সিগঞ্জ",
+     "police_stations": [
+      {
+       "id": "BD30590024",
+       "name": "Gazaria",
+       "bn_name": "গজারিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30590044",
+       "name": "Louhajang",
+       "bn_name": "লৌহজং",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30590056",
+       "name": "Munshiganj Sadar",
+       "bn_name": "মুন্সিগঞ্জ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30590074",
+       "name": "Sirajdikhan",
+       "bn_name": "সিরাজদিখান",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30590084",
+       "name": "Sreenagar",
+       "bn_name": "শ্রীনগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30590094",
+       "name": "Tongibari",
+       "bn_name": "টংগীবাড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD3067",
+     "name": "Narayanganj",
+     "bn_name": "নারায়ণগঞ্জ",
+     "police_stations": [
+      {
+       "id": "BD30670002",
+       "name": "Araihazar",
+       "bn_name": "আড়াইহাজার",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30670006",
+       "name": "Bandar",
+       "bn_name": "বন্দর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30670058",
+       "name": "Narayanganj Sadar",
+       "bn_name": "নারায়নগঞ্জ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30670068",
+       "name": "Rupganj",
+       "bn_name": "রূপগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30670004",
+       "name": "Sonargaon",
+       "bn_name": "সোনারগাঁ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD3068",
+     "name": "Narsingdi",
+     "bn_name": "নরসিংদী",
+     "police_stations": [
+      {
+       "id": "BD30680007",
+       "name": "Belabo",
+       "bn_name": "বেলাবো",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30680052",
+       "name": "Manohardi",
+       "bn_name": "মনোহরদী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30680060",
+       "name": "Narsingdi Sadar",
+       "bn_name": "নরসিংদী সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30680063",
+       "name": "Palash",
+       "bn_name": "পলাশ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30680064",
+       "name": "Raipura",
+       "bn_name": "রায়পুরা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30680076",
+       "name": "Shibpur",
+       "bn_name": "শিবপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD3082",
+     "name": "Rajbari",
+     "bn_name": "রাজবাড়ী",
+     "police_stations": [
+      {
+       "id": "BD30820007",
+       "name": "Baliakandi",
+       "bn_name": "বালিয়াকান্দি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30820029",
+       "name": "Goalanda",
+       "bn_name": "গোয়ালন্দ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30820047",
+       "name": "Kalukhali",
+       "bn_name": "কালুখালী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30820073",
+       "name": "Pangsha",
+       "bn_name": "পাংশা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30820076",
+       "name": "Rajbari Sadar",
+       "bn_name": "রাজবাড়ী সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD3086",
+     "name": "Shariatpur",
+     "bn_name": "শরীয়তপুর",
+     "police_stations": [
+      {
+       "id": "BD30860014",
+       "name": "Bhedarganj",
+       "bn_name": "ভেদরগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30860025",
+       "name": "Damudya",
+       "bn_name": "ডামুড্যা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30860036",
+       "name": "Gosairhat",
+       "bn_name": "গোসাইরহাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30860065",
+       "name": "Naria",
+       "bn_name": "নড়িয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30860069",
+       "name": "Shariatpur Sadar",
+       "bn_name": "শরিয়তপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30860094",
+       "name": "Zajira",
+       "bn_name": "জাজিরা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD3093",
+     "name": "Tangail",
+     "bn_name": "টাঙ্গাইল",
+     "police_stations": [
+      {
+       "id": "BD30930009",
+       "name": "Basail",
+       "bn_name": "বাসাইল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930019",
+       "name": "Bhuanpur",
+       "bn_name": "ভুয়াপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930023",
+       "name": "Delduar",
+       "bn_name": "দেলদুয়ার",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930025",
+       "name": "Dhanbari",
+       "bn_name": "ধনবাড়ী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930028",
+       "name": "Ghatail",
+       "bn_name": "ঘাটাইল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930038",
+       "name": "Gopalpur",
+       "bn_name": "গোপালপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930047",
+       "name": "Kalihati",
+       "bn_name": "কালিহাতী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930057",
+       "name": "Madhupur",
+       "bn_name": "মধুপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930066",
+       "name": "Mirzapur",
+       "bn_name": "মির্জাপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930076",
+       "name": "Nagarpur",
+       "bn_name": "নাগরপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930085",
+       "name": "Sakhipur",
+       "bn_name": "সখিপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD30930095",
+       "name": "Tangail Sadar",
+       "bn_name": "টাঙ্গাইল সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BD40",
+   "name": "Khulna",
+   "bn_name": "খুলনা",
+   "districts": [
+    {
+     "id": "BD4001",
+     "name": "Bagerhat",
+     "bn_name": "বাগেরহাট",
+     "police_stations": [
+      {
+       "id": "BD40010008",
+       "name": "Bagerhat Sadar",
+       "bn_name": "বাগেরহাট সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40010014",
+       "name": "Chitalmari",
+       "bn_name": "চিতলমারী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40010034",
+       "name": "Fakirhat",
+       "bn_name": "ফকিরহাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40010038",
+       "name": "Kachua",
+       "bn_name": "কচুয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40010056",
+       "name": "Mollahat",
+       "bn_name": "মোল্লাহাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40010058",
+       "name": "Mongla",
+       "bn_name": "মোংলা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40010060",
+       "name": "Morelganj",
+       "bn_name": "মোড়েলগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40010073",
+       "name": "Rampal",
+       "bn_name": "রামপাল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40010077",
+       "name": "Sharankhola",
+       "bn_name": "শরণখোলা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4018",
+     "name": "Chuadanga",
+     "bn_name": "চুয়াডাঙ্গা",
+     "police_stations": [
+      {
+       "id": "BD40180007",
+       "name": "Alamdanga",
+       "bn_name": "আলমডাঙ্গা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40180023",
+       "name": "Chuadanga Sadar",
+       "bn_name": "চুয়াডাঙ্গা সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40180031",
+       "name": "Damurhuda",
+       "bn_name": "দামুড়হুদা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40180055",
+       "name": "Jibannagar",
+       "bn_name": "জীবননগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4041",
+     "name": "Jashore",
+     "bn_name": "যশোর",
+     "police_stations": [
+      {
+       "id": "BD40410004",
+       "name": "Abhaynagar",
+       "bn_name": "অভয়নগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40410009",
+       "name": "Bagharpara",
+       "bn_name": "বাঘারপাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40410011",
+       "name": "Chaugachha",
+       "bn_name": "চৌগাছা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40410047",
+       "name": "Jashore Sadar",
+       "bn_name": "যশোর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40410023",
+       "name": "Jhikargachha",
+       "bn_name": "ঝিকরগাছা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40410038",
+       "name": "Keshabpur",
+       "bn_name": "কেশবপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40410061",
+       "name": "Manirampur",
+       "bn_name": "মণিরামপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40410090",
+       "name": "Sharsha",
+       "bn_name": "শার্শা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4044",
+     "name": "Jhenaidah",
+     "bn_name": "ঝিনাইদহ",
+     "police_stations": [
+      {
+       "id": "BD40440014",
+       "name": "Harinakundu",
+       "bn_name": "হরিণাকুন্ডু",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40440019",
+       "name": "Jhenaidah Sadar",
+       "bn_name": "ঝিনাইদহ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40440033",
+       "name": "Kaliganj",
+       "bn_name": "কালীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40440042",
+       "name": "Kotchandpur",
+       "bn_name": "কোটচাঁদপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40440071",
+       "name": "Maheshpur",
+       "bn_name": "মহেশপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40440080",
+       "name": "Shailkupa",
+       "bn_name": "শৈলকুপা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4047",
+     "name": "Khulna",
+     "bn_name": "খুলনা",
+     "police_stations": [
+      {
+       "id": "MT-BD4047-aranghata",
+       "name": "Aranghata",
+       "bn_name": "আড়ংঘাটা",
+       "kind": "metro_thana",
+       "unit": "KMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD40470012",
+       "name": "Batiaghata",
+       "bn_name": "বটিয়াঘাটা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40470017",
+       "name": "Dacope",
+       "bn_name": "দাকোপ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD4047-daulatpur",
+       "name": "Daulatpur",
+       "bn_name": "দৌলতপুর",
+       "kind": "metro_thana",
+       "unit": "KMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD40470040",
+       "name": "Dighalia",
+       "bn_name": "দিঘলিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40470030",
+       "name": "Dumuria",
+       "bn_name": "ডুমুরিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD4047-harintana",
+       "name": "Harintana",
+       "bn_name": "হরিণটানা",
+       "kind": "metro_thana",
+       "unit": "KMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD4047-khalishpur",
+       "name": "Khalishpur",
+       "bn_name": "খালিশপুর",
+       "kind": "metro_thana",
+       "unit": "KMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD4047-khan-jahan-ali",
+       "name": "Khan Jahan Ali",
+       "bn_name": "খানজাহান আলী",
+       "kind": "metro_thana",
+       "unit": "KMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD4047-khulna-sadar",
+       "name": "Khulna Sadar",
+       "bn_name": "খুলনা সদর",
+       "kind": "metro_thana",
+       "unit": "KMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD40470053",
+       "name": "Koyra",
+       "bn_name": "কয়রা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD4047-labanchara",
+       "name": "Labanchara",
+       "bn_name": "লবণচরা",
+       "kind": "metro_thana",
+       "unit": "KMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD40470064",
+       "name": "Paikgachha",
+       "bn_name": "পাইকগাছা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40470069",
+       "name": "Phultala",
+       "bn_name": "ফুলতলা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40470075",
+       "name": "Rupsa",
+       "bn_name": "রূপসা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD4047-sonadanga",
+       "name": "Sonadanga",
+       "bn_name": "সোনাডাঙ্গা",
+       "kind": "metro_thana",
+       "unit": "KMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD40470094",
+       "name": "Terokhada",
+       "bn_name": "তেরখাদা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4050",
+     "name": "Kushtia",
+     "bn_name": "কুষ্টিয়া",
+     "police_stations": [
+      {
+       "id": "BD40500015",
+       "name": "Bheramara",
+       "bn_name": "ভেড়ামারা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40500039",
+       "name": "Daulatpur",
+       "bn_name": "দৌলতপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40500063",
+       "name": "Khoksa",
+       "bn_name": "খোকসা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40500071",
+       "name": "Kumarkhali",
+       "bn_name": "কুমারখালী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40500079",
+       "name": "Kushtia Sadar",
+       "bn_name": "কুষ্টিয়া সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40500094",
+       "name": "Mirpur",
+       "bn_name": "মিরপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4055",
+     "name": "Magura",
+     "bn_name": "মাগুরা",
+     "police_stations": [
+      {
+       "id": "BD40550057",
+       "name": "Magura Sadar",
+       "bn_name": "মাগুরা সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40550066",
+       "name": "Mohammadpur",
+       "bn_name": "মহম্মদপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40550085",
+       "name": "Shalikha",
+       "bn_name": "শালিখা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40550095",
+       "name": "Sreepur",
+       "bn_name": "শ্রীপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4057",
+     "name": "Meherpur",
+     "bn_name": "মেহেরপুর",
+     "police_stations": [
+      {
+       "id": "BD40570047",
+       "name": "Gangni",
+       "bn_name": "গাংনী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40570087",
+       "name": "Meherpur Sadar",
+       "bn_name": "মেহেরপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40570060",
+       "name": "Mujibnagar",
+       "bn_name": "মুজিবনগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4065",
+     "name": "Narail",
+     "bn_name": "নড়াইল",
+     "police_stations": [
+      {
+       "id": "BD40650028",
+       "name": "Kalia",
+       "bn_name": "কালিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40650052",
+       "name": "Lohagara",
+       "bn_name": "লোহাগড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40650076",
+       "name": "Narail Sadar",
+       "bn_name": "নড়াইল সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4087",
+     "name": "Satkhira",
+     "bn_name": "সাতক্ষীরা",
+     "police_stations": [
+      {
+       "id": "BD40870004",
+       "name": "Ashashuni",
+       "bn_name": "আশাশুনি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40870025",
+       "name": "Debhata",
+       "bn_name": "দেবহাটা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40870043",
+       "name": "Kalaroa",
+       "bn_name": "কলারোয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40870047",
+       "name": "Kaliganj",
+       "bn_name": "কালিগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40870082",
+       "name": "Satkhira Sadar",
+       "bn_name": "সাতক্ষীরা সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40870086",
+       "name": "Shyamnagar",
+       "bn_name": "শ্যামনগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD40870090",
+       "name": "Tala",
+       "bn_name": "তালা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BD45",
+   "name": "Mymensingh",
+   "bn_name": "ময়মনসিংহ",
+   "districts": [
+    {
+     "id": "BD4539",
+     "name": "Jamalpur",
+     "bn_name": "জামালপুর",
+     "police_stations": [
+      {
+       "id": "BD45390007",
+       "name": "Bakshiganj",
+       "bn_name": "বকশীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45390015",
+       "name": "Dewanganj",
+       "bn_name": "দেওয়ানগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45390029",
+       "name": "Islampur",
+       "bn_name": "ইসলামপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45390036",
+       "name": "Jamalpur Sadar",
+       "bn_name": "জামালপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45390058",
+       "name": "Madarganj",
+       "bn_name": "মাদারগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45390061",
+       "name": "Melandaha",
+       "bn_name": "মেলান্দহ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45390085",
+       "name": "Sarishabari",
+       "bn_name": "সরিষাবাড়ী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4561",
+     "name": "Mymensingh",
+     "bn_name": "ময়মনসিংহ",
+     "police_stations": [
+      {
+       "id": "BD45610013",
+       "name": "Bhaluka",
+       "bn_name": "ভালুকা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD4561-bidyaganj",
+       "name": "Bidyaganj",
+       "bn_name": "বিদ্যাগঞ্জ",
+       "kind": "metro_thana",
+       "unit": "MMP",
+       "source": "name: ours; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD4561-charpara",
+       "name": "Charpara",
+       "bn_name": "চরপাড়া",
+       "kind": "metro_thana",
+       "unit": "MMP",
+       "source": "name: ours; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD4561-churkhai",
+       "name": "Churkhai",
+       "bn_name": "চুরখাই",
+       "kind": "metro_thana",
+       "unit": "MMP",
+       "source": "name: ours; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD4561-dapunia",
+       "name": "Dapunia",
+       "bn_name": "দাপুনিয়া",
+       "kind": "metro_thana",
+       "unit": "MMP",
+       "source": "name: ours; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD45610016",
+       "name": "Dhobaura",
+       "bn_name": "ধোবাউড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45610020",
+       "name": "Fulbaria",
+       "bn_name": "ফুলবাড়ীয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45610081",
+       "name": "Fulpur",
+       "bn_name": "ফুলপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45610022",
+       "name": "Gafargaon",
+       "bn_name": "গফরগাঁও",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45610023",
+       "name": "Gouripur",
+       "bn_name": "গৌরীপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45610024",
+       "name": "Haluaghat",
+       "bn_name": "হালুয়াঘাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45610031",
+       "name": "Ishwarganj",
+       "bn_name": "ঈশ্বরগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD4561-kotwali-model",
+       "name": "Kotwali Model",
+       "bn_name": "কোতোয়ালী মডেল",
+       "kind": "metro_thana",
+       "unit": "MMP",
+       "source": "name: ours; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD45610065",
+       "name": "Muktagachha",
+       "bn_name": "মুক্তাগাছা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45610052",
+       "name": "Mymensingh Sadar",
+       "bn_name": "ময়মনসিংহ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45610072",
+       "name": "Nandail",
+       "bn_name": "নান্দাইল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD4561-paranganj",
+       "name": "Paranganj",
+       "bn_name": "পরানগঞ্জ",
+       "kind": "metro_thana",
+       "unit": "MMP",
+       "source": "name: ours; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD4561-shambhuganj",
+       "name": "Shambhuganj",
+       "bn_name": "শম্ভুগঞ্জ",
+       "kind": "metro_thana",
+       "unit": "MMP",
+       "source": "name: ours; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD4561-sutiakhali",
+       "name": "Sutiakhali",
+       "bn_name": "সুতিয়াখালী",
+       "kind": "metro_thana",
+       "unit": "MMP",
+       "source": "name: ours; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD45610088",
+       "name": "Tarakanda",
+       "bn_name": "তারাকান্দা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45610094",
+       "name": "Trishal",
+       "bn_name": "ত্রিশাল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4572",
+     "name": "Netrakona",
+     "bn_name": "নেত্রকোণা",
+     "police_stations": [
+      {
+       "id": "BD45720004",
+       "name": "Atpara",
+       "bn_name": "আটপাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45720009",
+       "name": "Barhatta",
+       "bn_name": "বারহাট্টা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45720018",
+       "name": "Durgapur",
+       "bn_name": "দুর্গাপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45720040",
+       "name": "Kalmakanda",
+       "bn_name": "কলমাকান্দা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45720047",
+       "name": "Kendua",
+       "bn_name": "কেন্দুয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45720038",
+       "name": "Khaliajuri",
+       "bn_name": "খালিয়াজুরী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45720056",
+       "name": "Madan",
+       "bn_name": "মদন",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45720063",
+       "name": "Mohanganj",
+       "bn_name": "মোহনগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45720074",
+       "name": "Netrakona Sadar",
+       "bn_name": "নেত্রকোণা সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45720083",
+       "name": "Purbadhala",
+       "bn_name": "পূর্বধলা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD4589",
+     "name": "Sherpur",
+     "bn_name": "শেরপুর",
+     "police_stations": [
+      {
+       "id": "BD45890037",
+       "name": "Jhenaigati",
+       "bn_name": "ঝিনাইগাতী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45890067",
+       "name": "Nakla",
+       "bn_name": "নকলা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45890070",
+       "name": "Nalitabari",
+       "bn_name": "নালিতাবাড়ী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45890088",
+       "name": "Sherpur Sadar",
+       "bn_name": "শেরপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD45890090",
+       "name": "Sreebardi",
+       "bn_name": "শ্রীবরদী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BD50",
+   "name": "Rajshahi",
+   "bn_name": "রাজশাহী",
+   "districts": [
+    {
+     "id": "BD5010",
+     "name": "Bogura",
+     "bn_name": "বগুড়া",
+     "police_stations": [
+      {
+       "id": "BD50100006",
+       "name": "Adamdighi",
+       "bn_name": "আদমদিঘি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100020",
+       "name": "Bogura Sadar",
+       "bn_name": "বগুড়া সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100027",
+       "name": "Dhunat",
+       "bn_name": "ধুনট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100033",
+       "name": "Dupchachia",
+       "bn_name": "দুপচাচিঁয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100040",
+       "name": "Gabtali",
+       "bn_name": "গাবতলী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100054",
+       "name": "Kahaloo",
+       "bn_name": "কাহালু",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100067",
+       "name": "Nandigram",
+       "bn_name": "নন্দিগ্রাম",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100081",
+       "name": "Sariakandi",
+       "bn_name": "সারিয়াকান্দি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100085",
+       "name": "Shajahanpur",
+       "bn_name": "শাজাহানপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100088",
+       "name": "Sherpur",
+       "bn_name": "শেরপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100094",
+       "name": "Shibganj",
+       "bn_name": "শিবগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50100095",
+       "name": "Sonatala",
+       "bn_name": "সোনাতলা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5070",
+     "name": "Chapainababganj",
+     "bn_name": "চাঁপাইনবাবগঞ্জ",
+     "police_stations": [
+      {
+       "id": "BD50700018",
+       "name": "Bholahat",
+       "bn_name": "ভোলাহাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50700066",
+       "name": "Chapainawabganj Sadar",
+       "bn_name": "চাঁপাইনবাবগঞ্জ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50700037",
+       "name": "Gomastapur",
+       "bn_name": "গোমস্তাপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50700056",
+       "name": "Nachole",
+       "bn_name": "নাচোল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50700088",
+       "name": "Shibganj",
+       "bn_name": "শিবগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5038",
+     "name": "Joypurhat",
+     "bn_name": "জয়পুরহাট",
+     "police_stations": [
+      {
+       "id": "BD50380013",
+       "name": "Akkelpur",
+       "bn_name": "আক্কেলপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50380047",
+       "name": "Joypurhat Sadar",
+       "bn_name": "জয়পুরহাট সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50380058",
+       "name": "Kalai",
+       "bn_name": "কালাই",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50380061",
+       "name": "Khetlal",
+       "bn_name": "ক্ষেতলাল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50380074",
+       "name": "Panchbibi",
+       "bn_name": "পাঁচবিবি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5064",
+     "name": "Naogaon",
+     "bn_name": "নওগাঁ",
+     "police_stations": [
+      {
+       "id": "BD50640003",
+       "name": "Atrai",
+       "bn_name": "আত্রাই",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50640006",
+       "name": "Badalgachhi",
+       "bn_name": "বদলগাছী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50640028",
+       "name": "Dhamoirhat",
+       "bn_name": "ধামইরহাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50640050",
+       "name": "Mahadebpur",
+       "bn_name": "মহাদেবপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50640047",
+       "name": "Manda",
+       "bn_name": "মান্দা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50640060",
+       "name": "Naogaon Sadar",
+       "bn_name": "নওগাঁ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50640069",
+       "name": "Niamatpur",
+       "bn_name": "নিয়ামতপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50640075",
+       "name": "Patnitala",
+       "bn_name": "পত্নিতলা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50640079",
+       "name": "Porsha",
+       "bn_name": "পোরশা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50640085",
+       "name": "Raninagar",
+       "bn_name": "রাণীনগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50640086",
+       "name": "Sapahar",
+       "bn_name": "সাপাহার",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5069",
+     "name": "Natore",
+     "bn_name": "নাটোর",
+     "police_stations": [
+      {
+       "id": "BD50690009",
+       "name": "Bagatipara",
+       "bn_name": "বাগাতিপাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50690015",
+       "name": "Baraigram",
+       "bn_name": "বড়াইগ্রাম",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50690041",
+       "name": "Gurudaspur",
+       "bn_name": "গুরুদাসপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50690044",
+       "name": "Lalpur",
+       "bn_name": "লালপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50690055",
+       "name": "Naldanga",
+       "bn_name": "নলডাঙ্গা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50690063",
+       "name": "Natore Sadar",
+       "bn_name": "নাটোর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50690091",
+       "name": "Singra",
+       "bn_name": "সিংড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5076",
+     "name": "Pabna",
+     "bn_name": "পাবনা",
+     "police_stations": [
+      {
+       "id": "BD50760005",
+       "name": "Atgharia",
+       "bn_name": "আটঘরিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50760016",
+       "name": "Bera",
+       "bn_name": "বেড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50760019",
+       "name": "Bhangura",
+       "bn_name": "ভাঙ্গুড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50760022",
+       "name": "Chatmohar",
+       "bn_name": "চাটমোহর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50760033",
+       "name": "Faridpur",
+       "bn_name": "ফরিদপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50760039",
+       "name": "Ishwardi",
+       "bn_name": "ঈশ্বরদী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50760055",
+       "name": "Pabna Sadar",
+       "bn_name": "পাবনা সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50760072",
+       "name": "Santhia",
+       "bn_name": "সাঁথিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50760083",
+       "name": "Sujanagar",
+       "bn_name": "সুজানগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5081",
+     "name": "Rajshahi",
+     "bn_name": "রাজশাহী",
+     "police_stations": [
+      {
+       "id": "MT-BD5081-airport",
+       "name": "Airport",
+       "bn_name": "বিমানবন্দর",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD50810010",
+       "name": "Bagha",
+       "bn_name": "বাঘা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50810012",
+       "name": "Bagmara",
+       "bn_name": "বাগমারা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD5081-belpukur",
+       "name": "Belpukur",
+       "bn_name": "বেলপুকুর",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD5081-boalia",
+       "name": "Boalia",
+       "bn_name": "বোয়ালিয়া",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD5081-chandrima",
+       "name": "Chandrima",
+       "bn_name": "চন্দ্রিমা",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD50810025",
+       "name": "Charghat",
+       "bn_name": "চারঘাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD5081-damkura",
+       "name": "Damkura",
+       "bn_name": "দামকুড়া",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD50810031",
+       "name": "Durgapur",
+       "bn_name": "দুর্গাপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50810034",
+       "name": "Godagari",
+       "bn_name": "গোদাগাড়ী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD5081-karnahar",
+       "name": "Karnahar",
+       "bn_name": "কর্ণহার",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD5081-kashiadanga",
+       "name": "Kashiadanga",
+       "bn_name": "কাশিয়াডাঙ্গা",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD5081-katakhali",
+       "name": "Katakhali",
+       "bn_name": "কাটাখালী",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD50810053",
+       "name": "Mohanpur",
+       "bn_name": "মোহনপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD5081-motihar",
+       "name": "Motihar",
+       "bn_name": "মতিহার",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD50810072",
+       "name": "Paba",
+       "bn_name": "পবা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50810082",
+       "name": "Puthia",
+       "bn_name": "পুঠিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD5081-rajpara",
+       "name": "Rajpara",
+       "bn_name": "রাজপাড়া",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD5081-shah-makhdum",
+       "name": "Shah Makhdum",
+       "bn_name": "শাহমখদুম",
+       "kind": "metro_thana",
+       "unit": "RMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD50810094",
+       "name": "Tanore",
+       "bn_name": "তানোর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5088",
+     "name": "Sirajganj",
+     "bn_name": "সিরাজগঞ্জ",
+     "police_stations": [
+      {
+       "id": "BD50880011",
+       "name": "Belkuchi",
+       "bn_name": "বেলকুচি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50880027",
+       "name": "Chouhali",
+       "bn_name": "চৌহালি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50880044",
+       "name": "Kamarkhanda",
+       "bn_name": "কামারখন্দ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50880050",
+       "name": "Kazipur",
+       "bn_name": "কাজীপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50880061",
+       "name": "Rayganj",
+       "bn_name": "রায়গঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50880067",
+       "name": "Shahjadpur",
+       "bn_name": "শাহজাদপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50880078",
+       "name": "Sirajganj Sadar",
+       "bn_name": "সিরাজগঞ্জ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50880089",
+       "name": "Tarash",
+       "bn_name": "তাড়াশ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD50880094",
+       "name": "Ullapara",
+       "bn_name": "উল্লাপাড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BD55",
+   "name": "Rangpur",
+   "bn_name": "রংপুর",
+   "districts": [
+    {
+     "id": "BD5527",
+     "name": "Dinajpur",
+     "bn_name": "দিনাজপুর",
+     "police_stations": [
+      {
+       "id": "BD55270010",
+       "name": "Birampur",
+       "bn_name": "বিরামপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270012",
+       "name": "Birganj",
+       "bn_name": "বীরগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270017",
+       "name": "Birol",
+       "bn_name": "বিরল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270021",
+       "name": "Bochaganj",
+       "bn_name": "বোচাগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270030",
+       "name": "Chirirbandar",
+       "bn_name": "চিরিরবন্দর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270064",
+       "name": "Dinajpur Sadar",
+       "bn_name": "দিনাজপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270038",
+       "name": "Fulbari",
+       "bn_name": "ফুলবাড়ী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270043",
+       "name": "Ghoraghat",
+       "bn_name": "ঘোড়াঘাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270047",
+       "name": "Hakimpur",
+       "bn_name": "হাকিমপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270056",
+       "name": "Kaharole",
+       "bn_name": "কাহারোল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270060",
+       "name": "Khansama",
+       "bn_name": "খানসামা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270069",
+       "name": "Nababganj",
+       "bn_name": "নবাবগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55270077",
+       "name": "Parbatipur",
+       "bn_name": "পার্বতীপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5532",
+     "name": "Gaibandha",
+     "bn_name": "গাইবান্ধা",
+     "police_stations": [
+      {
+       "id": "BD55320021",
+       "name": "Fulchhari",
+       "bn_name": "ফুলছড়ি",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55320024",
+       "name": "Gaibandha Sadar",
+       "bn_name": "গাইবান্ধা সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55320030",
+       "name": "Gobindaganj",
+       "bn_name": "গোবিন্দগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55320067",
+       "name": "Palashbari",
+       "bn_name": "পলাশবাড়ী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55320082",
+       "name": "Sadullapur",
+       "bn_name": "সাদুল্লাপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55320088",
+       "name": "Saghata",
+       "bn_name": "সাঘাটা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55320091",
+       "name": "Sundarganj",
+       "bn_name": "সুন্দরগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5549",
+     "name": "Kurigram",
+     "bn_name": "কুড়িগ্রাম",
+     "police_stations": [
+      {
+       "id": "BD55490006",
+       "name": "Bhurungamari",
+       "bn_name": "ভুরুঙ্গামারী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55490009",
+       "name": "Chilmari",
+       "bn_name": "চিলমারী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55490052",
+       "name": "Kurigram Sadar",
+       "bn_name": "কুড়িগ্রাম সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55490061",
+       "name": "Nageshwari",
+       "bn_name": "নাগেশ্বরী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55490018",
+       "name": "Phulbari",
+       "bn_name": "ফুলবাড়ী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55490077",
+       "name": "Rajarhat",
+       "bn_name": "রাজারহাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55490008",
+       "name": "Rajibpur",
+       "bn_name": "চর রাজিবপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55490079",
+       "name": "Roumari",
+       "bn_name": "রৌমারী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55490094",
+       "name": "Ulipur",
+       "bn_name": "উলিপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5552",
+     "name": "Lalmonirhat",
+     "bn_name": "লালমনিরহাট",
+     "police_stations": [
+      {
+       "id": "BD55520002",
+       "name": "Aditmari",
+       "bn_name": "আদিতমারী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55520033",
+       "name": "Hatibandha",
+       "bn_name": "হাতীবান্ধা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55520039",
+       "name": "Kaliganj",
+       "bn_name": "কালীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55520055",
+       "name": "Lalmonirhat Sadar",
+       "bn_name": "লালমনিরহাট সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55520070",
+       "name": "Patgram",
+       "bn_name": "পাটগ্রাম",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5573",
+     "name": "Nilphamari",
+     "bn_name": "নীলফামারী",
+     "police_stations": [
+      {
+       "id": "BD55730012",
+       "name": "Dimla",
+       "bn_name": "ডিমলা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55730015",
+       "name": "Domar",
+       "bn_name": "ডোমার",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55730036",
+       "name": "Jaldhaka",
+       "bn_name": "জলঢাকা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55730045",
+       "name": "Kishoreganj",
+       "bn_name": "কিশোরগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55730064",
+       "name": "Nilphamari Sadar",
+       "bn_name": "নীলফামারী সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55730085",
+       "name": "Saidpur",
+       "bn_name": "সৈয়দপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5577",
+     "name": "Panchagarh",
+     "bn_name": "পঞ্চগড়",
+     "police_stations": [
+      {
+       "id": "BD55770004",
+       "name": "Atowari",
+       "bn_name": "আটোয়ারী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55770025",
+       "name": "Boda",
+       "bn_name": "বোদা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55770034",
+       "name": "Debiganj",
+       "bn_name": "দেবীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55770073",
+       "name": "Panchagarh Sadar",
+       "bn_name": "পঞ্চগড় সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55770090",
+       "name": "Tentulia",
+       "bn_name": "তেতুলিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5585",
+     "name": "Rangpur",
+     "bn_name": "রংপুর",
+     "police_stations": [
+      {
+       "id": "BD55850003",
+       "name": "Badarganj",
+       "bn_name": "বদরগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55850027",
+       "name": "Gangachara",
+       "bn_name": "গংগাচড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD5585-hajirhat",
+       "name": "Hajirhat",
+       "bn_name": "হাজিরহাট",
+       "kind": "metro_thana",
+       "unit": "RpMP",
+       "source": "name: ours; bn_name: rpmp.gov.bd"
+      },
+      {
+       "id": "MT-BD5585-haragachh",
+       "name": "Haragachh",
+       "bn_name": "হারাগাছ",
+       "kind": "metro_thana",
+       "unit": "RpMP",
+       "source": "name: ours; bn_name: rpmp.gov.bd"
+      },
+      {
+       "id": "BD55850042",
+       "name": "Kaunia",
+       "bn_name": "কাউনিয়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD5585-kotwali",
+       "name": "Kotwali",
+       "bn_name": "কোতোয়ালী",
+       "kind": "metro_thana",
+       "unit": "RpMP",
+       "source": "name: ours; bn_name: rpmp.gov.bd"
+      },
+      {
+       "id": "MT-BD5585-mahiganj",
+       "name": "Mahiganj",
+       "bn_name": "মাহিগঞ্জ",
+       "kind": "metro_thana",
+       "unit": "RpMP",
+       "source": "name: ours; bn_name: rpmp.gov.bd"
+      },
+      {
+       "id": "BD55850058",
+       "name": "Mithapukur",
+       "bn_name": "মিঠাপুকুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD5585-parshuram",
+       "name": "Parshuram",
+       "bn_name": "পরশুরাম",
+       "kind": "metro_thana",
+       "unit": "RpMP",
+       "source": "name: ours; bn_name: rpmp.gov.bd"
+      },
+      {
+       "id": "BD55850073",
+       "name": "Pirgachha",
+       "bn_name": "পীরগাছা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55850076",
+       "name": "Pirganj",
+       "bn_name": "পীরগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55850049",
+       "name": "Rangpur Sadar",
+       "bn_name": "রংপুর সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD5585-tajhat",
+       "name": "Tajhat",
+       "bn_name": "তাজহাট",
+       "kind": "metro_thana",
+       "unit": "RpMP",
+       "source": "name: ours; bn_name: rpmp.gov.bd"
+      },
+      {
+       "id": "BD55850092",
+       "name": "Taraganj",
+       "bn_name": "তারাগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD5594",
+     "name": "Thakurgaon",
+     "bn_name": "ঠাকুরগাঁও",
+     "police_stations": [
+      {
+       "id": "BD55940008",
+       "name": "Baliadangi",
+       "bn_name": "বালিয়াডাঙ্গী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55940051",
+       "name": "Haripur",
+       "bn_name": "হরিপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55940082",
+       "name": "Pirganj",
+       "bn_name": "পীরগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55940086",
+       "name": "Ranishankail",
+       "bn_name": "রাণীশংকৈল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD55940094",
+       "name": "Thakurgaon Sadar",
+       "bn_name": "ঠাকুরগাঁও সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BD60",
+   "name": "Sylhet",
+   "bn_name": "সিলেট",
+   "districts": [
+    {
+     "id": "BD6036",
+     "name": "Habiganj",
+     "bn_name": "হবিগঞ্জ",
+     "police_stations": [
+      {
+       "id": "BD60360002",
+       "name": "Ajmiriganj",
+       "bn_name": "আজমিরীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60360005",
+       "name": "Bahubal",
+       "bn_name": "বাহুবল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60360011",
+       "name": "Baniachong",
+       "bn_name": "বানিয়াচং",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60360026",
+       "name": "Chunarughat",
+       "bn_name": "চুনারুঘাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60360044",
+       "name": "Habiganj Sadar",
+       "bn_name": "হবিগঞ্জ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60360068",
+       "name": "Lakhai",
+       "bn_name": "লাখাই",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60360071",
+       "name": "Madhabpur",
+       "bn_name": "মাধবপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60360077",
+       "name": "Nabiganj",
+       "bn_name": "নবীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60360087",
+       "name": "Shayestaganj",
+       "bn_name": "শায়েস্তাগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD6058",
+     "name": "Moulvibazar",
+     "bn_name": "মৌলভীবাজার",
+     "police_stations": [
+      {
+       "id": "BD60580014",
+       "name": "Baralekha",
+       "bn_name": "বড়লেখা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60580035",
+       "name": "Juri",
+       "bn_name": "জুড়ী",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60580056",
+       "name": "Kamalganj",
+       "bn_name": "কমলগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60580065",
+       "name": "Kulaura",
+       "bn_name": "কুলাউড়া",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60580074",
+       "name": "Moulvibazar Sadar",
+       "bn_name": "মৌলভীবাজার সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60580080",
+       "name": "Rajnagar",
+       "bn_name": "রাজনগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60580083",
+       "name": "Sreemangal",
+       "bn_name": "শ্রীমঙ্গল",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD6090",
+     "name": "Sunamganj",
+     "bn_name": "সুনামগঞ্জ",
+     "police_stations": [
+      {
+       "id": "BD60900018",
+       "name": "Bishwambharpur",
+       "bn_name": "বিশ্বম্ভরপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900023",
+       "name": "Chhatak",
+       "bn_name": "ছাতক",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900029",
+       "name": "Derai",
+       "bn_name": "দিরাই",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900032",
+       "name": "Dharmapasha",
+       "bn_name": "ধর্মপাশা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900033",
+       "name": "Dowarabazar",
+       "bn_name": "দোয়ারাবাজার",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900047",
+       "name": "Jagannathpur",
+       "bn_name": "জগন্নাথপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900050",
+       "name": "Jamalganj",
+       "bn_name": "জামালগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900063",
+       "name": "Madhyanagar",
+       "bn_name": "মধ্যনগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900086",
+       "name": "Shalla",
+       "bn_name": "শাল্লা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900087",
+       "name": "Shantiganj",
+       "bn_name": "শান্তিগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900089",
+       "name": "Sunamganj Sadar",
+       "bn_name": "সুনামগঞ্জ সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60900092",
+       "name": "Tahirpur",
+       "bn_name": "তাহিরপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    },
+    {
+     "id": "BD6091",
+     "name": "Sylhet",
+     "bn_name": "সিলেট",
+     "police_stations": [
+      {
+       "id": "MT-BD6091-airport",
+       "name": "Airport",
+       "bn_name": "বিমানবন্দর",
+       "kind": "metro_thana",
+       "unit": "SMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD60910008",
+       "name": "Balaganj",
+       "bn_name": "বালাগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60910017",
+       "name": "Beanibazar",
+       "bn_name": "বিয়ানীবাজার",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60910020",
+       "name": "Bishwanath",
+       "bn_name": "বিশ্বনাথ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60910027",
+       "name": "Companiganj",
+       "bn_name": "কোম্পানীগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60910031",
+       "name": "Dakkhin Surma",
+       "bn_name": "দক্ষিণ সুরমা",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60910035",
+       "name": "Fenchuganj",
+       "bn_name": "ফেঞ্চুগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD6091-gazi-burhan-uddin",
+       "name": "Gazi Burhan Uddin",
+       "bn_name": "গাজী বুরহান উদ্দিন",
+       "kind": "metro_thana",
+       "unit": "SMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD60910038",
+       "name": "Golapganj",
+       "bn_name": "গোলাপগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60910041",
+       "name": "Gowainghat",
+       "bn_name": "গোয়াইনঘাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60910053",
+       "name": "Jaintapur",
+       "bn_name": "জৈন্তাপুর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD6091-jalalabad",
+       "name": "Jalalabad",
+       "bn_name": "জালালাবাদ",
+       "kind": "metro_thana",
+       "unit": "SMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD6091-jalalpur",
+       "name": "Jalalpur",
+       "bn_name": "জালালপুর",
+       "kind": "metro_thana",
+       "unit": "SMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD60910059",
+       "name": "Kanaighat",
+       "bn_name": "কানাইঘাট",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD6091-kotwali",
+       "name": "Kotwali",
+       "bn_name": "কোতোয়ালী",
+       "kind": "metro_thana",
+       "unit": "SMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD6091-mogla-bazar",
+       "name": "Mogla Bazar",
+       "bn_name": "মোগলাবাজার",
+       "kind": "metro_thana",
+       "unit": "SMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD6091-north-surma",
+       "name": "North Surma",
+       "bn_name": "উত্তর সুরমা",
+       "kind": "metro_thana",
+       "unit": "SMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD60910060",
+       "name": "Osmaninagar",
+       "bn_name": "ওসমানী নগর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "MT-BD6091-shah-paran",
+       "name": "Shah Paran",
+       "bn_name": "শাহপরাণ",
+       "kind": "metro_thana",
+       "unit": "SMP",
+       "source": "name: police.gov.bd; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "MT-BD6091-shahi-eidgah",
+       "name": "Shahi Eidgah",
+       "bn_name": "শাহী ঈদগাহ",
+       "kind": "metro_thana",
+       "unit": "SMP",
+       "source": "name: bn.wikipedia; bn_name: bn.wikipedia"
+      },
+      {
+       "id": "BD60910062",
+       "name": "Sylhet Sadar",
+       "bn_name": "সিলেট সদর",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      },
+      {
+       "id": "BD60910094",
+       "name": "Zakiganj",
+       "bn_name": "জকিগঞ্জ",
+       "kind": "upazila",
+       "source": "nuhil/bangladesh-geocode (BBS code, HDX COD-AB verified)"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

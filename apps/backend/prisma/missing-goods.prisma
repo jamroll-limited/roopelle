@@ -1,0 +1,33 @@
+/**
+ * ===================================================== missing goods
+ * A parcel line the Customer refused (Partial delivery or Returned) is expected back at the store. When Store finds it was not brought back,
+ * the quantity is recorded here: stock is written off as a Lost Stock movement on the Batch(es) the line came from, and `amount` (quantity x the
+ * sale price) is the value the Delivery partner owes. Ticket 20 posts the Partner ledger from these rows. Written only by MissingGoodsService
+ * (src/modules/delivery/missing-goods.service.ts); rows are never edited or deleted.
+ */
+
+model MissingGoods {
+  id                String   @id @default(cuid())
+  deliveryPartnerId String
+  orderId           String
+  orderItemId       String
+  /// How many units were not brought back; above zero (CHECK `MissingGoods_quantity_positive`, see the migration).
+  quantity          Int
+  /// The line's sale price per unit at the time of sale (OrderItem.unitPrice).
+  unitPrice         Decimal  @db.Decimal(12, 2)
+  /// quantity x unitPrice: what the Delivery partner owes Roopelle for these goods.
+  amount            Decimal  @db.Decimal(12, 2)
+  note              String?
+  createdById       String?
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+
+  partner   DeliveryPartner @relation(fields: [deliveryPartnerId], references: [id], onDelete: Restrict)
+  order     Order           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orderItem OrderItem       @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  createdBy User?           @relation("MissingGoodsCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  ledgerEntry PartnerLedgerEntry?
+
+  @@index([deliveryPartnerId, createdAt])
+  @@index([orderId])
+  @@index([orderItemId])
+}

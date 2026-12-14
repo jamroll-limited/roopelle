@@ -4,20 +4,20 @@ import { api } from '@/lib/client';
 import { label as words } from './ui';
 
 export interface Option { id: string; label: string }
-interface Props { name: string; label: string; noun: string; plural: string; hint?: string; initial: string[]; /** Show move buttons. Only where the store uses the order. */ ordered?: boolean }
+interface Props { name: string; label: string; noun: string; plural: string; hint?: string; initial: string[]; /** Show move buttons. Only where the store uses the order. */ ordered?: boolean; /** Exactly one record, so it is required and the add control gives way to the chosen one. */ single?: boolean }
 interface Found { id: string; name: string; sku: string | null; status: string }
 const LIMIT = 20; // rows one search returns
 const asOption = (p: Found): Option => ({ id: p.id, label: `${p.name}${p.sku ? ` (${p.sku})` : ''}${p.status === 'ACTIVE' ? '' : `, ${words(p.status)}`}` });
 
 /** The chosen records, in order. The form receives their ids one per line under `name`. */
-function Chosen({ name, label, noun, plural, hint, ordered, ids, setIds, nameOf, error, children }: Omit<Props, 'initial'> & { ids: string[]; setIds: (v: string[]) => void; nameOf: (id: string) => string; error?: React.ReactNode; children: React.ReactNode }) {
+function Chosen({ name, label, noun, plural, hint, ordered, single, ids, setIds, nameOf, error, children }: Omit<Props, 'initial'> & { ids: string[]; setIds: (v: string[]) => void; nameOf: (id: string) => string; error?: React.ReactNode; children: React.ReactNode }) {
   const box = useRef<HTMLFieldSetElement>(null);
-  const was = useRef(ids); useEffect(() => { if (was.current === ids) return; was.current = ids; box.current?.dispatchEvent(new Event('input', { bubbles: true })); }, [ids]); // tells the dialog something changed
+  const was = useRef(ids); useEffect(() => { if (was.current === ids) return; was.current = ids; box.current?.dispatchEvent(new Event('input', { bubbles: true })); /* tells the dialog something changed */ if (single) box.current?.querySelector<HTMLElement>(ids.length ? 'ol button' : '[data-picker-add]')?.focus(); /* the control that had focus is gone */ }, [ids, single]);
   const move = (i: number, d: number) => { const a = [...ids]; [a[i], a[i + d]] = [a[i + d], a[i]]; setIds(a); };
   const remove = (id: string) => { setIds(ids.filter((x) => x !== id)); box.current?.querySelector<HTMLElement>('[data-picker-add]')?.focus(); };
-  return <fieldset ref={box} className="min-w-0"><legend className="label">{label}<span className="font-normal"> (optional)</span></legend><input type="hidden" name={name} value={ids.join('\n')} />
+  return <fieldset ref={box} className="min-w-0"><legend className="label">{label}{!single && <span className="font-normal"> (optional)</span>}</legend><input type="hidden" name={name} value={ids.join('\n')} />
     {ids.length > 0 && <ol className="mb-2 max-h-60 overflow-y-auto rounded-xl border border-line" tabIndex={0} aria-label={`Selected: ${label}`}>{ids.map((id, i) => <li key={id} className="flex items-center gap-2 border-b border-line px-3 last:border-b-0"><span className="min-w-0 flex-1 break-words">{nameOf(id)}</span>{ordered && <><button type="button" className="size-9 disabled:opacity-30" disabled={!i} aria-label={`Move ${nameOf(id)} up`} onClick={() => move(i, -1)}>↑</button><button type="button" className="size-9 disabled:opacity-30" disabled={i === ids.length - 1} aria-label={`Move ${nameOf(id)} down`} onClick={() => move(i, 1)}>↓</button></>}<button type="button" className="min-h-9 underline" aria-label={`Remove ${nameOf(id)}`} onClick={() => remove(id)}>Remove</button></li>)}</ol>}
-    {children}{hint && <p className="mt-1 text-sm">{hint}</p>}{error}<p role="status" className="sr-only">{ids.length} {ids.length === 1 ? noun : plural} selected</p></fieldset>;
+    {(!single || !ids.length) && children}{hint && <p className="mt-1 text-sm">{hint}</p>}{error}<p role="status" className="sr-only">{ids.length} {ids.length === 1 ? noun : plural} selected</p></fieldset>;
 }
 /** For short lists that are already loaded: categories and banners. Adding needs the button, because arrow keys change a closed select in some browsers. */
 export function ListPicker({ initial, options, ...p }: Props & { options: Option[] }) {

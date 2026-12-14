@@ -1,0 +1,83 @@
+/**
+ * ===================================================== locations & delivery charges
+ * Division > District > PoliceStation. A station belongs to at most one Zone and may override the Zone charge.
+ * Charge lookup (one place: src/modules/cart/shipping.ts): station override, then Zone charge, then the fallback Zone.
+ */
+
+enum StationKind {
+  UPAZILA
+  METRO_THANA
+  CUSTOM
+}
+
+model Division {
+  id        String     @id @default(cuid())
+  /// BBS geocode, e.g. BD30.
+  code      String     @unique
+  name      String     @unique
+  bnName    String
+  districts District[]
+}
+
+model District {
+  id         String          @id @default(cuid())
+  /// BBS geocode, e.g. BD3026.
+  code       String          @unique
+  divisionId String
+  name       String
+  bnName     String
+  division   Division        @relation(fields: [divisionId], references: [id])
+  stations   PoliceStation[]
+
+  @@unique([divisionId, name])
+}
+
+model PoliceStation {
+  id             String         @id @default(cuid())
+  /// External code: BBS geocode for upazilas, MT-<district code>-<slug> for city stations. Null for stations an Admin added.
+  code           String?        @unique
+  districtId     String
+  name           String
+  bnName         String?
+  kind           StationKind    @default(CUSTOM)
+  unit           String?
+  isActive       Boolean        @default(true)
+  /// At most one Zone. Null means the station is priced by the fallback Zone.
+  zoneId         String?
+  /// Wins over the Zone charge when set.
+  chargeOverride Decimal?       @db.Decimal(12, 2)
+  /// Wins over the Zone's default Delivery partner when set.
+  deliveryPartnerId String?
+  /// Pathao's city, zone and area for this station, chosen from the stored Pathao lists. All null: booking sends the address text only and Pathao resolves it.
+  pathaoCityId   Int?
+  pathaoZoneId   Int?
+  pathaoAreaId   Int?
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @db.Timestamptz(3)
+  district       District       @relation(fields: [districtId], references: [id])
+  zone           Zone?          @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  deliveryPartner DeliveryPartner? @relation(fields: [deliveryPartnerId], references: [id])
+  addresses      Address[]
+  orderAddresses OrderAddress[]
+
+  @@unique([districtId, name])
+  @@index([zoneId])
+}
+
+/// A group of Police stations with one delivery charge. Exactly one Zone is the fallback (partial unique index in the migration).
+model Zone {
+  id             String          @id @default(cuid())
+  name           String          @unique
+  charge         Decimal         @db.Decimal(12, 2)
+  /// Delivery is free when the order total after discounts reaches this.
+  freeOverAmount Decimal?        @db.Decimal(12, 2)
+  estimatedDays  String?
+  codAllowed     Boolean         @default(true)
+  isFallback     Boolean         @default(false)
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @db.Timestamptz(3)
+  stations       PoliceStation[]
+  /// Default Delivery partner for the Zone's Police stations (a station override wins).
+  deliveryPartnerId String?
+  deliveryPartner DeliveryPartner? @relation(fields: [deliveryPartnerId], references: [id])
+}

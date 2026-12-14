@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
-import { canTransition, fromMinor, normalizeBdPhone, ORDER_TRANSITIONS, STOCK_RELEASING_STATUSES, toMinor, type CheckoutInput, type OrderStatus } from '@roopelle/shared';
+import { canTransition, fromMinor, normalizeBdPhone, ORDER_SMS_PURPOSE, ORDER_TRANSITIONS, toMinor, type CheckoutInput, type DeliveryOutcomeInput, type ManualOrderInput, type OrderConfirmInput, type OrderStatus } from '@roopelle/shared';
 import { config } from '../../config.js';
 import { hashToken, newToken, type AppRequest } from '../../common/auth.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -8,24 +8,38 @@ import { PrismaService, type Tx } from '../../infra/prisma.service.js';
 import { QueueService } from '../../infra/queue.service.js';
 import { RedisService } from '../../infra/redis.service.js';
 import { CartService, cartInclude } from '../cart/cart.service.js';
+import { delivery } from '../cart/shipping.js';
 import { AggregateService } from '../catalog/aggregate.service.js';
+import { currentPrice } from '../catalog/pricing.js';
+import { StockService } from '../stock/stock.service.js';
+import { CustomersService } from '../customers/customers.service.js';
+import { OrderSmsService } from './order-sms.service.js';
+import { verifiedAdvances } from './advances.js';
+import { OUTCOME_STATUSES, settleOutcome, type OutcomeStatus, type Settled } from './outcome.js';
+import { postOutcome } from '../delivery/partner-ledger.js';
 import { paymentMethods, sslcommerz } from './payments.js';
 
 export const orderNumber = (n: number) => `RP-${n}`;
-export const orderInclude = { items: true, addresses: true, payments: { select: { provider: true, status: true, amount: true, createdAt: true } }, shipments: { include: { events: { orderBy: { occurredAt: 'desc' } } } }, statusHistory: { orderBy: { createdAt: 'asc' }, select: { fromStatus: true, toStatus: true, createdAt: true } } } satisfies Prisma.OrderInclude;
+export const orderInclude = { items: true, addresses: true, advances: verifiedAdvances, payments: { select: { provider: true, status: true, amount: true, createdAt: true } }, shipments: { include: { events: { orderBy: { occurredAt: 'desc' } } } }, statusHistory: { orderBy: { createdAt: 'asc' }, select: { fromStatus: true, toStatus: true, createdAt: true } } } satisfies Prisma.OrderInclude;
 type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 const PAYMENT_WINDOW_MIN = 60;
+const fieldError = (path: string, message: string) => new BadRequestException({ message, errors: [{ path, message }] });
+/** A calendar day in Bangladesh, `offsetDays` from today, as YYYY-MM-DD. */
+const dhakaDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
+const money = (d: Prisma.Decimal) => toMinor(d.toFixed(2));
+/** An online-payment order the gateway has not confirmed. Pending in status, but held out of the staff queue (and out of Confirm) until it is paid. */
+export const isUnpaidOnline = (o: { status: string; paymentMethod: string; paymentStatus: string }) => o.status === 'PENDING' && o.paymentMethod !== 'cod' && o.paymentStatus !== 'PAID';
 
 /** Customer-facing view: no IP, user agent or access token hash. */
 export function orderDto(o: OrderRow) {
-  const { accessTokenHash: _a, ip: _i, userAgent: _u, stockReleased: _s, ...rest } = o;
+  const { accessTokenHash: _a, ip: _i, userAgent: _u, stockReleased: _s, advances: _adv, ...rest } = o;
   return { ...rest, orderNumber: orderNumber(o.number) };
 }
 
 @Injectable()
 export class OrdersService implements OnModuleInit {
   private readonly log = new Logger('Orders');
-  constructor(private readonly db: PrismaService, private readonly carts: CartService, private readonly aggregates: AggregateService, private readonly mail: MailService, private readonly redis: RedisService, private readonly queue: QueueService) {}
+  constructor(private readonly db: PrismaService, private readonly carts: CartService, private readonly aggregates: AggregateService, private readonly mail: MailService, private readonly redis: RedisService, private readonly queue: QueueService, private readonly stock: StockService, private readonly customers: CustomersService, private readonly orderSms: OrderSmsService) {}
 
   onModuleInit() {
     this.queue.process('expire-unpaid', () => this.expireUnpaid());
@@ -46,55 +60,132 @@ export class OrdersService implements OnModuleInit {
       const row = await tx.cart.findUnique({ where: { id: found.id }, include: cartInclude });
       if (!row?.items.length) throw new ConflictException('This order has already been placed');
       if (row.couponCode) await tx.$queryRaw(Prisma.sql`SELECT id FROM "Coupon" WHERE code = ${row.couponCode} FOR UPDATE`);
-      // Lock stock rows in a stable order so concurrent checkouts cannot deadlock or oversell.
-      const ids = row.items.map((i) => i.variantId).sort();
-      await tx.$queryRaw(Prisma.sql`SELECT "variantId" FROM "Inventory" WHERE "variantId" IN (${Prisma.join(ids)}) ORDER BY "variantId" FOR UPDATE`);
+      // Checkout takes no stock: Confirm does, under the stock lock.
       const cart = await tx.cart.findUniqueOrThrow({ where: { id: found.id }, include: cartInclude });
 
-      const q = await this.carts.quote({ ...cart, district: input.shippingAddress.district, shippingMethodId: input.shippingMethodId, packagingOptionId: input.packagingOptionId ?? cart.packagingOptionId }, { userId: req.user?.id, email: input.email, phone }, tx);
+      // Checkout needs a listed (active) Police station: it fixes the district and so the delivery charge, from the same `delivery()` rule the cart uses.
+      const station = await tx.policeStation.findFirst({ where: { id: input.shippingAddress.policeStationId, isActive: true }, select: { id: true, district: { select: { name: true } } } });
+      if (!station) throw fieldError('shippingAddress.policeStationId', 'This Police station is not available. Please choose another.');
+      if (station.district.name.toLowerCase() !== input.shippingAddress.district.trim().toLowerCase()) throw fieldError('shippingAddress.policeStationId', 'This Police station is not in the district you chose');
+      const q = await this.carts.quote({ ...cart, district: station.district.name, policeStationId: station.id, packagingOptionId: input.packagingOptionId ?? cart.packagingOptionId }, { userId: req.user?.id, email: input.email, phone }, tx);
       if (q.issues.length) throw new ConflictException({ message: 'Some items in your cart changed', errors: q.issues.map((message) => ({ path: 'cart', message })) });
       if (q.coupon && !q.coupon.ok) throw new ConflictException(q.coupon.error);
-      const method = q.options.find((o) => o.id === input.shippingMethodId);
-      if (!method) throw new BadRequestException('This delivery method is not available for your district');
-      if (!online && !method.codAllowed) throw new BadRequestException('Cash on delivery is not available for this delivery method');
+      const charge = q.charge;
+      if (!charge) throw new BadRequestException('Delivery is not available for your district');
+      if (!online && !charge.codAllowed) throw new BadRequestException('Cash on delivery is not available for this delivery zone');
       if (input.packagingOptionId && q.packaging?.id !== input.packagingOptionId) throw new ConflictException('This packaging is no longer available. Please choose another.');
       if (input.expectedTotal && toMinor(input.expectedTotal) !== q.total) throw new ConflictException('Prices have changed. Please review your order total.');
 
-      const addr = (a: NonNullable<CheckoutInput['billingAddress']>, type: 'SHIPPING' | 'BILLING') => ({ type, fullName: a.fullName, phone: normalizeBdPhone(a.phone), line1: a.line1, line2: a.line2, area: a.area, city: a.city, district: a.district, postcode: a.postcode, country: a.country });
-      const status: OrderStatus = online ? 'AWAITING_PAYMENT' : 'PENDING';
+      // A guest order belongs to the Customer with that phone (created without a password when there is none).
+      const userId = req.user?.id ?? (await this.customers.forGuestOrder(tx, phone, input.shippingAddress.fullName));
+      const addr = (a: NonNullable<CheckoutInput['billingAddress']>, type: 'SHIPPING' | 'BILLING', policeStationId: string | null) => ({ type, fullName: a.fullName, phone: normalizeBdPhone(a.phone), line1: a.line1, line2: a.line2, area: a.area, city: a.city, district: a.district, postcode: a.postcode, country: a.country, policeStationId });
+      const status: OrderStatus = 'PENDING'; // an unpaid online order waits here too: its payment state keeps it out of the queue
       const created = await tx.order.create({
         data: {
-          userId: req.user?.id, email: input.email, phone, status, paymentStatus: online ? 'PENDING' : 'UNPAID', paymentMethod: input.paymentMethod,
-          subtotal: fromMinor(q.subtotal), discountTotal: fromMinor(q.discount), shippingTotal: fromMinor(method.costMinor), grandTotal: fromMinor(q.total),
-          couponCode: q.coupon?.ok ? q.coupon.code : null, shippingMethodId: method.id, shippingMethodName: method.name, customerNote: input.customerNote,
+          userId, email: input.email, phone, status, paymentStatus: online ? 'PENDING' : 'UNPAID', paymentMethod: input.paymentMethod,
+          subtotal: fromMinor(q.subtotal), discountTotal: fromMinor(q.discount), shippingTotal: fromMinor(charge.costMinor), grandTotal: fromMinor(q.total),
+          couponCode: q.coupon?.ok ? q.coupon.code : null, autoDiscountName: q.auto?.name, autoDiscountTotal: q.auto ? fromMinor(q.auto.amountMinor) : undefined, shippingMethodName: charge.zoneName, customerNote: input.customerNote,
           packagingName: q.packaging?.name, packagingTotal: fromMinor(q.packaging?.costMinor ?? 0), termsAcceptedAt: new Date(),
           accessTokenHash: hashToken(token), ip: req.ip, userAgent: req.headers['user-agent']?.slice(0, 300),
           items: { create: q.lines.map(({ item, unit, regular, line }) => ({ productId: item.variant.productId, variantId: item.variantId, sku: item.variant.sku, productName: item.variant.product.name, variantName: item.variant.name, attributes: Object.fromEntries(item.variant.attributes.map((a) => [a.attribute.name, a.value.value])), imageUrl: (item.variant.image ?? item.variant.product.images[0])?.url, unitPrice: fromMinor(unit), regularPrice: fromMinor(regular), quantity: item.quantity, lineTotal: fromMinor(line) })) },
-          addresses: { create: [addr(input.shippingAddress, 'SHIPPING'), addr(input.billingSameAsShipping ? input.shippingAddress : input.billingAddress!, 'BILLING')] },
+          addresses: { create: [addr(input.shippingAddress, 'SHIPPING', station.id), addr(input.billingSameAsShipping ? input.shippingAddress : input.billingAddress!, 'BILLING', input.billingSameAsShipping ? station.id : null)] },
           payments: { create: { provider: input.paymentMethod, status: online ? 'PENDING' : 'UNPAID', amount: fromMinor(q.total) } },
           statusHistory: { create: { toStatus: status } },
         },
         include: orderInclude,
       });
-      for (const l of q.lines) await this.moveStock(tx, l.item.variantId, -l.item.quantity, 'ORDER_PLACED', created.id);
-      for (const l of q.lines) await tx.product.update({ where: { id: l.item.variant.productId }, data: { salesCount: { increment: l.item.quantity } } });
+      await this.countPlaced(tx, userId, q.lines.map((l) => ({ productId: l.item.variant.productId, quantity: l.item.quantity })));
       if (q.coupon?.ok) {
         await tx.coupon.update({ where: { id: q.coupon.couponId }, data: { usedCount: { increment: 1 } } });
-        await tx.couponUsage.create({ data: { couponId: q.coupon.couponId, orderId: created.id, userId: req.user?.id, email: input.email, phone, discount: fromMinor(q.discount) } });
+        await tx.couponUsage.create({ data: { couponId: q.coupon.couponId, orderId: created.id, userId, email: input.email, phone, discount: fromMinor(q.couponMinor) } });
       }
       await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
-      await tx.cart.update({ where: { id: cart.id }, data: { couponCode: null, shippingMethodId: null, packagingOptionId: null } });
-      if (input.saveAddress && req.user) await tx.address.create({ data: { ...addr(input.shippingAddress, 'SHIPPING'), type: undefined, userId: req.user.id } as Prisma.AddressUncheckedCreateInput });
+      await tx.cart.update({ where: { id: cart.id }, data: { couponCode: null, policeStationId: null, packagingOptionId: null } });
+      if (input.saveAddress && req.user) await tx.address.create({ data: { ...addr(input.shippingAddress, 'SHIPPING', station.id), type: undefined, userId: req.user.id } as Prisma.AddressUncheckedCreateInput });
       return created;
     }, { timeout: 30_000 });
 
-    await this.afterStockChange(order.items.map((i) => i.productId));
+    // Stock did not change, so there is nothing to refresh.
     if (input.marketingConsent && input.email) { const name = input.shippingAddress.fullName; await this.db.newsletterSubscription.upsert({ where: { email: input.email }, create: { email: input.email, name, source: 'checkout' }, update: { name, isActive: true, unsubscribedAt: null } }); }
     let redirectUrl: string | null = null;
     if (online) redirectUrl = await this.startPayment(order.id);
-    else await this.sendOrderEmail(order, 'placed');
+    else { await this.sendOrderEmail(order, 'placed'); await this.orderSms.send(order.id, 'placed'); }
     if (config.ADMIN_NOTIFY_EMAIL) await this.mail.send(config.ADMIN_NOTIFY_EMAIL, `New order ${orderNumber(order.number)}`, `<p>Total ৳${order.grandTotal.toFixed(2)} (${order.paymentMethod})</p>`, `admin-order-${order.id}`);
     return { orderNumber: orderNumber(order.number), accessToken: token, grandTotal: order.grandTotal.toFixed(2), redirectUrl };
+  }
+
+  /** What storing a new order counts, whoever entered it: the Customer's Placed count and each product's sales count. No stock is taken: Confirm does that. */
+  private async countPlaced(tx: Tx, userId: string | null, lines: { productId: string; quantity: number }[]) {
+    await this.customers.record(tx, userId, 'PLACED');
+    for (const l of lines) await tx.product.update({ where: { id: l.productId }, data: { salesCount: { increment: l.quantity } } });
+  }
+
+  /** Variants staff can add to a manual order: matched on SKU, variant name or product name, with the current price and live stock. */
+  async variants(q: string | undefined) {
+    const rows = await this.db.productVariant.findMany({
+      where: { isActive: true, product: { status: 'ACTIVE', deletedAt: null }, ...(q ? { OR: [{ sku: { contains: q, mode: 'insensitive' } }, { name: { contains: q, mode: 'insensitive' } }, { product: { name: { contains: q, mode: 'insensitive' } } }] } : {}) },
+      orderBy: [{ product: { name: 'asc' } }, { sku: 'asc' }], take: 20,
+      include: { inventory: true, product: { select: { name: true } } },
+    });
+    return rows.map((v) => { const p = currentPrice(v); return { id: v.id, sku: v.sku, label: v.name ? `${v.product.name} – ${v.name}` : v.product.name, price: fromMinor(p.price), regularPrice: fromMinor(p.regular), onHand: v.inventory?.quantity ?? 0, trackInventory: v.inventory?.trackInventory ?? false, allowBackorder: v.inventory?.allowBackorder ?? false }; });
+  }
+
+  /** The delivery charge checkout would give this Police station for an items total (after discount): the same `delivery()` rule. Null when no Zone covers it. */
+  async deliveryCharge(policeStationId: string, subtotal: string) {
+    const station = await this.db.policeStation.findFirst({ where: { id: policeStationId, isActive: true }, select: { id: true, district: { select: { name: true } } } });
+    if (!station) throw fieldError('policeStationId', 'This Police station is not available. Please choose another.');
+    const { charge } = await delivery(this.db, { district: station.district.name, policeStationId: station.id }, toMinor(subtotal));
+    return { deliveryCharge: charge ? fromMinor(charge.costMinor) : null, zoneName: charge?.zoneName ?? null };
+  }
+
+  /**
+   * An order taken by phone or Facebook, entered by staff. Stored like a checkout order (Pending, cash on delivery, nothing taken from stock,
+   * counted for the Customer and the products), with its source and the creating Employee, who gets the Target credit. The Customer is the one
+   * with this phone, created from the name when there is none; the address is remembered for next time. The delivery charge is the Police
+   * station's unless staff set one.
+   */
+  async createManual(actorId: string, b: ManualOrderInput) {
+    const created = await this.db.$transaction(async (tx) => {
+      const station = await tx.policeStation.findFirst({ where: { id: b.policeStationId, isActive: true }, select: { id: true, district: { select: { name: true } } } });
+      if (!station) throw fieldError('policeStationId', 'This Police station is not available. Please choose another.');
+      const district = station.district.name;
+
+      const qty = new Map<string, number>();
+      for (const i of b.items) qty.set(i.variantId, (qty.get(i.variantId) ?? 0) + i.quantity);
+      const found = new Map((await tx.productVariant.findMany({ where: { id: { in: [...qty.keys()] }, isActive: true, product: { status: 'ACTIVE', deletedAt: null } }, include: { image: true, attributes: { include: { attribute: true, value: true } }, product: { include: { images: { orderBy: { position: 'asc' }, take: 1 } } } } })).map((v) => [v.id, v]));
+      if (found.size !== qty.size) throw fieldError('items', 'An item is no longer available. Remove it and try again.');
+      const lines = [...qty].map(([id, quantity]) => { const v = found.get(id)!; const p = currentPrice(v); return { v, quantity, unit: p.price, regular: p.regular, line: p.price * quantity }; });
+
+      const subtotal = lines.reduce((s, l) => s + l.line, 0);
+      const discount = toMinor(b.discount);
+      if (discount > subtotal) throw fieldError('discount', 'The discount cannot be more than the items total');
+      const { charge } = await delivery(tx, { district, policeStationId: station.id }, subtotal - discount);
+      if (charge && !charge.codAllowed) throw fieldError('policeStationId', 'Cash on delivery is not available for this delivery zone');
+      const shipping = b.deliveryCharge === undefined ? charge?.costMinor : toMinor(b.deliveryCharge);
+      if (shipping === undefined) throw fieldError('deliveryCharge', 'Delivery is not priced for this Police station. Enter a delivery charge.');
+      const total = subtotal - discount + shipping;
+
+      const userId = await this.customers.forGuestOrder(tx, b.phone, b.name);
+      if (!userId) throw new ConflictException('Several customers share this phone number. Resolve the duplicates under Customers first.');
+      const phone = normalizeBdPhone(b.phone);
+      const address = (type: 'SHIPPING' | 'BILLING') => ({ type, fullName: b.name, phone, line1: b.line1, district, policeStationId: station.id });
+      const order = await tx.order.create({
+        data: {
+          userId, phone, status: 'PENDING', paymentStatus: 'UNPAID', paymentMethod: 'cod', source: b.source, createdById: actorId,
+          subtotal: fromMinor(subtotal), discountTotal: fromMinor(discount), shippingTotal: fromMinor(shipping), grandTotal: fromMinor(total), shippingMethodName: charge?.zoneName,
+          items: { create: lines.map(({ v, quantity, unit, regular, line }) => ({ productId: v.productId, variantId: v.id, sku: v.sku, productName: v.product.name, variantName: v.name, attributes: Object.fromEntries(v.attributes.map((a) => [a.attribute.name, a.value.value])), imageUrl: (v.image ?? v.product.images[0])?.url, unitPrice: fromMinor(unit), regularPrice: fromMinor(regular), quantity, lineTotal: fromMinor(line) })) },
+          addresses: { create: [address('SHIPPING'), address('BILLING')] },
+          payments: { create: { provider: 'cod', status: 'UNPAID', amount: fromMinor(total) } },
+          statusHistory: { create: { toStatus: 'PENDING', actorId } },
+        },
+        select: { id: true, number: true, grandTotal: true },
+      });
+      await this.customers.rememberAddress(tx, userId, { fullName: b.name, phone, line1: b.line1, district, policeStationId: station.id });
+      await this.countPlaced(tx, userId, lines.map((l) => ({ productId: l.v.productId, quantity: l.quantity })));
+      return { id: order.id, orderNumber: orderNumber(order.number), grandTotal: order.grandTotal.toFixed(2) };
+    }, { timeout: 30_000 });
+    await this.orderSms.send(created.id, 'placed');
+    return created;
   }
 
   private async startPayment(orderId: string) {
@@ -105,16 +196,24 @@ export class OrdersService implements OnModuleInit {
       await this.db.payment.update({ where: { id: payment.id }, data: { providerRef: r.sessionKey, transactions: { create: { type: 'INIT', status: 'SUCCESS', amount: payment.amount } } } });
       return r.url;
     } catch (e) {
-      await this.transition(orderId, 'FAILED', null, 'Payment could not be started');
+      await this.failPayment(orderId, 'Payment could not be started');
       throw e;
     }
   }
 
-  /** Called from return URL and IPN. Idempotent. Marks paid only after provider validation of amount + currency + transaction. */
-  async confirmOnlinePayment(paymentId: string, valId: string | undefined) {
+  /**
+   * Called from return URL and IPN. Idempotent. Marks paid only after provider validation of amount + currency + transaction, which is what
+   * lets the order into the Pending queue. A failed or cancelled attempt ends the unpaid order instead (forging that only cancels an unpaid order).
+   */
+  async confirmOnlinePayment(paymentId: string, valId: string | undefined, gatewayStatus?: string) {
     const payment = await this.db.payment.findFirst({ where: { id: paymentId, provider: 'sslcommerz' }, include: { order: true } });
     if (!payment || !sslcommerz.enabled()) throw new NotFoundException();
-    if (payment.status === 'PAID' || !valId) return payment.order;
+    if (payment.status === 'PAID') return payment.order;
+    if (!valId) {
+      const s = String(gatewayStatus ?? '').toUpperCase();
+      if ((s === 'FAILED' || s === 'CANCELLED') && isUnpaidOnline(payment.order)) await this.failPayment(payment.orderId, `Payment failed (gateway: ${s.toLowerCase()})`);
+      return payment.order;
+    }
     const v = await sslcommerz.validate(valId);
     const ok = v.valid && v.transactionId === payment.id && v.currency === payment.currency && v.amountMinor === toMinor(payment.amount);
     await this.db.paymentTransaction.create({ data: { paymentId, type: 'VALIDATE', status: ok ? 'VALID' : 'REJECTED', amount: fromMinor(v.amountMinor), payload: v.raw as Prisma.InputJsonObject } });
@@ -122,19 +221,17 @@ export class OrdersService implements OnModuleInit {
     const won = await this.db.payment.updateMany({ where: { id: paymentId, status: { not: 'PAID' } }, data: { status: 'PAID' } });
     if (!won.count) return payment.order;
     await this.db.order.update({ where: { id: payment.orderId }, data: { paymentStatus: 'PAID' } });
-    if (payment.order.status === 'AWAITING_PAYMENT') await this.transition(payment.orderId, 'PROCESSING', null, 'Payment confirmed');
-    else await this.db.orderNote.create({ data: { orderId: payment.orderId, body: `Payment received while order was ${payment.order.status}. Refund or review required.` } });
+    if (payment.order.status === 'PENDING') {
+      await this.db.orderLog.create({ data: { orderId: payment.orderId, actorId: null, field: 'paymentStatus', fromValue: payment.order.paymentStatus, toValue: 'PAID', note: 'Payment confirmed' } });
+      await this.sendOrderEmail(await this.db.order.findUniqueOrThrow({ where: { id: payment.orderId }, include: orderInclude }), 'paid');
+      await this.orderSms.send(payment.orderId, 'placed');
+    } else await this.db.orderNote.create({ data: { orderId: payment.orderId, body: `Payment received while order was ${payment.order.status}. Refund or review required.` } });
     return payment.order;
   }
 
-  async moveStock(tx: Tx, variantId: string, delta: number, reason: 'ORDER_PLACED' | 'ORDER_CANCELLED' | 'ADJUSTMENT' | 'IMPORT' | 'RETURN' | 'INITIAL', referenceId?: string, actorId?: string, note?: string) {
-    const inv = await tx.inventory.findUnique({ where: { variantId } });
-    if (!inv || (!inv.trackInventory && reason.startsWith('ORDER'))) return;
-    const r = await tx.inventory.updateMany({ where: { variantId, ...(delta < 0 && !inv.allowBackorder ? { quantity: { gte: -delta } } : {}) }, data: { quantity: { increment: delta } } });
-    if (!r.count) throw new ConflictException('Not enough stock');
-    const after = await tx.inventory.findUniqueOrThrow({ where: { variantId } });
-    await tx.inventory.update({ where: { variantId }, data: { stockStatus: after.quantity > 0 || !after.trackInventory ? 'IN_STOCK' : after.allowBackorder ? 'ON_BACKORDER' : 'OUT_OF_STOCK' } });
-    await tx.inventoryMovement.create({ data: { variantId, delta, quantityAfter: after.quantity, reason, referenceType: referenceId ? 'order' : null, referenceId, actorId, note } });
+  /** A payment that failed or could not start: the unpaid order is Cancelled with that reason. No stock was taken for it, so none is given back. */
+  private async failPayment(orderId: string, note: string) {
+    try { await this.sendOrderEmail(await this.change(orderId, 'CANCELLED', null, note, false), 'payment_failed'); } catch (e) { this.log.warn((e as Error).message); }
   }
 
   private async afterStockChange(productIds: (string | null)[]) {
@@ -142,45 +239,293 @@ export class OrdersService implements OnModuleInit {
     await this.redis.invalidate('products');
   }
 
+  /** Whether this status change is allowed; the one place that says so. */
+  private assertMove(order: OrderRow, to: OrderStatus) {
+    // The gateway (or the customer) ends an unpaid online order that never reached the queue: the one move the table does not list. Staff cannot ask for it.
+    if (to === 'CANCELLED' && isUnpaidOnline(order)) return;
+    if (!canTransition(order.status, to)) throw new BadRequestException(`Cannot change order from ${order.status} to ${to}. Allowed: ${ORDER_TRANSITIONS[order.status].join(', ') || 'none'}`);
+    if (to === 'CONFIRMED' && order.paymentMethod !== 'cod' && order.paymentStatus !== 'PAID') throw new BadRequestException('This order has not been paid');
+  }
+
+  /** What an order holds in stock now, per variant: Sale movements net of Cancel movements. An order placed before Confirm took stock holds it from checkout. */
+  private async heldStock(tx: Tx, orderId: string) {
+    const rows = await tx.stockMovement.groupBy({ by: ['variantId'], where: { referenceType: 'order', referenceId: orderId, kind: { in: ['SALE', 'CANCEL'] } }, _sum: { quantity: true } });
+    const held = new Map<string, number>();
+    for (const r of rows) if ((r._sum.quantity ?? 0) < 0) held.set(r.variantId, -(r._sum.quantity ?? 0));
+    return held;
+  }
+
+  /**
+   * The one writer of an order's status: guarded against a concurrent change, with its side effects (customer counts,
+   * payments, stock given back, shipments), the customer-facing history row and the staff Order log row. `extra` is
+   * written in the same update. `kept` is what the Customer is charged for what they kept (a delivery outcome); without it the order total counts.
+   * Returns whether stock was released.
+   */
+  private async move(tx: Tx, order: OrderRow, to: OrderStatus, actorId: string | null, note: string | undefined, extra: Prisma.OrderUncheckedUpdateManyInput = {}, kept?: string) {
+    const orderId = order.id;
+    const closing = to === 'CANCELLED' || to === 'REJECTED';
+    const release = closing && !order.stockReleased;
+    const endsUnpaid = closing && isUnpaidOnline(order);
+    const paid = order.paymentMethod === 'cod' && (to === 'DELIVERED' || to === 'PARTIAL_DELIVERY');
+    const r = await tx.order.updateMany({ where: { id: orderId, status: order.status, stockReleased: order.stockReleased }, data: { status: to, ...(release ? { stockReleased: true } : {}), ...(closing ? { cancelledAt: new Date() } : {}), ...(endsUnpaid ? { paymentStatus: 'FAILED' } : {}), ...(paid ? { paymentStatus: 'PAID' } : {}), ...extra } });
+    if (!r.count) throw new ConflictException('The order was changed by someone else. Reload and try again.');
+    const outcome = this.customers.orderOutcome(to);
+    if (outcome) await this.customers.record(tx, order.userId, outcome, kept ?? order.grandTotal);
+    if (paid) await tx.payment.updateMany({ where: { orderId, provider: 'cod' }, data: { status: 'PAID', ...(kept ? { amount: kept } : {}) } });
+    if (endsUnpaid) await tx.payment.updateMany({ where: { orderId, status: { in: ['UNPAID', 'PENDING'] } }, data: { status: 'FAILED' } });
+    if (release) {
+      // A new order that was never confirmed holds nothing (restore() would otherwise fall back to the opening Batch); an older one holds its checkout Sale.
+      const held = await this.heldStock(tx, orderId);
+      const neverTook = !order.confirmedAt && (order.status === 'PENDING' || order.status === 'CONFIRMED'); // CONFIRMED without confirmedAt: an old Processing order
+      for (const i of [...order.items].sort((a, b) => (a.variantId ?? '').localeCompare(b.variantId ?? ''))) {
+        if (i.variantId && (!neverTook || held.has(i.variantId))) await this.stock.restore(tx, { variantId: i.variantId, orderId, placedAt: order.placedAt, quantity: i.quantity, actorId });
+        if (i.productId) await tx.product.updateMany({ where: { id: i.productId }, data: { salesCount: { decrement: i.quantity } } });
+      }
+      const usage = await tx.couponUsage.findUnique({ where: { orderId } });
+      if (usage) { await tx.couponUsage.delete({ where: { orderId } }); await tx.coupon.update({ where: { id: usage.couponId }, data: { usedCount: { decrement: 1 } } }); }
+    }
+    if (to === 'HANDED_OVER') await tx.shipment.updateMany({ where: { orderId, status: 'PENDING' }, data: { status: 'IN_TRANSIT', shippedAt: new Date() } });
+    if (to === 'DELIVERED' || to === 'PARTIAL_DELIVERY') await tx.shipment.updateMany({ where: { orderId, status: { in: ['PENDING', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'] } }, data: { status: 'DELIVERED', deliveredAt: new Date() } });
+    await tx.orderStatusHistory.create({ data: { orderId, fromStatus: order.status, toStatus: to, note, actorId } });
+    await tx.orderLog.create({ data: { orderId, actorId, field: 'status', fromValue: order.status, toValue: to, note } });
+    return release;
+  }
+
+  /** Every status change goes through here. Confirm has its own checks and stock work, so it is routed to confirm(). */
   async transition(orderId: string, to: OrderStatus, actorId: string | null, note?: string, notify = true) {
+    if (to === 'CONFIRMED') return this.confirm(orderId, actorId, { note }, notify);
+    return this.change(orderId, to, actorId, note, notify);
+  }
+
+  private async change(orderId: string, to: OrderStatus, actorId: string | null, note: string | undefined, notify: boolean, extra: Prisma.OrderUncheckedUpdateManyInput = {}) {
     const order = await this.db.order.findUnique({ where: { id: orderId }, include: orderInclude });
     if (!order) throw new NotFoundException('Order not found');
-    if (!canTransition(order.status, to)) throw new BadRequestException(`Cannot change order from ${order.status} to ${to}. Allowed: ${ORDER_TRANSITIONS[order.status].join(', ') || 'none'}`);
-    if (order.status === 'AWAITING_PAYMENT' && to === 'PROCESSING' && order.paymentStatus !== 'PAID') throw new BadRequestException('This order has not been paid');
-    if (to === 'REFUNDED' && order.paymentStatus !== 'PAID') throw new BadRequestException('Only paid orders can be refunded');
-    const release = STOCK_RELEASING_STATUSES.includes(to) && !order.stockReleased;
-    await this.db.$transaction(async (tx) => {
-      const r = await tx.order.updateMany({ where: { id: orderId, status: order.status, stockReleased: order.stockReleased }, data: { status: to, ...(release ? { stockReleased: true } : {}), ...(to === 'CANCELLED' ? { cancelledAt: new Date() } : {}), ...(to === 'FAILED' && order.paymentStatus !== 'PAID' ? { paymentStatus: 'FAILED' } : {}), ...(to === 'REFUNDED' ? { paymentStatus: 'REFUNDED', refundedTotal: order.grandTotal } : {}), ...(to === 'DELIVERED' && order.paymentMethod === 'cod' ? { paymentStatus: 'PAID' } : {}) } });
-      if (!r.count) throw new ConflictException('The order was changed by someone else. Reload and try again.');
-      if (to === 'DELIVERED' && order.paymentMethod === 'cod') await tx.payment.updateMany({ where: { orderId, provider: 'cod' }, data: { status: 'PAID' } });
-      if (to === 'REFUNDED') await tx.payment.updateMany({ where: { orderId, status: 'PAID' }, data: { status: 'REFUNDED' } });
-      if (release) {
-        for (const i of [...order.items].sort((a, b) => (a.variantId ?? '').localeCompare(b.variantId ?? ''))) {
-          if (i.variantId) await this.moveStock(tx, i.variantId, i.quantity, 'ORDER_CANCELLED', orderId, actorId ?? undefined);
-          if (i.productId) await tx.product.updateMany({ where: { id: i.productId }, data: { salesCount: { decrement: i.quantity } } });
-        }
-        const usage = await tx.couponUsage.findUnique({ where: { orderId } });
-        if (usage) { await tx.couponUsage.delete({ where: { orderId } }); await tx.coupon.update({ where: { id: usage.couponId }, data: { usedCount: { decrement: 1 } } }); }
-      }
-      if (to === 'SHIPPED') await tx.shipment.updateMany({ where: { orderId, status: 'PENDING' }, data: { status: 'IN_TRANSIT', shippedAt: new Date() } });
-      if (to === 'DELIVERED') await tx.shipment.updateMany({ where: { orderId, status: { in: ['PENDING', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'] } }, data: { status: 'DELIVERED', deliveredAt: new Date() } });
-      await tx.orderStatusHistory.create({ data: { orderId, fromStatus: order.status, toStatus: to, note, actorId } });
-    });
+    this.assertMove(order, to);
+    const release = await this.db.$transaction((tx) => this.move(tx, order, to, actorId, note, extra));
     if (release) await this.afterStockChange(order.items.map((i) => i.productId));
     const fresh = await this.db.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude });
     if (notify) await this.sendOrderEmail(fresh, to.toLowerCase());
     return fresh;
   }
 
+  /** PACKED to HANDED_OVER inside the caller's transaction, so a Handover moves all its orders or none. Call `notifyHandedOver` after it commits. */
+  async handOverIn(tx: Tx, orderId: string, actorId: string, note: string) {
+    const order = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
+    if (!order) throw new NotFoundException('Order not found');
+    this.assertMove(order, 'HANDED_OVER');
+    await this.move(tx, order, 'HANDED_OVER', actorId, note);
+  }
+
+  /** The Customer's "on its way" email for an order `handOverIn` moved; the mail key makes a repeat harmless. */
+  async notifyHandedOver(orderId: string) {
+    await this.sendOrderEmail(await this.db.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude }), 'handed_over');
+  }
+
+  /**
+   * Delivered, Partial delivery or Returned for a Handed-over order, inside the caller's transaction (the caller has checked whose order it is). The
+   * kept quantity per line, the total to collect and the cash taken are stored, the status moves through `move`, and the Customer's counts are
+   * recorded for what they kept. Final: a second outcome is refused here; a Manager uses `changeOutcomeIn`. Call `notifyOutcome` after it commits.
+   */
+  async recordOutcomeIn(tx: Tx, orderId: string, input: DeliveryOutcomeInput, actorId: string) {
+    const order = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
+    if (!order) throw new NotFoundException('Order not found');
+    if (OUTCOME_STATUSES.includes(order.status)) throw new BadRequestException('The outcome of this order is already set. Only a Manager can change it.');
+    this.assertMove(order, input.outcome);
+    const s = settleOutcome(order, input);
+    await this.move(tx, order, s.status, actorId, input.note, { outcomeAt: new Date(), outcomeTotal: s.total, cashCollected: s.cashCollected }, s.total);
+    await this.stampOutcome(tx, order, s, actorId, input.note);
+    await postOutcome(tx, { orderId, orderNumber: orderNumber(order.number), status: s.status, cashCollected: s.cashCollected, actorId, changed: false });
+    return s;
+  }
+
+  /**
+   * A Manager corrects an outcome that was already set, with a note. The Customer's old outcome is taken back and the new one counted, so nothing is
+   * counted twice. Refused with a 400 when it would leave a line with more Missing goods recorded than it now has refused.
+   */
+  async changeOutcomeIn(tx: Tx, orderId: string, input: DeliveryOutcomeInput, actorId: string, note: string) {
+    const order = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
+    if (!order) throw new NotFoundException('Order not found');
+    if (!OUTCOME_STATUSES.includes(order.status)) throw new BadRequestException(`Only an order with a delivery outcome can be changed (this one is ${order.status})`);
+    const s = settleOutcome(order, input);
+    for (const m of await tx.missingGoods.groupBy({ by: ['orderItemId'], where: { orderId }, _sum: { quantity: true } })) {
+      const item = order.items.find((i) => i.id === m.orderItemId);
+      const refused = item ? item.quantity - (s.kept.find((k) => k.itemId === item.id)?.keptQuantity ?? 0) : 0;
+      if (refused < (m._sum.quantity ?? 0)) throw fieldError('lines', `${item?.productName ?? 'A line'} has ${m._sum.quantity} Missing goods recorded, more than the ${refused} now refused`);
+    }
+    const was = order.status; const to = s.status; const cod = order.paymentMethod === 'cod'; const paid = cod && to !== 'RETURNED';
+    const r = await tx.order.updateMany({ where: { id: orderId, status: was, outcomeAt: order.outcomeAt }, data: { status: to, outcomeAt: new Date(), outcomeTotal: s.total, cashCollected: s.cashCollected, ...(cod ? { paymentStatus: paid ? 'PAID' : 'UNPAID' } : {}) } });
+    if (!r.count) throw new ConflictException('The order was changed by someone else. Reload and try again.');
+    await this.customers.reverse(tx, order.userId, was === 'RETURNED' ? 'RETURNED' : 'DELIVERED', order.outcomeTotal ?? order.grandTotal);
+    await this.customers.record(tx, order.userId, to === 'RETURNED' ? 'RETURNED' : 'DELIVERED', s.total);
+    if (cod) await tx.payment.updateMany({ where: { orderId, provider: 'cod' }, data: paid ? { status: 'PAID', amount: s.total } : { status: 'UNPAID' } });
+    if (to !== 'RETURNED') await tx.shipment.updateMany({ where: { orderId, status: { in: ['PENDING', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'RETURNED'] } }, data: { status: 'DELIVERED', deliveredAt: new Date() } });
+    else await tx.shipment.updateMany({ where: { orderId, status: 'DELIVERED' }, data: { status: 'RETURNED' } });
+    if (was !== to) await tx.orderStatusHistory.create({ data: { orderId, fromStatus: was, toStatus: to, note, actorId } });
+    await tx.orderLog.create({ data: { orderId, actorId, field: 'status', fromValue: was, toValue: to, note: `Outcome changed by a Manager: ${note}` } });
+    await this.stampOutcome(tx, order, s, actorId, note);
+    await postOutcome(tx, { orderId, orderNumber: orderNumber(order.number), status: s.status, cashCollected: s.cashCollected, actorId, changed: true, note });
+    return s;
+  }
+
+  /** The kept quantity of every line and the cash taken, written with the outcome; the Order log shows who set them, when, and what each line was. */
+  private async stampOutcome(tx: Tx, order: OrderRow, s: Settled, actorId: string, note?: string) {
+    for (const k of s.kept) {
+      const item = order.items.find((i) => i.id === k.itemId)!;
+      await tx.orderItem.update({ where: { id: k.itemId }, data: { keptQuantity: k.keptQuantity } });
+      if (s.status === 'PARTIAL_DELIVERY' || item.keptQuantity !== null) await tx.orderLog.create({ data: { orderId: order.id, actorId, field: 'keptQuantity', itemId: k.itemId, fromValue: String(item.keptQuantity ?? item.quantity), toValue: String(k.keptQuantity), note } });
+    }
+    await tx.orderLog.create({ data: { orderId: order.id, actorId, field: 'cashCollected', fromValue: s.expectedCash, toValue: s.cashCollected, note } });
+  }
+
+  /** After an outcome commits: the Customer's email (the mail key makes a repeat harmless) and, for Delivered and Partial delivery, the Delivered SMS, once per order. */
+  async notifyOutcome(orderId: string, to: OutcomeStatus) {
+    await this.sendOrderEmail(await this.db.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude }), to.toLowerCase()).catch((e: Error) => this.log.warn(e.message));
+    if (to === 'RETURNED') return;
+    if (await this.db.smsLog.findFirst({ where: { orderId, purpose: ORDER_SMS_PURPOSE.delivered }, select: { id: true } })) return;
+    await this.orderSms.send(orderId, 'delivered');
+  }
+
+  private async reasons(key: string): Promise<string[]> {
+    const s = await this.db.setting.findUnique({ where: { key } });
+    return Array.isArray(s?.value) ? s.value.filter((r): r is string => typeof r === 'string') : [];
+  }
+  /** The reasons a Reject can give: the `order.rejectReasons` setting. */
+  rejectReasons() { return this.reasons('order.rejectReasons'); }
+  /** The reasons a Cancel can give: the `order.cancelReasons` setting. */
+  cancelReasons() { return this.reasons('order.cancelReasons'); }
+
+  /** Pending only. Counts as a Rejected order for the Customer, and gives back any stock the order took at checkout before Confirm existed. */
+  async reject(orderId: string, actorId: string, b: { reason: string; note?: string }) {
+    if (!(await this.rejectReasons()).includes(b.reason)) throw fieldError('reason', 'Choose one of the listed reasons');
+    const order = await this.db.order.findUnique({ where: { id: orderId }, select: { status: true } });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.status !== 'PENDING') throw new BadRequestException(`Only a Pending order can be rejected (this one is ${order.status})`);
+    const fresh = await this.change(orderId, 'REJECTED', actorId, b.note ? `${b.reason}: ${b.note}` : b.reason, true, { rejectReason: b.reason });
+    await this.orderSms.send(orderId, 'rejected');
+    return fresh;
+  }
+
+  /**
+   * Confirmed or Packed only: the parcel has not left the store. The reason goes on the Order log and the customer timeline; move() gives each line
+   * back to the Batch it was taken from (CANCEL movements). The Customer's counts do not change: a cancel is not a delivery, refusal or return.
+   */
+  async cancel(orderId: string, actorId: string, b: { reason: string; note?: string }) {
+    if (!(await this.cancelReasons()).includes(b.reason)) throw fieldError('reason', 'Choose one of the listed reasons');
+    const order = await this.db.order.findUnique({ where: { id: orderId }, select: { status: true } });
+    if (!order) throw new NotFoundException('Order not found');
+    if (['HANDED_OVER', 'DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'].includes(order.status)) throw new BadRequestException(`This order was already handed over, so it cannot be cancelled (it is ${order.status})`);
+    if (order.status !== 'CONFIRMED' && order.status !== 'PACKED') throw new BadRequestException(`Only a Confirmed or Packed order can be cancelled (this one is ${order.status})`);
+    return this.change(orderId, 'CANCELLED', actorId, b.note ? `${b.reason}: ${b.note}` : b.reason, true);
+  }
+
+  /**
+   * Confirms a Pending order (an online one only once it is paid). In one transaction, under the order row lock and the
+   * variants' stock locks: applies the edits (each logged old -> new), refuses when any line is short (changing nothing),
+   * takes stock first-expiry-first-out, copies each line's Batch and unit cost, assigns the next invoice number,
+   * sets the delivery date and the Target credit Employee, and moves the order to Confirmed.
+   * An order placed before Confirm took stock already holds its checkout Sale: only the difference is taken or given back.
+   */
+  async confirm(orderId: string, actorId: string | null, input: OrderConfirmInput = {}, notify = true) {
+    const productIds = await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`);
+      const order = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
+      if (!order) throw new NotFoundException('Order not found');
+      this.assertMove(order, 'CONFIRMED');
+
+      const byId = new Map(order.items.map((i) => [i.id, i]));
+      for (const e of input.items ?? []) if (!byId.has(e.itemId)) throw fieldError('items', 'This order has no such line');
+      const qty = new Map((input.items ?? []).map((e) => [e.itemId, e.quantity]));
+      const lines = order.items.map((item) => ({ item, quantity: qty.get(item.id) ?? item.quantity }));
+
+      // Stock first: nothing is written until every line is known to be covered.
+      const need = new Map<string, number>();
+      for (const l of lines) if (l.item.variantId) need.set(l.item.variantId, (need.get(l.item.variantId) ?? 0) + l.quantity);
+      const variants = [...need].sort(([a], [b]) => a.localeCompare(b));
+      const inv = new Map((await this.stock.lock(tx, variants.map(([v]) => v))).map((r) => [r.variantId, r]));
+      const held = await this.heldStock(tx, orderId);
+      const short: { itemId: string; variantId: string; sku: string | null; needed: number; available: number; message: string }[] = [];
+      for (const [variantId, n] of variants) {
+        const i = inv.get(variantId); const h = held.get(variantId) ?? 0;
+        if (!i?.trackInventory || i.allowBackorder || n <= h) continue;
+        const { shortage } = await this.stock.allocate(tx, variantId, n - h);
+        if (shortage <= 0) continue;
+        const item = lines.find((l) => l.item.variantId === variantId)!.item;
+        short.push({ itemId: item.id, variantId, sku: item.sku, needed: n, available: n - shortage, message: `${item.productName}${item.variantName ? ` (${item.variantName})` : ''}${item.sku ? ` [${item.sku}]` : ''}: ${n} ordered, ${n - shortage} in stock` });
+      }
+      if (short.length) throw new ConflictException({ message: `Not enough stock for ${short.length === 1 ? 'one item' : `${short.length} items`}`, errors: short.map((s) => ({ path: `items.${s.itemId}`, message: s.message })), short });
+
+      // Edits and totals.
+      const lineMinor = lines.map((l) => (l.quantity === l.item.quantity ? money(l.item.lineTotal) : money(l.item.unitPrice) * l.quantity));
+      const subtotal = lineMinor.reduce((s, n) => s + n, 0);
+      const discount = input.discount === undefined ? money(order.discountTotal) : toMinor(input.discount);
+      const shipping = input.deliveryCharge === undefined ? money(order.shippingTotal) : toMinor(input.deliveryCharge);
+      if (discount > subtotal) throw fieldError('discount', 'The discount cannot be more than the items total');
+      const total = subtotal - discount + shipping + money(order.packagingTotal) + money(order.taxTotal);
+      if (total !== money(order.grandTotal) && order.paymentStatus === 'PAID') throw fieldError('items', "A paid order's total cannot be changed");
+      const day = input.deliveryDate ?? dhakaDay(1);
+      if (day < dhakaDay()) throw fieldError('deliveryDate', 'The delivery date cannot be in the past');
+
+      const log = (field: string, fromValue: string | null, toValue: string, extra: { itemId?: string; note?: string } = {}) => tx.orderLog.create({ data: { orderId, actorId, field, fromValue, toValue, ...extra } });
+      for (const [n, l] of lines.entries()) {
+        if (l.quantity === l.item.quantity) continue;
+        await tx.orderItem.update({ where: { id: l.item.id }, data: { quantity: l.quantity, lineTotal: fromMinor(lineMinor[n]) } });
+        await log('quantity', String(l.item.quantity), String(l.quantity), { itemId: l.item.id, note: `${l.item.productName}${l.item.variantName ? ` (${l.item.variantName})` : ''}` });
+      }
+      if (discount !== money(order.discountTotal)) await log('discount', order.discountTotal.toFixed(2), fromMinor(discount));
+      if (shipping !== money(order.shippingTotal)) await log('deliveryCharge', order.shippingTotal.toFixed(2), fromMinor(shipping));
+      await log('deliveryDate', order.deliveryDate?.toISOString().slice(0, 10) ?? null, day);
+      if (total !== money(order.grandTotal)) await tx.payment.updateMany({ where: { orderId, status: { in: ['UNPAID', 'PENDING'] } }, data: { amount: fromMinor(total) } });
+
+      // Stock: take what the order does not hold yet, or give back an excess and take the new quantity.
+      const ref = { kind: 'SALE' as const, referenceType: 'order', referenceId: orderId, actorId };
+      for (const [variantId, n] of variants) {
+        const h = held.get(variantId) ?? 0;
+        if (n > h) await this.stock.take(tx, { variantId, quantity: n - h, ...ref });
+        else if (n < h) { await this.stock.restore(tx, { variantId, orderId, placedAt: order.placedAt, quantity: h, actorId }); await this.stock.take(tx, { variantId, quantity: n, ...ref }); }
+      }
+
+      // Each line's Batch and cost: from the order's net movements, first-expiry-first-out. Several Batches: the first, and the quantity-weighted average cost.
+      const net = await tx.stockMovement.groupBy({ by: ['variantId', 'batchId'], where: { referenceType: 'order', referenceId: orderId, kind: { in: ['SALE', 'CANCEL'] } }, _sum: { quantity: true } });
+      const batches = new Map((await tx.stockBatch.findMany({ where: { id: { in: net.map((r) => r.batchId) } } })).map((b) => [b.id, b]));
+      const pool = new Map<string, { batch: Prisma.StockBatchGetPayload<object>; left: number }[]>();
+      for (const r of net) if ((r._sum.quantity ?? 0) < 0) pool.set(r.variantId, [...(pool.get(r.variantId) ?? []), { batch: batches.get(r.batchId)!, left: -(r._sum.quantity ?? 0) }]);
+      for (const p of pool.values()) p.sort((a, b) => (a.batch.expiresAt?.getTime() ?? Infinity) - (b.batch.expiresAt?.getTime() ?? Infinity) || a.batch.receivedAt.getTime() - b.batch.receivedAt.getTime() || a.batch.id.localeCompare(b.batch.id));
+      for (const l of lines) {
+        let want = l.quantity; let cost = 0; let first: string | null = null;
+        for (const p of l.item.variantId ? pool.get(l.item.variantId) ?? [] : []) {
+          const n = Math.min(want, p.left);
+          if (n <= 0) continue;
+          first ??= p.batch.id; cost += money(p.batch.unitCost) * n; p.left -= n; want -= n;
+        }
+        const got = l.quantity - want;
+        await tx.orderItem.update({ where: { id: l.item.id }, data: got ? { batchId: first, unitCost: fromMinor(Math.round(cost / got)) } : { batchId: null, unitCost: null } });
+      }
+
+      // Last, because the counter row stays locked until this transaction ends: numbers are gapless and a rollback gives its number back.
+      const [{ value: invoiceNumber }] = await tx.$queryRaw<{ value: number }[]>(Prisma.sql`INSERT INTO "Counter" ("key", "value") VALUES ('invoice', 1) ON CONFLICT ("key") DO UPDATE SET "value" = "Counter"."value" + 1 RETURNING "value"`);
+      // The automatic Discount is part of the discount staff may replace: it shrinks to fit a lower one (and is dropped at 0), so the coupon share `discountTotal - autoDiscountTotal` never goes negative.
+      const auto = order.autoDiscountTotal ? money(order.autoDiscountTotal) : 0;
+      const autoKept = Math.min(auto, discount);
+      const autoEdit = autoKept === auto ? {} : { autoDiscountTotal: autoKept ? fromMinor(autoKept) : null, autoDiscountName: autoKept ? order.autoDiscountName : null };
+      await this.move(tx, order, 'CONFIRMED', actorId, input.note, { subtotal: fromMinor(subtotal), discountTotal: fromMinor(discount), ...autoEdit, shippingTotal: fromMinor(shipping), grandTotal: fromMinor(total), invoiceNumber, deliveryDate: new Date(`${day}T00:00:00.000Z`), confirmedAt: new Date(), targetCreditId: order.createdById ?? actorId });
+      return order.items.map((i) => i.productId);
+    }, { timeout: 30_000 });
+
+    await this.afterStockChange(productIds);
+    const fresh = await this.db.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude });
+    if (notify) { await this.sendOrderEmail(fresh, 'confirmed'); await this.orderSms.send(orderId, 'confirmed'); }
+    return fresh;
+  }
+
   async expireUnpaid() {
-    const stale = await this.db.order.findMany({ where: { status: 'AWAITING_PAYMENT', paymentStatus: { not: 'PAID' }, placedAt: { lt: new Date(Date.now() - PAYMENT_WINDOW_MIN * 60_000) } }, select: { id: true } });
-    for (const o of stale) await this.transition(o.id, 'CANCELLED', null, 'Payment window expired').catch((e: Error) => this.log.warn(e.message));
+    const stale = await this.db.order.findMany({ where: { status: 'PENDING', paymentMethod: { not: 'cod' }, paymentStatus: { not: 'PAID' }, placedAt: { lt: new Date(Date.now() - PAYMENT_WINDOW_MIN * 60_000) } }, select: { id: true } });
+    for (const o of stale) await this.change(o.id, 'CANCELLED', null, 'Payment window expired', true).catch((e: Error) => this.log.warn(e.message));
   }
 
   private async sendOrderEmail(o: OrderRow, event: string) {
     if (!o.email) return; // guests may order with a phone number only
     const n = orderNumber(o.number);
-    const text: Record<string, string> = { placed: 'We have received your order.', processing: 'Your payment is confirmed and your order is being processed.', confirmed: 'Your order is confirmed.', packed: 'Your order is packed.', shipped: 'Your order is on its way.', delivered: 'Your order was delivered.', cancelled: 'Your order was cancelled.', refunded: 'Your order was refunded.', failed: 'Your payment was not completed.' };
+    const text: Record<string, string> = { placed: 'We have received your order.', paid: 'Your payment is confirmed and we have received your order.', confirmed: 'Your order is confirmed.', packed: 'Your order is packed.', handed_over: 'Your order is on its way.', delivered: 'Your order was delivered.', partial_delivery: 'Part of your order was delivered.', returned: 'Your order was returned to us.', rejected: 'We could not accept your order.', cancelled: 'Your order was cancelled.', payment_failed: 'Your payment was not completed.' };
     const rows = o.items.map((i) => `<tr><td>${escapeHtml(i.productName)}${i.variantName ? ` (${escapeHtml(i.variantName)})` : ''} × ${i.quantity}</td><td align="right">৳${i.lineTotal.toFixed(2)}</td></tr>`).join('');
     return this.mail.send(o.email, `Order ${n}: ${text[event] ?? event}`, `<p>${text[event] ?? ''}</p><table width="100%">${rows}<tr><td>Delivery</td><td align="right">৳${o.shippingTotal.toFixed(2)}</td></tr>${o.packagingName ? `<tr><td>Packaging: ${escapeHtml(o.packagingName)}</td><td align="right">${o.packagingTotal.isZero() ? 'Free' : `৳${o.packagingTotal.toFixed(2)}`}</td></tr>` : ''}<tr><td><b>Total</b></td><td align="right"><b>৳${o.grandTotal.toFixed(2)}</b></td></tr></table>`, `order-${o.id}-${event}`);
   }
@@ -213,7 +558,8 @@ export class OrdersService implements OnModuleInit {
   async cancelOwn(numberStr: string, userId: string) {
     const o = await this.db.order.findFirst({ where: { number: this.parseNumber(numberStr), userId } });
     if (!o) throw new NotFoundException();
-    if (!['PENDING', 'AWAITING_PAYMENT'].includes(o.status)) throw new ForbiddenException('This order can no longer be cancelled online');
-    return orderDto(await this.transition(o.id, 'CANCELLED', userId, 'Cancelled by customer'));
+    if (o.status !== 'PENDING' || o.paymentStatus === 'PAID') throw new ForbiddenException('This order can no longer be cancelled online');
+    const unpaid = isUnpaidOnline(o);
+    return orderDto(await this.transition(o.id, unpaid ? 'CANCELLED' : 'REJECTED', userId, 'Cancelled by customer', unpaid));
   }
 }

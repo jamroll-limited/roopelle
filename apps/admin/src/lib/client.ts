@@ -1,4 +1,4 @@
-export class RequestError extends Error { constructor(public status: number, message: string, public fields: Record<string, string> = {}) { super(message); } }
+export class RequestError extends Error { constructor(public status: number, message: string, public fields: Record<string, string> = {}, /** The whole error response, for extras such as the lines that are short on stock. */ public body: Record<string, unknown> = {}) { super(message); } }
 /** Browser requests go through the same-origin proxy, so cookies are first-party. */
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const form = body instanceof FormData;
@@ -8,6 +8,6 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
   if (r.status === 204) return undefined as T;
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== '/auth/login') window.dispatchEvent(new Event('admin:signed-out'));
-  if (!r.ok) throw new RequestError(r.status, r.status >= 500 ? 'Something went wrong on our side. Please try again.' : (j.message ?? 'Request failed'), Object.fromEntries((j.errors ?? []).map((e: { path: string; message: string }) => [e.path, e.message])));
+  if (!r.ok) throw new RequestError(r.status, r.status >= 500 ? 'Something went wrong on our side. Please try again.' : (j.message ?? 'Request failed'), Object.fromEntries((j.errors ?? []).map((e: { path: string; message: string }) => [e.path, e.message])), j);
   return j as T;
 }

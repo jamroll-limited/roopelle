@@ -1,0 +1,291 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { fromMinor, PERMISSIONS as P, toMinor, type Paginated, type ReturnCheckInput, type ReturnDTO, type ReturnIntakeInput, type ReturnRoomDTO } from '@roopelle/shared';
+import { AuditService } from '../../common/audit.service.js';
+import { csv } from '../../common/csv.js';
+import { Prisma } from '../../generated/prisma/client.js';
+import { PrismaService, type Tx } from '../../infra/prisma.service.js';
+import { RedisService } from '../../infra/redis.service.js';
+import { AggregateService } from '../catalog/aggregate.service.js';
+import { CustomersService } from '../customers/customers.service.js';
+import { dhakaStart } from '../dashboard/order-filters.js';
+import { MissingGoodsService, returnedUnits } from '../delivery/missing-goods.service.js';
+import { deliveryPartnersOf } from '../delivery/partner-ledger.js';
+import { orderNumber } from '../orders/orders.service.js';
+import { fieldError } from '../purchases/purchases.service.js';
+import { lateReturnMinor } from '../reports/sold.js';
+import { spread, StockService } from '../stock/stock.service.js';
+
+/** App setting: when on, a Delivered order can take a Return too (goods the Customer sends back later). Off by default. */
+export const LATE_RETURNS_KEY = 'returns.late';
+/** App setting: the reasons a Return can give (a list of texts), like `order.rejectReasons`. */
+export const RETURN_REASONS_KEY = 'returns.reasons';
+export const OPENED_REASON = 'Opened by Customer';
+
+/** `from`/`to` are Bangladesh days (YYYY-MM-DD) of the day the Return was received; `status` and `late` are left out to get every Return. */
+export interface ReturnFilter { q?: string; status?: 'OPEN' | 'CHECKED'; partnerId?: string; from?: string; to?: string; productId?: string; variantId?: string; late?: boolean }
+
+export interface Who { id: string; permissions: string[] }
+
+const include = {
+  order: { select: { number: true, addresses: { where: { type: 'SHIPPING' }, take: 1, select: { fullName: true } } } },
+  createdBy: { select: { name: true } }, checkedBy: { select: { name: true } },
+  lines: { orderBy: { id: 'asc' }, include: { orderItem: { select: { productName: true, variantName: true, sku: true } } } },
+} satisfies Prisma.ReturnInclude;
+type Row = Prisma.ReturnGetPayload<{ include: typeof include }>;
+
+const dto = (r: Row): ReturnDTO => ({
+  id: r.id, orderId: r.orderId, orderNumber: orderNumber(r.order.number), status: r.status, late: r.late, reason: r.reason, note: r.note, customerName: r.order.addresses[0]?.fullName ?? '',
+  createdBy: r.createdBy?.name ?? null, createdAt: r.createdAt.toISOString(), checkedBy: r.checkedBy?.name ?? null, checkedAt: r.checkedAt?.toISOString() ?? null,
+  lines: r.lines.map((l) => ({ id: l.id, orderItemId: l.orderItemId, name: l.orderItem.productName, variant: l.orderItem.variantName, sku: l.orderItem.sku, quantity: l.quantity, fit: l.fitQuantity, unfit: l.unfitQuantity, missing: l.missingQuantity, opened: l.opened, unfitReason: l.unfitReason })),
+});
+
+/**
+ * Per order line, how many more units may be received: what the Customer refused (`quantity - keptQuantity`) less the units Missing goods and earlier checked
+ * Returns already account for; a line with no outcome figure (Pathao, or moved by PATCH status) allows what was ordered less the units already received; a
+ * Delivered order allows what the Customer still holds. A line whose Return is waiting for the check takes no second Return until it is checked.
+ */
+async function rooms(db: Tx, order: { status: string; items: { id: string; quantity: number; keptQuantity: number | null }[] }) {
+  const ids = order.items.map((i) => i.id);
+  const [missing, lines] = await Promise.all([
+    db.missingGoods.groupBy({ by: ['orderItemId'], where: { orderItemId: { in: ids } }, _sum: { quantity: true } }),
+    db.returnLine.findMany({ where: { orderItemId: { in: ids } }, select: { orderItemId: true, open: true, fitQuantity: true, unfitQuantity: true } }),
+  ]);
+  return new Map(order.items.map((i) => {
+    const mine = lines.filter((l) => l.orderItemId === i.id);
+    const waiting = mine.some((l) => l.open);
+    const covered = mine.reduce((n, l) => n + (l.fitQuantity ?? 0) + (l.unfitQuantity ?? 0), 0);
+    const recorded = missing.find((m) => m.orderItemId === i.id)?._sum.quantity ?? 0;
+    const room = order.status === 'DELIVERED' ? (i.keptQuantity ?? i.quantity) : i.keptQuantity === null ? i.quantity - covered : i.quantity - i.keptQuantity - recorded - covered;
+    return [i.id, { room: waiting ? 0 : Math.max(0, room), waiting }] as const;
+  }));
+}
+
+/**
+ * Refused goods coming back to the store. Intake (Order team, or the Delivery man who carried the order) records which lines and how many units arrived; Store
+ * then checks the Return once: fit units go back on-hand on their original Batch (RETURN movement), Unfit units go to the Unfit list (off-count), the rest is
+ * Missing goods. The Unfit list is UnfitService.
+ */
+@Injectable()
+export class ReturnsService {
+  constructor(
+    private readonly db: PrismaService, private readonly stock: StockService, private readonly missing: MissingGoodsService, private readonly audit: AuditService,
+    private readonly aggregates: AggregateService, private readonly redis: RedisService, private readonly customers: CustomersService,
+  ) {}
+
+  private async lateOn() {
+    return (await this.db.setting.findUnique({ where: { key: LATE_RETURNS_KEY } }))?.value === true;
+  }
+
+  /** The order is his when it is on an accepted Handover of his Delivery partner. */
+  private async owns(userId: string, orderId: string) {
+    const partner = await this.db.deliveryPartner.findUnique({ where: { employeeId: userId }, select: { id: true } });
+    return !!partner && !!(await this.db.handoverItem.findFirst({ where: { orderId, flagged: false, handover: { status: 'ACCEPTED', partnerId: partner.id } }, select: { id: true } }));
+  }
+
+  /** Staff who see orders see all of them; anyone else (a Delivery man) only the orders he carried, and gets a 404 for the rest. */
+  async access(orderId: string, user: Who) {
+    const found = await this.db.order.count({ where: { id: orderId } });
+    if (!found || !(user.permissions.includes(P.ORDER_VIEW) || (await this.owns(user.id, orderId)))) throw new NotFoundException('Order not found');
+  }
+
+  async get(id: string) {
+    const r = await this.db.return.findUnique({ where: { id }, include });
+    if (!r) throw new NotFoundException('Return not found');
+    return dto(r);
+  }
+
+  /** The `returns.reasons` setting. Edited in App settings, so a missing or malformed value is simply an empty list. */
+  async reasons(): Promise<string[]> {
+    const s = await this.db.setting.findUnique({ where: { key: RETURN_REASONS_KEY } });
+    return Array.isArray(s?.value) ? s.value.filter((r): r is string => typeof r === 'string') : [];
+  }
+
+  /** Every Delivery partner (a deactivated one still has Returns), for the filter on the Returns page. */
+  partners() { return this.db.deliveryPartner.findMany({ orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true } }); }
+
+  /** The orders a partner carried (his accepted Handover) and, for Pathao, the ones booked with a Consignment: the rule of `deliveryPartnersOf`. */
+  private async carriedBy(partnerId: string): Promise<Prisma.OrderWhereInput> {
+    const carried: Prisma.OrderWhereInput = { handoverItems: { some: { flagged: false, handover: { status: 'ACCEPTED', partnerId } } } };
+    if (!(await this.db.deliveryPartner.count({ where: { id: partnerId, courierCode: 'PATHAO' } }))) return carried;
+    return { OR: [carried, { handoverItems: { none: { flagged: false, handover: { status: 'ACCEPTED' } } }, consignment: { isNot: null } }] };
+  }
+
+  private async where(f: ReturnFilter): Promise<Prisma.ReturnWhereInput> {
+    const num = /^(?:rp-)?(\d+)$/i.exec(f.q ?? '')?.[1];
+    const order: Prisma.OrderWhereInput[] = [];
+    if (f.q) order.push(num ? { number: Number(num) } : { OR: [{ phone: { contains: f.q } }, { addresses: { some: { fullName: { contains: f.q, mode: 'insensitive' } } } }] });
+    if (f.partnerId) order.push(await this.carriedBy(f.partnerId));
+    return {
+      status: f.status, late: f.late,
+      createdAt: f.from || f.to ? { gte: f.from ? dhakaStart(f.from) : undefined, lt: f.to ? dhakaStart(f.to, 86_400_000) : undefined } : undefined,
+      lines: f.productId || f.variantId ? { some: { orderItem: { productId: f.productId, variantId: f.variantId } } } : undefined,
+      order: order.length ? { AND: order } : undefined,
+    };
+  }
+
+  /** Returns by the filters, newest first (`status=OPEN`: oldest first, the order Store works through them); `q` finds an order number. */
+  async list(q: ReturnFilter & { page: number; perPage: number }): Promise<Paginated<ReturnDTO>> {
+    const where = await this.where(q);
+    const [total, rows] = await Promise.all([
+      this.db.return.count({ where }),
+      this.db.return.findMany({ where, include, orderBy: [{ createdAt: q.status === 'OPEN' ? 'asc' : 'desc' }, { id: 'asc' }], skip: (q.page - 1) * q.perPage, take: q.perPage }),
+    ]);
+    return { items: rows.map(dto), total, page: q.page, perPage: q.perPage, totalPages: Math.ceil(total / q.perPage) };
+  }
+
+  /** Every Return the filters match, one CSV row per Return line (all lines of a matching Return), oldest first. No paging. */
+  async exportCsv(f: ReturnFilter) {
+    const rows = await this.db.return.findMany({
+      where: await this.where(f), orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      include: { order: { select: { number: true, deliveryDate: true } }, lines: { orderBy: { id: 'asc' }, include: { orderItem: { select: { productName: true, variantName: true, sku: true, unitPrice: true } } } } },
+    });
+    const partners = await deliveryPartnersOf(this.db, [...new Set(rows.map((r) => r.orderId))]);
+    const body = rows.flatMap((r) => r.lines.map((l) => [
+      r.createdAt.toLocaleString('sv-SE', { timeZone: 'Asia/Dhaka' }), orderNumber(r.order.number), r.order.deliveryDate?.toISOString().slice(0, 10), partners.get(r.orderId)?.name,
+      l.orderItem.productName, l.orderItem.variantName, l.orderItem.sku, l.quantity, l.orderItem.unitPrice.toFixed(2), fromMinor(toMinor(l.orderItem.unitPrice.toFixed(2)) * l.quantity),
+      l.fitQuantity, l.unfitQuantity, l.missingQuantity, r.late ? 'Yes' : 'No', r.reason, r.note,
+    ]));
+    return { rows: body.length, body: csv(['Received', 'Order', 'Delivery date', 'Delivery partner', 'Product', 'Variant', 'SKU', 'Qty', 'Unit price', 'Amount', 'Fit', 'Unfit', 'Missing', 'Late', 'Reason', 'Note'], body) };
+  }
+
+  /** An order's Returns and how many units each line can still take. */
+  async forOrder(orderId: string): Promise<{ returns: ReturnDTO[]; room: ReturnRoomDTO }> {
+    const order = await this.db.order.findUnique({ where: { id: orderId }, select: { id: true, status: true, items: { orderBy: { id: 'asc' }, select: { id: true, productName: true, variantName: true, sku: true, quantity: true, keptQuantity: true } } } });
+    if (!order) throw new NotFoundException('Order not found');
+    const [returns, room, late] = await Promise.all([this.db.return.findMany({ where: { orderId }, include, orderBy: { createdAt: 'desc' } }), rooms(this.db, order), this.lateOn()]);
+    const reason = ['RETURNED', 'PARTIAL_DELIVERY'].includes(order.status) ? null : order.status === 'DELIVERED' ? (late ? null : 'Late returns are off, so a Delivered order takes no Return') : 'Only an order that was returned or partly delivered takes a Return';
+    return {
+      returns: returns.map(dto),
+      room: { orderId, status: order.status, allowed: reason === null, reason, lines: order.items.map((i) => ({ itemId: i.id, name: i.productName, variant: i.variantName, sku: i.sku, room: reason === null ? room.get(i.id)!.room : 0, waiting: room.get(i.id)!.waiting })) },
+    };
+  }
+
+  /**
+   * Receives a Return. The order's lines are locked, so two people cannot receive the same units twice (the partial unique index on open Return lines is the
+   * backstop). Where the outcome gave no kept quantity (Pathao, or an order moved by PATCH status) the entered quantity sets it, so Missing goods and the check
+   * have a refused figure to work from: Returned = nothing kept on every line, Partial delivery = ordered less the entered units on the entered lines.
+   */
+  async intake(orderId: string, input: ReturnIntakeInput, user: Who, ip?: string) {
+    await this.access(orderId, user);
+    if (!(await this.reasons()).includes(input.reason)) throw fieldError('reason', 'Choose one of the listed reasons');
+    const late = await this.lateOn();
+    try {
+      const id = await this.db.$transaction(async (tx) => {
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM "OrderItem" WHERE "orderId" = ${orderId} ORDER BY id FOR UPDATE`);
+        const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: { orderBy: { id: 'asc' } } } });
+        if (order.status === 'DELIVERED') { if (!late) throw new BadRequestException('Late returns are off, so a Delivered order takes no Return. Turn them on in App settings to receive one.'); }
+        else if (!['RETURNED', 'PARTIAL_DELIVERY'].includes(order.status)) throw new BadRequestException('A Return can only be received for an order that was returned or partly delivered');
+        const room = await rooms(tx, order);
+        const seen = new Set<string>();
+        input.lines.forEach((l, n) => {
+          const item = order.items.find((i) => i.id === l.orderItemId);
+          if (!item) throw fieldError(`lines.${n}.orderItemId`, 'A line does not belong to this order');
+          if (seen.has(item.id)) throw fieldError(`lines.${n}.orderItemId`, 'A line is listed twice');
+          seen.add(item.id);
+          const r = room.get(item.id)!;
+          if (r.waiting) throw fieldError(`lines.${n}.quantity`, `${item.productName} already has a Return waiting for the check`);
+          if (l.quantity > r.room) throw fieldError(`lines.${n}.quantity`, r.room > 0 ? `At most ${r.room} can still come back` : 'Nothing can still come back on this line');
+        });
+        const ret = await tx.return.create({ data: { orderId, late: order.status === 'DELIVERED', reason: input.reason, note: input.note ?? null, createdById: user.id, lines: { create: input.lines.map((l) => ({ orderItemId: l.orderItemId, quantity: l.quantity })) } }, select: { id: true } });
+        const entered = new Map(input.lines.map((l) => [l.orderItemId, l.quantity]));
+        for (const item of order.items) {
+          const n = entered.get(item.id);
+          let kept: number | null = null;
+          if (order.status === 'DELIVERED') { if (n) kept = (item.keptQuantity ?? item.quantity) - n; }
+          else if (item.keptQuantity === null) kept = order.status === 'RETURNED' ? 0 : n ? item.quantity - n : null;
+          if (kept === null || kept === item.keptQuantity) continue;
+          await tx.orderItem.update({ where: { id: item.id }, data: { keptQuantity: kept } });
+          await tx.orderLog.create({ data: { orderId, actorId: user.id, field: 'keptQuantity', itemId: item.id, fromValue: String(item.keptQuantity ?? item.quantity), toValue: String(kept), note: 'Return received' } });
+        }
+        const what = input.lines.map((l) => `${l.quantity} x ${order.items.find((i) => i.id === l.orderItemId)!.productName}`).join(', ');
+        await tx.orderLog.create({ data: { orderId, actorId: user.id, field: 'return', toValue: 'received', note: `${order.status === 'DELIVERED' ? 'Late return' : 'Return'} received: ${what}. Reason: ${input.reason}${input.note ? `. ${input.note}` : ''}` } });
+        return ret.id;
+      }, { timeout: 30_000 });
+      await this.audit.log(user.id, 'return.receive', 'Return', id, undefined, { orderId, lines: input.lines, reason: input.reason, note: input.note }, ip);
+      return await this.get(id);
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new ConflictException('A line of this order already has a Return waiting for the check');
+      throw e;
+    }
+  }
+
+  /**
+   * Store checks a Return, once. Per line: `fit` units go back on-hand on the Batch(es) the order took them from (RETURN movements), `unfit` units become Unfit
+   * items per Batch (never counted in on-hand), the rest are missing and become Missing goods (the Delivery partner owes them). Opened cosmetics are always Unfit.
+   * The status flip OPEN to CHECKED comes first and takes the row lock, so a second check waits and then gets a 409; everything commits or nothing does.
+   */
+  async check(id: string, input: ReturnCheckInput, actorId: string, ip?: string) {
+    const products = new Set<string>();
+    const summary: string[] = [];
+    const orderId = await this.db.$transaction(async (tx) => {
+      const won = await tx.return.updateMany({ where: { id, status: 'OPEN' }, data: { status: 'CHECKED', checkedById: actorId, checkedAt: new Date() } });
+      if (!won.count) throw (await tx.return.count({ where: { id } })) ? new ConflictException('This Return was already checked') : new NotFoundException('Return not found');
+      const ret = await tx.return.findUniqueOrThrow({ where: { id }, include: { order: { select: { number: true } }, lines: { orderBy: { id: 'asc' }, include: { orderItem: true } } } });
+      const given = new Map(input.lines.map((l) => [l.lineId, l]));
+      if (given.size !== input.lines.length) throw fieldError('lines', 'A line is listed twice');
+      input.lines.forEach((l, n) => {
+        const line = ret.lines.find((x) => x.id === l.lineId);
+        if (!line) throw fieldError(`lines.${n}.lineId`, 'A line does not belong to this Return');
+        if (l.fit + l.unfit > line.quantity) throw fieldError(`lines.${n}.fit`, `Fit and Unfit together cannot be more than the ${line.quantity} received`);
+        if (l.opened && l.fit > 0) throw fieldError(`lines.${n}.fit`, 'Opened goods are always Unfit');
+        if (l.unfit > 0 && !l.opened && !l.reason) throw fieldError(`lines.${n}.reason`, 'Give a reason for the Unfit units');
+      });
+      if (given.size !== ret.lines.length) throw fieldError('lines', 'Check every line of the Return');
+      // Same order as Missing goods (line, then variant), so a manual record and a check cannot deadlock.
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "OrderItem" WHERE id IN (${Prisma.join(ret.lines.map((l) => l.orderItemId))}) ORDER BY id FOR UPDATE`);
+      const tracked = new Map((await this.stock.lock(tx, ret.lines.flatMap((l) => (l.orderItem.variantId ? [l.orderItem.variantId] : [])))).map((r) => [r.variantId, r.trackInventory]));
+      const number = orderNumber(ret.order.number);
+      for (const line of ret.lines) {
+        const g = given.get(line.id)!;
+        const item = line.orderItem;
+        const missing = line.quantity - g.fit - g.unfit;
+        const reason = g.unfit > 0 ? (g.opened ? (g.reason ?? OPENED_REASON) : g.reason!) : null;
+        if (item.variantId && tracked.get(item.variantId) && g.fit + g.unfit > 0) {
+          const recorded = (await tx.missingGoods.aggregate({ where: { orderItemId: item.id }, _sum: { quantity: true } }))._sum.quantity ?? 0;
+          const skip = recorded + (await returnedUnits(tx, item.id)) - line.quantity;
+          const batches = await this.stock.soldFrom(tx, item.variantId, ret.orderId, item.batchId, item.quantity);
+          if (!batches.length) throw new ConflictException(`${item.productName} has no Batch to take the returned stock back into`);
+          if (g.fit) {
+            await this.stock.restock(tx, { variantId: item.variantId, parts: spread(batches, skip, g.fit), referenceId: id, note: `Return of ${number}: fit`, actorId });
+            if (item.productId) products.add(item.productId);
+          }
+          for (const p of spread(batches, skip + g.fit, g.unfit)) await tx.unfitItem.create({ data: { variantId: item.variantId, batchId: p.batchId, orderId: ret.orderId, returnLineId: line.id, quantity: p.quantity, remaining: p.quantity, reason: reason! } });
+        }
+        await tx.returnLine.update({ where: { id: line.id }, data: { open: false, fitQuantity: g.fit, unfitQuantity: g.unfit, missingQuantity: missing, opened: g.opened, unfitReason: reason } });
+        if (missing > 0 && ret.late) {
+          // A late return that came back short: the Customer still holds those units (nothing was refused at the door), so no Missing goods; the kept quantity goes back up.
+          await tx.orderItem.update({ where: { id: item.id }, data: { keptQuantity: { increment: missing } } });
+          await tx.orderLog.create({ data: { orderId: ret.orderId, actorId, field: 'keptQuantity', itemId: item.id, fromValue: String(item.keptQuantity ?? item.quantity), toValue: String((item.keptQuantity ?? item.quantity) + missing), note: `Late return of ${number} came back short` } });
+        } else if (missing > 0) await this.missing.recordIn(tx, ret.orderId, { orderItemId: item.id, quantity: missing, note: `Not brought back with the Return of ${number}` }, actorId);
+        summary.push(`${item.productName}: fit ${g.fit}, unfit ${g.unfit}, missing ${missing}`);
+      }
+      if (ret.late) await this.lateCounts(tx, id, ret.orderId);
+      await tx.orderLog.create({ data: { orderId: ret.orderId, actorId, field: 'return', fromValue: 'received', toValue: 'checked', note: `Return checked. ${summary.join('; ')}` } });
+      return ret.orderId;
+    }, { timeout: 30_000 });
+    await this.audit.log(actorId, 'return.check', 'Return', id, { status: 'OPEN' }, { status: 'CHECKED', orderId, lines: input.lines }, ip);
+    if (products.size) {
+      for (const p of products) await this.aggregates.refreshProduct(p);
+      await this.redis.invalidate('products');
+    }
+    return this.get(id);
+  }
+
+  /**
+   * A checked late Return changes the Customer's counts (the only way is CustomersService): Total spent goes down by the report's late value of the checked
+   * late Returns with this one, less without it (`lateReturnMinor`, run after its lines are final; the steps of several Returns add up to the report's figure
+   * for the order), and when the order then keeps nothing, the Delivered count becomes a Returned one, so the success rate is
+   * delivered / (delivered + returned + refused). Runs once, inside the check that won OPEN to CHECKED.
+   */
+  private async lateCounts(tx: Tx, returnId: string, orderId: string) {
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { userId: true, items: { select: { quantity: true, keptQuantity: true } } } });
+    if (!order.userId) return;
+    const checked = Prisma.sql`AND rt.status = 'CHECKED'`;
+    const [r] = await tx.$queryRaw<{ value: bigint }[]>(Prisma.sql`SELECT coalesce(${lateReturnMinor(Prisma.sql`o`, checked)}, 0) - coalesce(${lateReturnMinor(Prisma.sql`o`, Prisma.sql`${checked} AND rt.id <> ${returnId}`)}, 0) AS value FROM "Order" o WHERE o.id = ${orderId}`);
+    if (Number(r.value) > 0) await this.customers.lowerSpent(tx, order.userId, fromMinor(Number(r.value)));
+    if (order.items.every((i) => (i.keptQuantity ?? i.quantity) === 0)) {
+      await this.customers.reverse(tx, order.userId, 'DELIVERED');
+      await this.customers.record(tx, order.userId, 'RETURNED');
+    }
+  }
+}

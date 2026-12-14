@@ -1,0 +1,42 @@
+/// Where an Adjustment is. Only an APPLIED one has posted a Stock movement.
+enum AdjustmentStatus {
+  /// Created by Store, waiting for a Manager or Admin. Changes no stock.
+  PENDING
+  /// Posted to the ledger, at once for a Manager or Admin or on approval.
+  APPLIED
+  /// Refused by a Manager or Admin. Kept with the decision note; changes no stock.
+  DECLINED
+}
+
+/// A manual stock change on one Batch with a reason from App settings. `quantity` is signed: plus adds, minus takes.
+model Adjustment {
+  id           String           @id @default(cuid())
+  variantId    String
+  batchId      String
+  quantity     Int
+  /// One of the reasons in the `adjustment.reasons` setting when it was made; kept as text so editing the list never rewrites history.
+  reason       String
+  note         String
+  /// Storage key of the optional photo; served only to staff.
+  photoKey     String?
+  status       AdjustmentStatus @default(PENDING)
+  createdById  String?
+  createdAt    DateTime         @default(now()) @db.Timestamptz(3)
+  decidedById  String?
+  decidedAt    DateTime?        @db.Timestamptz(3)
+  /// Why a Manager or Admin declined it.
+  decisionNote String?
+  /// Set when this is a write-off of Unfit stock (ticket 23): the Unfit item it takes from. A minus Adjustment with this set posts a quantity-0 movement instead of taking from the Batch, because Unfit stock is not in on-hand.
+  unfitItemId  String?
+
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  batch     StockBatch     @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  createdBy User?          @relation("AdjustmentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  decidedBy User?          @relation("AdjustmentDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  unfitItem UnfitItem?     @relation(fields: [unfitItemId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([variantId, createdAt])
+  @@index([batchId])
+  @@index([unfitItemId])
+}

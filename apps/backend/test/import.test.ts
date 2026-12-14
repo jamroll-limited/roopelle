@@ -62,7 +62,7 @@ describe('import', () => {
     await run(line('Changed', '200', '9'), { mode: 'upsert', confirmOverwrite: true, updateFields: ['stock'] });
     p = await get();
     expect(p.variants[0].inventory!.quantity).toBe(9);
-    expect(await t.db.inventoryMovement.count({ where: { variantId: p.variants[0].id, reason: 'IMPORT' } })).toBe(1);
+    expect(await t.db.stockMovement.count({ where: { variantId: p.variants[0].id, kind: 'IMPORT' } })).toBe(1);
   });
 
   it('validation writes nothing to the catalogue', async () => {

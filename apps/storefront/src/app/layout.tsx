@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Belleza, Gilda_Display, Urbanist } from 'next/font/google';
 import { BackToTop } from '@/components/back-to-top';
+import { BannerPopup } from '@/components/banner-popup';
 import { Footer } from '@/components/footer';
 import { Header } from '@/components/header';
 import { StoreProvider } from '@/components/store-provider';
@@ -21,7 +22,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const name = String(s['store.name'] ?? 'Roopelle');
   return (
     <html lang="en" className={`${urbanist.variable} ${belleza.variable} ${heading.variable}`}><body className="pb-14 md:pb-0">
-      <StoreProvider><Header categories={categories} announcement={String(s['store.announcement'] ?? '')} name={name} /><main id="main" tabIndex={-1} className="outline-none">{children}</main><Footer settings={s} /><BackToTop /></StoreProvider>
+      <StoreProvider><Header categories={categories} announcement={String(s['store.announcement'] ?? '')} name={name} /><main id="main" tabIndex={-1} className="outline-none">{children}</main><Footer settings={s} /><BackToTop /><BannerPopup /></StoreProvider>
       <script type="application/ld+json" dangerouslySetInnerHTML={jsonLd({ '@context': 'https://schema.org', '@type': 'Organization', name, url: SITE })} />
     </body></html>
   );

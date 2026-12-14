@@ -1,0 +1,54 @@
+import { Controller, Get, Param, Post, Req, Res } from '@nestjs/common';
+import { cashReceiptInputSchema, cashReceiptReversalSchema, PERMISSIONS as P, type CashReceiptInput } from '@roopelle/shared';
+import type { Response } from 'express';
+import { z } from 'zod';
+import { AuditService } from '../../common/audit.service.js';
+import { RequirePermission, type AppRequest } from '../../common/auth.js';
+import { csv } from '../../common/csv.js';
+import { ZBody } from '../../common/zod.js';
+import { dhakaDay } from '../purchases/purchases.service.js';
+import { PartnerLedgerService } from './partner-ledger.service.js';
+
+/** A Cash receipt is never edited or deleted: a wrong one is reversed with a note, and both rows stay on the Delivery partner's ledger. */
+@Controller('admin')
+export class PartnerLedgerController {
+  constructor(private readonly ledger: PartnerLedgerService, private readonly audit: AuditService) {}
+
+  /** Accounts takes the cash a Delivery man hands over; the oldest unpaid orders are paid first. */
+  @RequirePermission(P.LEDGER_RECEIVE) @Post('delivery-partners/:partnerId/cash-receipts')
+  async receive(@Param('partnerId') partnerId: string, @ZBody(cashReceiptInputSchema) b: CashReceiptInput, @Req() req: AppRequest) {
+    const r = await this.ledger.receive(partnerId, b, req.user!.id);
+    await this.audit.log(req.user!.id, 'partner.cash-receipt', 'PartnerPayment', r.id, undefined, { partnerId, voucher: r.voucherNumber, amount: r.amount, orders: r.orders.length, unallocated: r.unallocated, balanceAfter: r.balanceAfter }, req.ip);
+    return r;
+  }
+
+  /** The counter's picker; declared before `cash-receipts/:id` so "partners" is not read as an id. */
+  @RequirePermission(P.LEDGER_RECEIVE) @Get('cash-receipts/partners')
+  partners() { return this.ledger.partners(); }
+
+  @RequirePermission(P.LEDGER_VIEW) @Get('cash-receipts/:id')
+  receipt(@Param('id') id: string) { return this.ledger.receipt(id); }
+
+  @RequirePermission(P.LEDGER_RECEIVE) @Post('cash-receipts/:id/reverse')
+  async reverse(@Param('id') id: string, @ZBody(cashReceiptReversalSchema) b: z.infer<typeof cashReceiptReversalSchema>, @Req() req: AppRequest) {
+    const r = await this.ledger.reverse(id, b.note, req.user!.id);
+    await this.audit.log(req.user!.id, 'partner.cash-receipt.reverse', 'PartnerPayment', id, undefined, { reversalId: r.id, partnerId: r.partner.id, voucher: r.reversalOfVoucher, amount: r.amount, note: b.note, balanceAfter: r.balanceAfter }, req.ip);
+    return r;
+  }
+
+  @RequirePermission(P.LEDGER_VIEW) @Get('reports/receivable')
+  receivable() { return this.ledger.receivable(); }
+
+  @RequirePermission(P.LEDGER_VIEW) @Get('reports/receivable/export.csv')
+  async export(@Req() req: AppRequest, @Res() res: Response) {
+    const r = await this.ledger.receivable();
+    await this.audit.log(req.user!.id, 'partner.receivable.export', 'DeliveryPartner', null, undefined, { rows: r.rows.length, orders: r.totals.orders }, req.ip);
+    const head = ['Delivery partner', 'Phone', 'Order', 'Outcome reported', 'Days', 'Charged', 'Paid', 'Remaining'];
+    const rows = r.rows.flatMap((p) => [
+      ...p.orders.map((o) => [p.name, p.phone, o.orderNumber, dhakaDay(new Date(o.outcomeAt)), o.ageDays, o.charged, o.paid, o.remaining]),
+      [`${p.name} total`, '', '', '', '', '', '', p.balance],
+    ]);
+    res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="partner-receivable.csv"', 'Cache-Control': 'no-store' })
+      .send(csv(head, [...rows, ['Total', '', '', '', '', '', '', r.totals.balance]]));
+  }
+}

@@ -1,0 +1,36 @@
+import { fromMinor, toMinor } from '@roopelle/shared';
+import type { Prisma } from '../../generated/prisma/client.js';
+
+type Money = Prisma.Decimal;
+const minor = (d: Money) => toMinor(d.toFixed(2));
+
+/** Add this to the `include` of any query that goes on to call cashToCollect: only a VERIFIED Advance lowers the cash to collect. */
+export const verifiedAdvances = { where: { status: 'VERIFIED' }, select: { amount: true } } as const;
+
+/** What the verified Advances add up to, in minor units. */
+export const verifiedTotal = (advances?: { amount: Money }[]) => (advances ?? []).reduce((s, a) => s + minor(a.amount), 0);
+
+export interface MoneyOrder {
+  status: string; paymentStatus: string; paymentMethod: string; grandTotal: Money; outcomeTotal: Money | null; cashCollected: Money | null;
+  consignment?: { collectedAmount: Money | null } | null;
+  advances: { status: string; amount: Money }[];
+  refunds: { amount: Money }[];
+}
+
+/**
+ * What an order has taken in and given back, in minor units: `paid` is the verified Advances, the whole total of an online order the gateway
+ * confirmed, and the cash a Delivery man or Pathao collected. A Refund record cannot take `refunded` above it. `netSale` is the sale
+ * (the kept total after a Partial delivery; nothing for a Returned, Cancelled or Rejected order) less the Refund records, never below zero.
+ */
+export function moneyFigures(o: MoneyOrder) {
+  const advances = verifiedTotal(o.advances.filter((a) => a.status === 'VERIFIED'));
+  const online = o.paymentMethod !== 'cod' && o.paymentStatus === 'PAID' ? minor(o.grandTotal) : 0;
+  const cash = o.paymentMethod === 'cod' ? (o.cashCollected ?? o.consignment?.collectedAmount ?? null) : null;
+  const paid = advances + online + (cash ? minor(cash) : 0);
+  const refunded = verifiedTotal(o.refunds);
+  const sale = ['RETURNED', 'CANCELLED', 'REJECTED'].includes(o.status) ? 0 : minor(o.outcomeTotal ?? o.grandTotal);
+  return {
+    verifiedAdvances: fromMinor(advances), refunded: fromMinor(refunded), refundable: fromMinor(Math.max(0, paid - refunded)),
+    netSale: fromMinor(Math.max(0, sale - refunded)), paid, refundedMinor: refunded,
+  };
+}

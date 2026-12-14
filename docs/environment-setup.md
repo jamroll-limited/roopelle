@@ -13,7 +13,7 @@ cd apps/backend && npx prisma migrate deploy && pnpm seed && cd ../..
 pnpm dev            # API :4000, storefront :3000, admin :3001
 ```
 
-The seed creates roles, the first Super Admin, Bangladesh delivery zones (৳80 / ৳120, free over ৳2,000), five menu categories and the homepage sections. **It creates no products**: import them in the admin.
+The seed creates roles, the first Admin, Bangladesh delivery zones (৳80 / ৳120, free over ৳2,000), five menu categories and the homepage sections. **It creates no products**: import them in the admin.
 
 On this machine `apps/backend/.env` already exists with a generated admin password.
 
@@ -30,5 +30,7 @@ On this machine `apps/backend/.env` already exists with a generated admin passwo
 | `pnpm lint`, `pnpm typecheck` | Static checks |
 
 `.env.e2e`: PORT=4100, DATABASE_URL to `roopelle_e2e`, REDIS_URL ending `/9`, REDIS_PREFIX=`roopelle-e2e:`, ALLOWED_ORIGINS for :3100 and :3101, STOREFRONT_URL=http://localhost:3100, UPLOAD_DIR=./.e2e-uploads, RATE_LIMIT_ENABLED=false, SEED_ADMIN_EMAIL=admin@e2e.local, SEED_ADMIN_PASSWORD=E2eAdmin123, REVALIDATE_SECRET=e2e-only-revalidate-secret.
+
+Customer registration needs an SMS code. With no `MUTHOFUN_API_KEY` (and `SMS_DRIVER` left at `muthofun`) a non-production API prints each SMS to its log, and the e2e helper `e2e/tests/register.ts` reads the code from `/tmp/roopelle-e2e/api.log` (override with `E2E_API_LOG`). Keep `MUTHOFUN_API_KEY` out of `.env.e2e`. OTP requests are limited to 10 per IP per 15 minutes in Redis even when `RATE_LIMIT_ENABLED=false`, so run the browser suite at most three times in a quarter hour.
 
 Run browser tests with one worker; do not run them on a heavily loaded machine (queue tests time out).

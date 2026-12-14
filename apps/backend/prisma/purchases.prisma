@@ -1,0 +1,78 @@
+/// One Supplier invoice entered on one page. Saved Purchases are never edited or deleted; a correction is an Adjustment or a Supplier return.
+/// Its lines create Batches through StockService. It adds `total` to what Roopelle owes the Supplier, except for the built-in "Opening stock" Supplier.
+model Purchase {
+  id          String   @id @default(cuid())
+  /// Human number, shown as PU-{number}.
+  number      Int      @unique @default(autoincrement())
+  supplierId  String
+  /// The Supplier's own invoice number.
+  invoiceNo   String?
+  /// The invoice date, a calendar date.
+  purchasedAt DateTime @db.Date
+  note        String?
+  /// Sum of the lines' quantity times unit cost.
+  total       Decimal  @db.Decimal(12, 2)
+  createdById String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  supplier  Supplier          @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  createdBy User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  lines     PurchaseLine[]
+  payments  SupplierPayment[]
+  planLines PurchasePlanLine[]
+
+  @@index([supplierId, purchasedAt])
+  @@index([purchasedAt])
+}
+
+model PurchaseLine {
+  id         String    @id @default(cuid())
+  purchaseId String
+  variantId  String
+  quantity   Int
+  unitCost   Decimal   @db.Decimal(12, 2)
+  /// What the Batch is called; the Batch itself holds the code and expiry going forward.
+  batchCode  String
+  expiresAt  DateTime? @db.Date
+  /// The Batch this line created.
+  batchId    String    @unique
+
+  purchase Purchase       @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  variant  ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  batch    StockBatch     @relation(fields: [batchId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseId])
+  @@index([variantId])
+}
+
+enum SupplierPaymentMethod {
+  CASH
+  BANK
+  BKASH
+}
+
+/// Money paid to a Supplier: a payment lowers the amount owed. Paid-now on a Purchase creates one linked to it (`purchaseId`);
+/// standalone payments (ticket 22) have no Purchase. A wrong payment is never edited or deleted: reversing it adds a second row
+/// with a negative amount and `reversalOfId` set to the first, so both rows stay and a payment can be reversed once.
+model SupplierPayment {
+  id           String                @id @default(cuid())
+  supplierId   String
+  purchaseId   String?
+  amount       Decimal               @db.Decimal(12, 2)
+  method       SupplierPaymentMethod @default(CASH)
+  reference    String?
+  note         String?
+  /// Set on the row that cancels another payment (its amount is the negative of that payment's).
+  reversalOfId String?               @unique
+  paidAt       DateTime              @default(now()) @db.Timestamptz(3)
+  createdById  String?
+  createdAt    DateTime              @default(now()) @db.Timestamptz(3)
+
+  supplier   Supplier         @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchase   Purchase?        @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  createdBy  User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  reversalOf SupplierPayment? @relation("PaymentReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy SupplierPayment? @relation("PaymentReversal")
+
+  @@index([supplierId, paidAt])
+}

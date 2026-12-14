@@ -1,0 +1,17 @@
+enum DiscountType {
+  PERCENT
+  FIXED
+}
+
+/// An automatic Discount: applies by itself when the items total reaches `minSubtotal`. No code, no dates; `isActive` switches it off. `maxDiscount` caps a PERCENT one.
+model OrderDiscount {
+  id          String       @id @default(cuid())
+  name        String
+  minSubtotal Decimal      @db.Decimal(12, 2)
+  type        DiscountType
+  value       Decimal      @db.Decimal(12, 2)
+  maxDiscount Decimal?     @db.Decimal(12, 2)
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
+}

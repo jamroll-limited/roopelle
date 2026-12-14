@@ -1,0 +1,68 @@
+/// What a Stock movement was. Purchases (ticket 07), Adjustments (19), Returns and Supplier returns (23) add their own kinds here.
+enum StockMovementKind {
+  /// Go-live stock: the opening Batch of a variant, or stock typed when a variant is first created.
+  OPENING
+  /// Stock taken by an order.
+  SALE
+  /// Stock given back when an order is cancelled, to the Batches the sale took it from.
+  CANCEL
+  /// Stock changed by a product import file.
+  IMPORT
+  /// Stock changed by an approved or immediate Adjustment (ticket 19).
+  ADJUSTMENT
+  /// Stock received on a Purchase, one Batch per line.
+  PURCHASE
+  /// Stock written off as Lost: refused goods a Delivery man did not bring back (Missing goods, ticket 18). Quantity is 0: the goods already left on-hand at the Sale, so the ledger records the loss without moving the count a second time.
+  LOST
+  /// Returned goods Store checked fit: given back to the Batch the order line was sold from (Returns, ticket 23). Raises on-hand.
+  RETURN
+  /// Unfit stock sent back to its Supplier (Supplier return, ticket 23). Quantity is 0: Unfit stock was never in on-hand, so the ledger records the Batch without moving the count.
+  SUPPLIER_RETURN
+}
+
+/// A quantity of one variant received together. `quantity` is what is left, a cache of its movements; it can never go below zero.
+model StockBatch {
+  id         String    @id @default(cuid())
+  variantId  String
+  code       String
+  /// Calendar date; null for stock without an expiry, which is taken after dated stock.
+  expiresAt  DateTime? @db.Date
+  unitCost   Decimal   @default(0) @db.Decimal(12, 2)
+  quantity   Int       @default(0)
+  supplierId String?
+  receivedAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  variant      ProductVariant  @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  supplier     Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  movements    StockMovement[]
+  adjustments  Adjustment[]
+  unfitItems   UnfitItem[]
+  purchaseLine PurchaseLine?
+  orderItems   OrderItem[]
+
+  @@index([variantId, expiresAt, receivedAt])
+}
+
+/// One signed change to one Batch. The ledger is append-only: a variant's on-hand total is the sum of its movements.
+model StockMovement {
+  /// Orders the ledger; a stock card's running balance follows it.
+  seq           Int               @unique @default(autoincrement())
+  id            String            @id @default(cuid())
+  variantId     String
+  batchId       String
+  kind          StockMovementKind
+  quantity      Int
+  referenceType String?
+  referenceId   String?
+  note          String?
+  actorId       String?
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  batch   StockBatch     @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  actor   User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([variantId, seq])
+  @@index([batchId])
+  @@index([referenceType, referenceId])
+}

@@ -1,0 +1,10 @@
+/// An old WooCommerce address whose slug changed, and the page that replaced it. Paths are stored normalised: decoded, lower-case, no trailing slash, no host.
+model Redirect {
+  id        String   @id @default(cuid())
+  fromPath  String   @unique
+  toPath    String
+  /// Where the row came from: `woocommerce` (loaded from the import report) or `manual`.
+  source    String   @default("woocommerce")
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}

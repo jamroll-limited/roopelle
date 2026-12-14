@@ -1,0 +1,31 @@
+enum OrderSource {
+  WEBSITE
+  PHONE
+  FACEBOOK
+}
+
+/// One change to an order: its status or an edit made at Confirm. Append-only; shown to staff only (the customer sees OrderStatusHistory).
+model OrderLog {
+  id        String   @id @default(cuid())
+  orderId   String
+  actorId   String?
+  /// What changed: status, quantity, discount, deliveryCharge, deliveryDate, print (a reprint of the invoice and label of a Packed order), advance (recorded, verified or rejected) or refund.
+  field     String
+  /// The order line a quantity change belongs to.
+  itemId    String?
+  fromValue String?
+  toValue   String?
+  note      String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+}
+
+/// Gapless sequences. A number is taken with one `INSERT ... ON CONFLICT DO UPDATE`, inside the caller's transaction, so a rollback gives the number back.
+model Counter {
+  key   String @id
+  value Int    @default(0)
+}

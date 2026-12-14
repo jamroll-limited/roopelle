@@ -109,7 +109,7 @@ export class CatalogService {
       this.db.product.aggregate({ where: noPrice, _min: { priceMin: true }, _max: { priceMin: true } }),
       this.db.productAttributeAssignment.groupBy({ by: ['valueId'], where: { product: noAttr, attribute: { isFilterable: true } }, _count: true }),
     ]);
-    const brands = await this.db.brand.findMany({ where: { id: { in: brandGroups.map((b) => b.brandId!) } }, select: { id: true, name: true, slug: true }, orderBy: { name: 'asc' } });
+    const brands = await this.db.brand.findMany({ where: { id: { in: brandGroups.map((b) => b.brandId!) }, isActive: true }, select: { id: true, name: true, slug: true }, orderBy: { name: 'asc' } });
     const vals = await this.db.productAttributeValue.findMany({ where: { id: { in: values.map((v) => v.valueId) } }, include: { attribute: true }, orderBy: [{ attribute: { sortOrder: 'asc' } }, { sortOrder: 'asc' }] });
     const attributes = new Map<string, Facets['attributes'][number]>();
     for (const v of vals) {
@@ -153,7 +153,7 @@ export class CatalogService {
       },
     });
     if (!p) return null;
-    const sold = await this.db.orderItem.aggregate({ where: { productId: p.id, order: { placedAt: { gte: new Date(Date.now() - 30 * 86_400_000) }, status: { notIn: ['CANCELLED', 'FAILED', 'REFUNDED', 'AWAITING_PAYMENT'] } } }, _sum: { quantity: true } });
+    const sold = await this.db.orderItem.aggregate({ where: { productId: p.id, order: { placedAt: { gte: new Date(Date.now() - 30 * 86_400_000) }, status: { notIn: ['CANCELLED', 'REJECTED'] }, NOT: { status: 'PENDING', paymentMethod: { not: 'cod' }, paymentStatus: { not: 'PAID' } } } }, _sum: { quantity: true } });
     const variation = new Map<string, ProductDetailDTO['variationAttributes'][number]>();
     for (const v of p.variants) for (const a of v.attributes) {
       const entry = variation.get(a.attribute.slug) ?? { slug: a.attribute.slug, name: a.attribute.name, type: a.attribute.type, values: [] };

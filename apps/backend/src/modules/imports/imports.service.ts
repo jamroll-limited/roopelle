@@ -8,7 +8,7 @@ import { QueueService } from '../../infra/queue.service.js';
 import { RedisService } from '../../infra/redis.service.js';
 import { StorageService } from '../../infra/storage.service.js';
 import { adminProductInclude, ProductsService } from '../admin/products.service.js';
-import { OrdersService } from '../orders/orders.service.js';
+import { StockService } from '../stock/stock.service.js';
 import { AggregateService } from '../catalog/aggregate.service.js';
 import { MigrationImagesService } from './migration-images.service.js';
 import { autoMap, categoryPaths, cleanPrice, group, imageUrls, parseFile, toRecord, validateRecords, type Issue, type Mapping, type Record_ } from './parse.js';
@@ -27,7 +27,7 @@ const yes = (s: string) => /^(1|yes|true|active|publish(ed)?|instock|in stock)$/
 @Injectable()
 export class ImportsService implements OnModuleInit {
   private readonly log = new Logger('Import');
-  constructor(private readonly db: PrismaService, private readonly queue: QueueService, private readonly storage: StorageService, private readonly products: ProductsService, private readonly orders: OrdersService, private readonly aggregates: AggregateService, private readonly redis: RedisService, private readonly images: MigrationImagesService) {}
+  constructor(private readonly db: PrismaService, private readonly queue: QueueService, private readonly storage: StorageService, private readonly products: ProductsService, private readonly stock: StockService, private readonly aggregates: AggregateService, private readonly redis: RedisService, private readonly images: MigrationImagesService) {}
 
   onModuleInit() {
     // attemptsStarted > 1 means BullMQ redelivered the job after its worker died.
@@ -281,7 +281,7 @@ export class ImportsService implements OnModuleInit {
       if (saved.length !== rows.length) throw new Error('The saved variations do not match the file');
       for (const [i, r] of rows.entries()) {
         const v = saved[i];
-        if (found && can('stock') && !fresh[i] && /^\d+$/.test(r.get('stock')) && v.inventory && v.inventory.quantity !== Number(r.get('stock'))) await this.orders.moveStock(tx, v.id, Number(r.get('stock')) - v.inventory.quantity, 'IMPORT', undefined, undefined, `Import ${jobId}`);
+        if (found && can('stock') && !fresh[i] && /^\d+$/.test(r.get('stock')) && v.inventory) await this.stock.importTo(tx, v.id, Number(r.get('stock')), jobId);
         if (p.type === 'VARIABLE') { if (fresh[i]) n.variationsCreated++; else n.variationsUpdated++; }
       }
       if (found) await this.aggregates.refreshProduct(id, tx);

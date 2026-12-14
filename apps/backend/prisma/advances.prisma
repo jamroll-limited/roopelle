@@ -1,0 +1,67 @@
+/**
+ * ===================================================== advances and refund records
+ * An Advance is money a Customer sent before delivery (bKash, Nagad, bank or cash), recorded by the order team and checked by Accounts. Only a VERIFIED
+ * Advance lowers the cash to collect (cashToCollect in src/modules/orders/packing.service.ts, the one place that decides it). A Refund record notes money
+ * Accounts gave back to a Customer outside the system; it lowers the order's net sale (netSale in src/modules/orders/advances.ts). Neither calls a payment
+ * gateway. Written only by AdvancesService (src/modules/orders/advances.service.ts); rows are never edited or deleted, and every change writes an Order log row.
+ */
+
+enum MoneyMethod {
+  BKASH
+  NAGAD
+  BANK
+  CASH
+}
+
+enum AdvanceStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+model Advance {
+  id            String        @id @default(cuid())
+  orderId       String
+  method        MoneyMethod
+  /// As typed by staff, trimmed.
+  transactionId String
+  /// `transactionId` trimmed and lower-cased; unique across all Advances, whatever their status or order, so one payment cannot be claimed twice.
+  txKey         String        @unique
+  /// Above zero (CHECK `Advance_amount_positive`, see the migration).
+  amount        Decimal       @db.Decimal(12, 2)
+  status        AdvanceStatus @default(PENDING)
+  createdById   String?
+  verifiedById  String?
+  verifiedAt    DateTime?     @db.Timestamptz(3)
+  rejectedById  String?
+  rejectedAt    DateTime?     @db.Timestamptz(3)
+  /// Required with REJECTED (CHECK `Advance_status_fields`, see the migration).
+  rejectReason  String?
+  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
+
+  order      Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  createdBy  User? @relation("AdvanceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  verifiedBy User? @relation("AdvanceVerifiedBy", fields: [verifiedById], references: [id], onDelete: SetNull)
+  rejectedBy User? @relation("AdvanceRejectedBy", fields: [rejectedById], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([status, createdAt])
+}
+
+/// Money given back to a Customer outside the system. `reference` is the transfer or voucher number.
+model Refund {
+  id          String      @id @default(cuid())
+  orderId     String
+  /// Above zero (CHECK `Refund_amount_positive`, see the migration).
+  amount      Decimal     @db.Decimal(12, 2)
+  method      MoneyMethod
+  reference   String
+  note        String?
+  createdById String?
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+
+  order     Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  createdBy User? @relation("RefundCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+}

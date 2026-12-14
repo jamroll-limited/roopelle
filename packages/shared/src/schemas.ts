@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { BD_PHONE_REGEX } from './bd';
-import { HOMEPAGE_SECTION_TYPES, ORDER_STATUSES, PRODUCT_COLLECTION_SOURCES, PRODUCT_SORTS } from './enums';
+import { BD_PHONE_REGEX, normalizeBdPhone } from './bd';
+import { BANNER_LINK_TYPES, BANNER_PLACEMENTS, CUSTOMER_TAGS, HOMEPAGE_SECTION_TYPES, MONEY_METHODS, ORDER_SOURCES, ORDER_STATUSES, PARTNER_KINDS, PRODUCT_COLLECTION_SOURCES, PRODUCT_SORTS, SUPPLIER_PAYMENT_METHODS } from './enums';
 
 /* ---------- primitives ---------- */
 const trimmed = (max = 255) => z.string().trim().max(max);
@@ -30,17 +30,25 @@ export const passwordSchema = z
 export const idSchema = z.string().min(1).max(64);
 
 /* ---------- auth ---------- */
+export const otpRequestSchema = z.object({ phone: phoneSchema, purpose: z.enum(['REGISTRATION', 'PASSWORD_RESET']) });
+export const otpCodeSchema = z.string().regex(/^\d{6}$/, 'Enter the six-digit SMS code');
+export const otpResetSchema = z.object({ phone: phoneSchema, code: otpCodeSchema, password: passwordSchema });
 export const registerSchema = z.object({
   name: trimmed(120).min(2),
-  email: emailSchema,
-  phone: phoneSchema.optional().or(z.literal('').transform(() => undefined)),
+  /** Optional: a Customer is identified by phone and may add an email later. */
+  email: emailSchema.optional(),
+  phone: phoneSchema,
+  code: otpCodeSchema,
   password: passwordSchema,
 });
-export const loginSchema = z.object({
-  email: emailSchema,
-  password: z.string().min(1).max(128),
-  remember: z.boolean().optional(),
-});
+export const loginSchema = z
+  .object({
+    email: emailSchema.optional(),
+    phone: phoneSchema.optional(),
+    password: z.string().min(1).max(128),
+    remember: z.boolean().optional(),
+  })
+  .refine((v) => v.email || v.phone, { message: 'Enter your email or mobile number', path: ['email'] });
 export const forgotPasswordSchema = z.object({ email: emailSchema });
 export const resetPasswordSchema = z.object({ token: z.string().min(20).max(200), password: passwordSchema });
 export const changePasswordSchema = z.object({ currentPassword: z.string().min(1).max(128), newPassword: passwordSchema });
@@ -48,6 +56,20 @@ export const updateProfileSchema = z.object({
   name: trimmed(120).min(2).optional(),
   phone: phoneSchema.optional(),
 });
+/** Staff edit of a Customer; at least one field. `smsOptOut` stops promotional SMS campaigns (order and sign-in SMS still go out). */
+export const customerUpdateSchema = z
+  .object({ status: z.enum(['ACTIVE', 'DISABLED']), name: trimmed(120).min(2), phone: phoneSchema, smsOptOut: z.boolean() })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, 'Nothing to change');
+
+/* ---------- SMS campaigns ---------- */
+const filterId = z.string().trim().max(64).optional();
+export const smsCampaignFilterSchema = z
+  .object({ tag: z.enum(CUSTOMER_TAGS).optional(), divisionId: filterId, districtId: filterId, policeStationId: filterId, lastOrderFrom: z.string().date().optional(), lastOrderTo: z.string().date().optional() })
+  .refine((f) => !f.lastOrderFrom || !f.lastOrderTo || f.lastOrderFrom <= f.lastOrderTo, 'Start date must not be after end date');
+export type SmsCampaignFilter = z.infer<typeof smsCampaignFilterSchema>;
+/** Preview and send take the same body, so the confirmed numbers are the ones that are sent. */
+export const smsCampaignSchema = z.object({ message: z.string().trim().min(1, 'Write the message').max(1000), filter: smsCampaignFilterSchema });
 
 /* ---------- address ---------- */
 export const addressSchema = z.object({
@@ -60,6 +82,8 @@ export const addressSchema = z.object({
   city: trimmed(120).optional(),
   district: trimmed(80).min(2),
   postcode: trimmed(12).optional(),
+  /** Optional on a saved address; checkout requires it (see checkoutSchema), so the delivery charge is the Police station's. */
+  policeStationId: idSchema.optional().nullable(),
   country: z.string().length(2).default('BD'),
   isDefaultShipping: z.boolean().optional(),
   isDefaultBilling: z.boolean().optional(),
@@ -99,7 +123,7 @@ export const searchSuggestQuerySchema = z.object({ q: trimmed(120).min(1), limit
 export const addCartItemSchema = z.object({ variantId: idSchema, quantity: z.number().int().min(1).max(99).default(1) });
 export const updateCartItemSchema = z.object({ quantity: z.number().int().min(0).max(99) });
 export const applyCouponSchema = z.object({ code: trimmed(50).min(2).transform((v) => v.toUpperCase()) });
-export const cartShippingSchema = z.object({ district: trimmed(80).optional(), shippingMethodId: idSchema.optional(), packagingOptionId: idSchema.optional() });
+export const cartShippingSchema = z.object({ district: trimmed(80).optional(), policeStationId: idSchema.optional(), packagingOptionId: idSchema.optional() });
 export const wishlistItemSchema = z.object({ productId: idSchema });
 
 /* ---------- checkout ---------- */
@@ -107,10 +131,9 @@ export const checkoutSchema = z
   .object({
     email: emailSchema.optional().nullable(),
     phone: phoneSchema,
-    shippingAddress: addressSchema.omit({ label: true, isDefaultBilling: true, isDefaultShipping: true }).extend({ area: trimmed(120).min(2, 'Choose your area') }),
+    shippingAddress: addressSchema.omit({ label: true, isDefaultBilling: true, isDefaultShipping: true }).extend({ area: trimmed(120).min(2, 'Choose your area'), policeStationId: z.string({ error: 'Choose your Police station' }).min(1, 'Choose your Police station').max(64) }),
     billingSameAsShipping: z.boolean().default(true),
     billingAddress: addressSchema.omit({ label: true, isDefaultBilling: true, isDefaultShipping: true }).optional(),
-    shippingMethodId: idSchema,
     packagingOptionId: idSchema.optional(),
     paymentMethod: z.enum(['cod', 'sslcommerz', 'stripe']),
     acceptTerms: z.literal(true, { error: 'Please agree to the terms to place your order' }),
@@ -160,6 +183,10 @@ export const variantInputSchema = z.object({
   saleStartsAt: z.coerce.date().optional().nullable(),
   saleEndsAt: z.coerce.date().optional().nullable(),
   costPrice: moneySchema.optional().nullable(),
+  /** Maximum retail price printed on the pack. Only the admin compares it with the sale price. */
+  mrp: moneySchema.optional().nullable(),
+  /** What the pack's barcode says, typed or scanned. Not unique: two variants may share one. Null clears it. */
+  barcode: trimmed(64).optional().nullable(),
   stockQuantity: z.number().int().min(0).max(1_000_000).default(0),
   trackInventory: z.boolean().default(true),
   allowBackorder: z.boolean().default(false),
@@ -219,6 +246,8 @@ export const variantPatchSchema = z.object({
   sku: skuSchema.nullish(),
   regularPrice: moneySchema.optional(),
   salePrice: moneySchema.nullish(),
+  mrp: moneySchema.nullish(),
+  barcode: trimmed(64).nullish(),
   isActive: z.boolean().optional(),
   imageId: idSchema.nullish(),
   /** Opening stock of a new variation. Saved stock changes through inventory adjustments. */
@@ -257,6 +286,7 @@ export const brandInputSchema = z.object({
   name: trimmed(120).min(1),
   slug: slugSchema.optional(),
   logoUrl: z.string().max(500).optional().nullable(),
+  country: trimmed(80).optional().nullable(),
   description: z.string().max(5000).optional().nullable(),
   isFeatured: z.boolean().default(false),
   isActive: z.boolean().default(true),
@@ -264,6 +294,103 @@ export const brandInputSchema = z.object({
   seoTitle: trimmed(200).optional().nullable(),
   seoDescription: trimmed(400).optional().nullable(),
 });
+/** A shop Roopelle buys stock from. The built-in "Opening stock" Supplier is never written through this. */
+export const supplierInputSchema = z.object({
+  name: trimmed(120).min(1),
+  ownerName: trimmed(120).optional().nullable(),
+  phone: phoneSchema.transform(normalizeBdPhone).optional().nullable(),
+  address: trimmed(500).optional().nullable(),
+  openingBalance: moneySchema.default('0'),
+  isActive: z.boolean().default(true),
+});
+export type SupplierInput = z.infer<typeof supplierInputSchema>;
+const dayText = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31').refine((v) => !Number.isNaN(Date.parse(v)), 'Not a real date');
+/** A Bangladesh calendar month, YYYY-MM. */
+export const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-12');
+const targetValue = moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero');
+const targetOrders = z.number().int('Use a whole number').min(1, 'Use 1 or more').max(1_000_000).nullish();
+/** Set or change a month Target: the month total and the whole list of per-Employee splits (the list replaces the old one). */
+export const targetSaveSchema = z.object({
+  salesValue: targetValue,
+  orderCount: targetOrders,
+  splits: z.array(z.object({ employeeId: idSchema, salesValue: targetValue, orderCount: targetOrders })).max(100).default([]),
+}).refine((d) => new Set(d.splits.map((s) => s.employeeId)).size === d.splits.length, { path: ['splits'], message: 'An Employee is listed twice' });
+export type TargetSaveInput = z.infer<typeof targetSaveSchema>;
+export const targetProgressQuerySchema = z.object({ month: monthSchema.optional() });
+/** One Supplier invoice: its lines each become a Batch. Paid-now is the part paid at the counter; the rest stays owed. */
+export const purchaseInputSchema = z.object({
+  supplierId: idSchema,
+  invoiceNo: trimmed(80).optional().nullable(),
+  purchasedAt: dayText,
+  note: trimmed(500).optional().nullable(),
+  paidNow: moneySchema.default('0'),
+  paymentMethod: z.enum(SUPPLIER_PAYMENT_METHODS).default('CASH'),
+  paymentReference: trimmed(120).optional().nullable(),
+  lines: z.array(z.object({
+    variantId: idSchema,
+    quantity: z.number().int().min(1).max(1_000_000),
+    unitCost: moneySchema,
+    batchCode: trimmed(60).min(1, 'Enter the batch number'),
+    expiresAt: dayText.optional().nullable(),
+  })).min(1, 'Add at least one line').max(200),
+  /** Purchase plan lines this invoice buys; saving the Purchase marks them done. */
+  planLineIds: z.array(idSchema).max(200).optional(),
+});
+export type PurchaseInput = z.infer<typeof purchaseInputSchema>;
+/** Money paid to a Supplier outside a Purchase. Paying more than the balance needs `confirmAdvance`; BANK and BKASH need a reference. */
+export const supplierPaymentInputSchema = z.object({
+  amount: moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero'),
+  method: z.enum(SUPPLIER_PAYMENT_METHODS),
+  reference: trimmed(120).optional().nullable(),
+  note: trimmed(500).optional().nullable(),
+  /** The calendar day it was paid (Bangladesh time); today when left out. */
+  paidAt: dayText.optional().nullable(),
+  confirmAdvance: z.boolean().default(false),
+}).refine((v) => v.method === 'CASH' || !!v.reference, { path: ['reference'], message: 'Enter the bank or bKash reference' });
+export type SupplierPaymentInput = z.infer<typeof supplierPaymentInputSchema>;
+/** A wrong payment is cancelled by a second row, never edited or deleted, so the reason is required. */
+export const supplierPaymentReversalSchema = z.object({ note: trimmed(500).min(1, 'Say why this payment is reversed') });
+/** Cash a Delivery man hands to the office. Paid off against his oldest unpaid orders first; whatever is left stays as his credit. */
+export const cashReceiptInputSchema = z.object({
+  amount: moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero'),
+  note: trimmed(500).optional().nullable(),
+});
+export type CashReceiptInput = z.infer<typeof cashReceiptInputSchema>;
+/** A wrong Cash receipt is cancelled by a second row, never edited or deleted, so the reason is required. */
+export const cashReceiptReversalSchema = z.object({ note: trimmed(500).min(1, 'Say why this cash receipt is reversed') });
+/** An Advance: money a Customer sent before delivery. The transaction ID is what stops one payment being claimed twice. */
+export const advanceInputSchema = z.object({
+  method: z.enum(MONEY_METHODS),
+  transactionId: trimmed(120).min(1, 'Enter the transaction ID'),
+  amount: moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero'),
+});
+export type AdvanceInput = z.infer<typeof advanceInputSchema>;
+/** Rejecting an Advance needs the reason, which goes to the Order log. */
+export const advanceRejectSchema = z.object({ reason: trimmed(500).min(1, 'Say why this Advance is rejected') });
+/** Money given back to a Customer outside the system. `reference` is the transfer or voucher number. */
+export const refundInputSchema = z.object({
+  amount: moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero'),
+  method: z.enum(MONEY_METHODS),
+  reference: trimmed(120).min(1, 'Enter the transfer or voucher reference'),
+  note: trimmed(500).optional().nullable(),
+});
+export type RefundInput = z.infer<typeof refundInputSchema>;
+/** A hand-added Purchase plan line: a variant, or free text for something not in the catalog. Lines for Product requests come from the requests themselves. */
+export const purchasePlanLineInputSchema = z.object({
+  variantId: idSchema.optional().nullable(),
+  label: trimmed(200).optional().nullable(),
+  quantity: z.number().int().min(1).max(1_000_000),
+  note: trimmed(500).optional().nullable(),
+}).refine((v) => v.variantId || v.label, { message: 'Choose a product or type a name', path: ['label'] });
+export type PurchasePlanLineInput = z.infer<typeof purchasePlanLineInputSchema>;
+/** Editing a line changes its quantity and note; a request or free-text line also gets the variant it will be bought as, so it can move into a Purchase. */
+export const purchasePlanLinePatchSchema = z.object({
+  quantity: z.number().int().min(1).max(1_000_000).optional(),
+  note: trimmed(500).optional().nullable(),
+  label: trimmed(200).optional().nullable(),
+  variantId: idSchema.optional(),
+});
+export type PurchasePlanLinePatch = z.infer<typeof purchasePlanLinePatchSchema>;
 export const attributeInputSchema = z.object({
   name: trimmed(80).min(1),
   slug: slugSchema.optional(),
@@ -272,15 +399,74 @@ export const attributeInputSchema = z.object({
   sortOrder: z.number().int().default(0),
   values: z.array(z.object({ id: idSchema.optional(), value: trimmed(80).min(1), slug: slugSchema.optional(), colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().nullable() })).default([]),
 });
-export const stockAdjustmentSchema = z.object({
-  variantId: idSchema,
-  mode: z.enum(['set', 'delta']),
-  quantity: z.number().int().min(-1_000_000).max(1_000_000),
-  note: trimmed(300).optional(),
-});
 
 /* ---------- admin: orders / promotions / shipping / content ---------- */
 export const orderStatusUpdateSchema = z.object({ status: z.enum(ORDER_STATUSES), note: trimmed(1000).optional(), notifyCustomer: z.boolean().default(true) });
+/** Confirm a Pending order, optionally changing line quantities, the discount, the delivery charge and the delivery date (YYYY-MM-DD) first. */
+export const orderConfirmSchema = z.object({ items: z.array(z.object({ itemId: idSchema, quantity: z.number().int().min(1).max(100_000) })).max(200).optional(), discount: moneySchema.optional(), deliveryCharge: moneySchema.optional(), deliveryDate: dayText.optional(), note: trimmed(1000).optional() });
+export const orderRejectSchema = z.object({ reason: trimmed(120).min(1), note: trimmed(1000).optional() });
+/** Cancel a Confirmed or Packed order with a reason from the `order.cancelReasons` setting. */
+export const orderCancelSchema = orderRejectSchema;
+export type OrderConfirmInput = z.infer<typeof orderConfirmSchema>;
+/** Open a Handover for one in-house Delivery partner and the day he takes the parcels out (YYYY-MM-DD). */
+export const handoverCreateSchema = z.object({ partnerId: idSchema, deliveryDate: dayText });
+/** One scan: the invoice number printed on the label barcode (a scanner types it, then Enter). */
+export const handoverScanSchema = z.object({ code: trimmed(40).min(1) });
+/** The Delivery man's answer: the parcels he did not receive are listed, every other parcel is accepted. */
+export const handoverAcceptSchema = z.object({ flagged: z.array(z.object({ orderId: idSchema, reason: trimmed(200).optional() })).max(500).default([]) });
+export type HandoverCreateInput = z.infer<typeof handoverCreateSchema>;
+/** What the Delivery man (or Store, for another order) reports for a Handed-over order: the outcome, the quantity the Customer kept per line, and the cash taken at the door. */
+export const deliveryOutcomeSchema = z.object({
+  outcome: z.enum(['DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED']),
+  /** Needed for Partial delivery only: every line of the order with the quantity kept (0 to the ordered quantity). Delivered and Returned ignore it. */
+  lines: z.array(z.object({ itemId: idSchema, keptQuantity: z.number().int().min(0).max(100_000) })).max(200).default([]),
+  cashCollected: z.union([z.string(), z.number()]).transform((v) => String(v).replace(/,/g, '').trim()).refine((v) => /^\d{1,10}(\.\d{1,2})?$/.test(v), 'Enter the cash collected, 0 or more, with at most 2 decimals'),
+  note: trimmed(500).optional(),
+});
+export type DeliveryOutcomeInput = z.infer<typeof deliveryOutcomeSchema>;
+/** A Manager changes an outcome that was already set: same fields, and the reason is required. */
+export const outcomeChangeSchema = deliveryOutcomeSchema.extend({ note: trimmed(500).min(3, 'Write the reason for the change') });
+/** Store records refused goods that were not brought back: one order line and how many units. */
+export const missingGoodsSchema = z.object({ orderItemId: idSchema, quantity: z.number().int().min(1).max(100_000), note: trimmed(500).optional() });
+export type MissingGoodsInput = z.infer<typeof missingGoodsSchema>;
+/** A Return received for an order: which lines came back and how many units of each, and why (one of the `returns.reasons` Setting, checked by the server). Store checks them afterwards. */
+export const returnIntakeSchema = z.object({
+  lines: z.array(z.object({ orderItemId: idSchema, quantity: z.number().int().min(1).max(100_000) })).min(1, 'Add at least one line').max(200),
+  reason: trimmed(80).min(1, 'Choose a reason'),
+  note: trimmed(500).optional(),
+});
+export type ReturnIntakeInput = z.infer<typeof returnIntakeSchema>;
+/**
+ * Store's check of a Return: every line of it, with how many units are fit to sell again and how many are Unfit (a reason for those, or `opened`: opened cosmetics
+ * are always Unfit). Units that are neither are missing and become Missing goods.
+ */
+export const returnCheckSchema = z.object({
+  lines: z.array(z.object({
+    lineId: idSchema,
+    fit: z.number().int().min(0).max(100_000),
+    unfit: z.number().int().min(0).max(100_000),
+    opened: z.boolean().default(false),
+    reason: trimmed(120).optional(),
+  })).min(1).max(200),
+});
+export type ReturnCheckInput = z.infer<typeof returnCheckSchema>;
+/** Write off Unfit stock: the reason is one of the Adjustment reasons in App settings. */
+export const unfitWriteOffSchema = z.object({ quantity: z.number().int().min(1).max(100_000), reason: trimmed(80).min(1, 'Choose a reason'), note: trimmed(500).min(1, 'Write a note') });
+export type UnfitWriteOffInput = z.infer<typeof unfitWriteOffSchema>;
+/** Send Unfit stock back to the Supplier that sold the Batch. */
+export const supplierReturnSchema = z.object({ quantity: z.number().int().min(1).max(100_000), note: trimmed(500).optional() });
+export type SupplierReturnInput = z.infer<typeof supplierReturnSchema>;
+/**
+ * An order taken by phone or Facebook. The phone identifies the Customer (created from `name` when unknown); the address is a Police station plus a street line.
+ * Without `deliveryCharge` the Police station's charge applies. `confirm` also runs Confirm, for staff who may.
+ */
+export const manualOrderSchema = z.object({
+  phone: phoneSchema, name: trimmed(120).min(2), policeStationId: idSchema, line1: trimmed(255).min(3),
+  items: z.array(z.object({ variantId: idSchema, quantity: z.number().int().min(1).max(1000) })).min(1, 'Add at least one item').max(100),
+  discount: moneySchema.default('0'), deliveryCharge: moneySchema.optional(),
+  source: z.enum(ORDER_SOURCES).exclude(['WEBSITE']), confirm: z.boolean().default(false),
+});
+export type ManualOrderInput = z.infer<typeof manualOrderSchema>;
 export const shipmentInputSchema = z.object({ carrier: trimmed(80).min(1), trackingNumber: trimmed(120).optional(), trackingUrl: z.url({ protocol: /^https?$/, error: 'Enter a link that starts with https://' }).max(500).optional(), notifyCustomer: z.boolean().default(true) });
 export const courierInputSchema = z.object({ carrier: trimmed(80), trackingNumber: trimmed(120).optional(), trackingUrl: z.union([z.literal(''), z.url({ protocol: /^https?$/, error: 'Enter a link that starts with https://' }).max(500)]).optional(), notifyCustomer: z.boolean().default(false) });
 export const packagingInputSchema = z.object({ name: trimmed(80).min(1), imageUrl: z.string().max(500).optional().nullable(), price: moneySchema.default('0'), freeOverAmount: moneySchema.optional().nullable(), features: z.array(trimmed(80).min(1)).max(6).default([]), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0) });
@@ -300,39 +486,88 @@ export const couponInputSchema = z.object({
   categoryIds: z.array(idSchema).default([]),
   isActive: z.boolean().default(true),
 }).refine((c) => c.type !== 'PERCENT' || Number(c.value) <= 100, { path: ['value'], message: 'Percent cannot exceed 100' });
-export const shippingZoneInputSchema = z.object({
+/** An automatic Discount: applies by itself once the items total reaches `minSubtotal`; `maxDiscount` caps a PERCENT one. */
+export const discountInputSchema = z.object({
   name: trimmed(80).min(1),
-  districts: z.array(trimmed(80)).default([]),
-  isFallback: z.boolean().default(false),
+  minSubtotal: moneySchema,
+  type: z.enum(['PERCENT', 'FIXED']),
+  value: moneySchema.refine((v) => Number(v) > 0, 'Enter an amount above 0'),
+  maxDiscount: moneySchema.optional().nullable(),
   isActive: z.boolean().default(true),
-  sortOrder: z.number().int().default(0),
-});
-export const shippingMethodInputSchema = z.object({
-  zoneId: idSchema,
+}).refine((d) => d.type !== 'PERCENT' || Number(d.value) <= 100, { path: ['value'], message: 'Percent cannot exceed 100' });
+export const zoneInputSchema = z.object({
   name: trimmed(80).min(1),
-  description: trimmed(200).optional().nullable(),
-  cost: moneySchema,
+  charge: moneySchema,
   freeOverAmount: moneySchema.optional().nullable(),
-  minOrderAmount: moneySchema.optional().nullable(),
-  codAllowed: z.boolean().default(true),
   estimatedDays: trimmed(40).optional().nullable(),
-  isActive: z.boolean().default(true),
-  sortOrder: z.number().int().default(0),
+  codAllowed: z.boolean().default(true),
+  isFallback: z.boolean().default(false),
+  /** The default Delivery partner for the Zone's Police stations; null clears it. */
+  deliveryPartnerId: idSchema.nullable().optional(),
 });
+export const stationInputSchema = z.object({ districtId: idSchema, name: trimmed(120).min(2), bnName: trimmed(120).optional().nullable() });
+const pathaoId = z.number().int().positive().nullable().optional();
+export const stationUpdateSchema = z.object({
+  name: trimmed(120).min(2).optional(),
+  bnName: trimmed(120).optional().nullable(),
+  isActive: z.boolean().optional(),
+  /** null clears the override so the Zone charge applies again. */
+  chargeOverride: moneySchema.nullable().optional(),
+  zoneId: idSchema.nullable().optional(),
+  /** Wins over the Zone's default Delivery partner; null clears the override. */
+  deliveryPartnerId: idSchema.nullable().optional(),
+  /** Pathao's city, zone and area, chosen from the lists fetched from Pathao. All three are sent together; null clears (a zone needs its city, an area its zone). */
+  pathaoCityId: pathaoId,
+  pathaoZoneId: pathaoId,
+  pathaoAreaId: pathaoId,
+}).superRefine((s, ctx) => {
+  const given = [s.pathaoCityId, s.pathaoZoneId, s.pathaoAreaId].filter((v) => v !== undefined).length;
+  if (given > 0 && given < 3) ctx.addIssue({ code: 'custom', path: ['pathaoCityId'], message: 'Send the Pathao city, zone and area together (null clears one)' });
+});
+const partnerFields = z.object({
+  kind: z.enum(PARTNER_KINDS),
+  name: trimmed(120).min(1),
+  phone: phoneSchema.transform(normalizeBdPhone).optional().nullable(),
+  employeeId: idSchema.optional().nullable(),
+  courierCode: trimmed(30).regex(/^[A-Za-z0-9_-]+$/, 'Letters, numbers, _ and - only').transform((v) => v.toUpperCase()).optional().nullable(),
+  isActive: z.boolean().default(true),
+});
+/** An in-house partner is an Employee with the Delivery man Role; a courier is not linked to one. */
+export const partnerInputSchema = partnerFields.superRefine((p, ctx) => {
+  if (p.kind === 'IN_HOUSE') {
+    if (!p.employeeId) ctx.addIssue({ code: 'custom', path: ['employeeId'], message: 'Choose the Delivery man Employee' });
+    if (p.courierCode) ctx.addIssue({ code: 'custom', path: ['courierCode'], message: 'Only a courier has a courier code' });
+  } else if (p.employeeId) ctx.addIssue({ code: 'custom', path: ['employeeId'], message: 'A courier is not linked to an Employee' });
+});
+/** Kind and Employee are fixed once a partner exists. */
+export const partnerUpdateSchema = partnerFields.omit({ kind: true, employeeId: true });
+/** A page of this store ("/sale"), never another site written as "//host". */
+export const BANNER_STORE_PATH = /^\/(?!\/)\S*$/;
+export const BANNER_WEB_URL = /^https?:\/\/[^\s/]+\S*$/i;
+export const zoneStationsSchema = z.object({ stationIds: z.array(idSchema).min(1).max(1000).optional(), districtId: idSchema.optional() })
+  .refine((d) => !!d.stationIds !== !!d.districtId, { path: ['stationIds'], message: 'Choose Police stations or one district' });
 export const bannerInputSchema = z.object({
   title: trimmed(200).optional().nullable(),
   subtitle: trimmed(400).optional().nullable(),
   eyebrow: trimmed(100).optional().nullable(),
   imageUrl: z.string().max(500).min(1),
   mobileImageUrl: z.string().max(500).optional().nullable(),
-  linkUrl: z.string().max(500).optional().nullable(),
+  linkType: z.enum(BANNER_LINK_TYPES).optional().nullable(),
+  linkValue: trimmed(500).optional().nullable(),
   ctaLabel: trimmed(60).optional().nullable(),
-  placement: z.enum(['HERO', 'OFFER', 'STRIP', 'PROMO', 'CATEGORY']),
+  placement: z.enum(BANNER_PLACEMENTS),
   position: z.number().int().default(0),
   isActive: z.boolean().default(true),
   startsAt: z.coerce.date().optional().nullable(),
   endsAt: z.coerce.date().optional().nullable(),
-});
+}).superRefine((b, ctx) => {
+  const bad = (message: string) => ctx.addIssue({ code: 'custom', path: ['linkValue'], message });
+  if (!b.linkType) return;
+  const v = b.linkValue ?? '';
+  if (!v) return bad('Choose where the banner goes');
+  if (b.linkType === 'OFFER_PAGE' && !BANNER_STORE_PATH.test(v)) bad('Use a page of this store, starting with /');
+  if (b.linkType === 'URL' && !BANNER_STORE_PATH.test(v) && !BANNER_WEB_URL.test(v)) bad('Use a web address starting with http:// or https://, or a page starting with /');
+}).transform((b) => ({ ...b, linkType: b.linkType ?? null, linkValue: b.linkType ? b.linkValue : null }));
 export const homepageSectionInputSchema = z.object({
   type: z.enum(HOMEPAGE_SECTION_TYPES),
   key: slugSchema.optional(),

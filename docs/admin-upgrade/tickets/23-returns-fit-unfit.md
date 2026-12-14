@@ -1,0 +1,26 @@
+# 23: Returns checked fit or Unfit, Unfit list, Write-off and Supplier return
+
+**What to build:** When refused goods come back (from a Delivery man or Pathao), Store checks each line as fit or Unfit. Fit goes back to its original Batch; Unfit moves to the Unfit list outside sellable stock; cosmetics a Customer opened are always Unfit. From the Unfit list a Manager either writes stock off through an approved Adjustment with a loss reason, or sends it back to its Supplier as a Supplier return that reduces the Supplier ledger. Returns after delivery are blocked unless the Late returns setting is on (off by default).
+
+**Blocked by:** 07, 17, 18, 19
+
+**Status:** done
+
+- [x] Checking a Return line fit posts a return movement to the line's original Batch and raises on-hand
+- [x] Checking a line Unfit adds it to the Unfit list and leaves sellable on-hand unchanged
+- [x] Quantities checked cannot exceed what was refused; missing quantities go to Missing goods (ticket 18)
+- [x] Write-off from the Unfit list creates an Adjustment that follows ticket 19's approval rules and records loss at Batch cost
+- [x] A Supplier return removes the quantity from the Unfit list and credits the Supplier ledger at Batch cost
+- [x] With Late returns off, a return on a Delivered order is refused; with it on, the same check flow applies
+
+## Comments
+
+- Two steps. Intake: `POST /admin/orders/:id/returns` (`return.create`: Manager, Order team, the Delivery man for orders he carried; another man's order is 404) records which lines and how many units arrived and moves no stock. Check: `POST /admin/returns/:id/check` (`return.check`: Store, Manager), once per Return, every line in one transaction (`ReturnsService.check`). A second check is 409; the OPEN to CHECKED flip comes first and takes the row lock.
+- Check per line: `fit` posts a `RETURN` movement per Batch on the Batch(es) the order took the units from (`StockService.restock`), so on-hand rises. `unfit` becomes `UnfitItem` rows per Batch, never in on-hand. The rest is missing and goes to Missing goods through `MissingGoodsService.recordIn`. Fit plus Unfit above what was received is 400; opened cosmetics (`opened`) are always Unfit and take the reason `Opened by Customer`. Units already recorded as Missing goods or returned earlier are skipped when picking the Batch, so a line never counts a unit twice.
+- Room per line: refused (`quantity - keptQuantity`) less Missing goods and earlier checked Returns. Where an outcome gave no kept quantity (Pathao, or a status moved by PATCH) the entered quantity sets it, so the check has a refused figure. A line with a Return waiting for its check takes no second one (partial unique index `ReturnLine_open_item`, 409 on a race).
+- Unfit list: `GET /admin/unfit` (`return.check`; cost only with `product.cost`). Write-off `POST /admin/unfit/:id/write-off` goes through `AdjustmentsService.create` with `unfitItemId`, so Store's waits for a Manager and a Manager's applies at once; the loss is quantity x Batch cost in the existing loss report. Units held by a pending write-off are not free for a second write-off or a Supplier return. Applying posts a quantity-0 `ADJUSTMENT` movement and lowers `UnfitItem.remaining`, because Unfit stock was never in on-hand.
+- Supplier return: `POST /admin/unfit/:id/supplier-return` (`return.check` and `supplier.edit`) writes a `SupplierReturn` (quantity x Batch unit cost) and a quantity-0 `SUPPLIER_RETURN` movement. The Supplier ledger shows it as a `RETURN` credit, and `totalReturned` is on the ledger, the payable report and the payable CSV (new Returned column). A Batch with no Supplier, or the built-in "Opening stock" one, is 400: write it off instead.
+- Late returns: `Setting` `returns.late`, off by default (migration inserts it, seed adds it for new databases), edited with the Late returns checkbox in App settings. Off: a Delivered order is 400 with a message pointing to the setting. On: the Return is flagged `late` and checked the same way; a late Return that comes back short raises the kept quantity instead of recording Missing goods, because the Customer still holds those units.
+- Admin UI: Returns page (`/returns`: Waiting for check / Checked tabs, search by order number, phone or customer name, the check form with fit, Unfit, opened and reason per line, missing shown live), Unfit page (`/unfit`: list with cost, Supplier and pending, Write-off and Supplier return dialogs), Record return card on the order page, Late returns checkbox in settings, "Customer return" and "Returned to Supplier" labels on the product stock card, and the Returned figure on the Supplier ledger. Browser checked at 1280 (check, Unfit list, both dialogs, ledger, order page, settings) and at 390 for the check form (no horizontal overflow).
+- Known limits: the Unfit list at 390 was not checked in a browser. Money given back to a Customer on a late Return is not handled here (ADR 0005: refunds are records only, ticket 24).
+- Tests: `apps/backend/test/returns.test.ts` (13 tests, one or more per checkbox, plus the ledger credit, the double check and the Delivery man access rules). The delivery-outcome, stock, adjustments, pathao, order-cancel-status, purchases, supplier-payments and suppliers tests still pass. Docs: api-documentation.md and database-architecture.md.

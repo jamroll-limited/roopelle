@@ -1,0 +1,28 @@
+/**
+ * ===================================================== expenses (ticket 28)
+ * Money the shop spends that is not stock: rent, salary, ads, packaging, fuel, utility. Entered by Accounts (and Managers, who may only add), edited and
+ * deleted by `expense.manage` while the Expense's date is in the open month (the current Bangladesh calendar month). Written only by ExpensesService.
+ */
+model Expense {
+  id          String   @id @default(cuid())
+  /// One of the `expense.categories` setting when it was saved; kept as text so editing the list never rewrites history.
+  category    String
+  /// Above zero (CHECK in the migration).
+  amount      Decimal  @db.Decimal(12, 2)
+  /// The Bangladesh calendar day the money was spent.
+  date        DateTime @db.Date
+  /// Free text (a person, a bank, bKash): not tied to an Employee, because rent and ads are paid to and by people who have no login.
+  paidBy      String
+  note        String?
+  /// Storage key of the optional receipt photo; served only to staff.
+  receiptKey  String?
+  createdById String?
+  updatedById String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  createdBy User? @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User? @relation("ExpenseUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([date])
+}

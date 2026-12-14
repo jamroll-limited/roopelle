@@ -1,0 +1,34 @@
+model SmsLog {
+  id            String   @id @default(cuid())
+  phone         String
+  purpose       String
+  message       String
+  result        String
+  gatewayResult String?
+  error         String?
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  /// Set for a message sent by an SMS campaign.
+  campaignId    String?
+  campaign      SmsCampaign? @relation(fields: [campaignId], references: [id])
+  /// Set for an order SMS (placed, rejected, confirmed, handed over, delivered): the order page lists these.
+  orderId       String?
+  order         Order?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([phone, createdAt])
+  @@index([purpose, result, createdAt])
+  @@index([campaignId])
+  @@index([orderId])
+}
+
+model OtpChallenge {
+  id        String    @id @default(cuid())
+  phone     String
+  purpose   String
+  codeHash  String
+  attempts  Int       @default(0)
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@unique([phone, purpose])
+}

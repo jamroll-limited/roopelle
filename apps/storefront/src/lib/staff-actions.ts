@@ -11,7 +11,7 @@ export async function refreshAfterStaffEdit(tags: string[]): Promise<void> {
   const cookie = (await headers()).get('cookie') ?? '';
   const me = (await fetch(`${API}/auth/me`, { headers: { cookie }, cache: 'no-store' }).then((r) => (r.ok ? r.json() : null), () => null)) as { user: { isStaff: boolean; permissions: string[] } | null } | null;
   const perms = me?.user?.isStaff ? me.user.permissions : [];
-  if (!perms.includes('product.write') && !perms.includes('settings.write')) throw new Error('Not allowed');
+  if (!perms.includes('product.edit') && !perms.includes('settings.edit')) throw new Error('Not allowed');
   // Anyone can call a server action, so the argument is checked like any request body.
   for (const t of Array.isArray(tags) ? tags : []) if (typeof t === 'string' && TAGS.has(t)) updateTag(t);
 }

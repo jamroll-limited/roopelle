@@ -1,0 +1,339 @@
+import { PERMISSIONS as P } from '@roopelle/shared';
+import { afterAll, describe, expect, it } from 'vitest';
+import { StockService } from '../src/modules/stock/stock.service.js';
+import { boot, checkoutAddress, productBody, uniq } from './helpers.js';
+import type { TestClient } from './helpers.js';
+
+const t = await boot(); const admin = await t.admin(); const stock = t.app.get(StockService);
+afterAll(async () => { await t.app.close(); });
+
+const make = async (o = {}, v = {}) => (await admin.post('/admin/products').send(productBody(o, v)).expect(201)).body;
+const vid = (p: { variants: { id: string }[] }) => p.variants[0].id;
+const day = (s: string) => new Date(`${s}T00:00:00Z`);
+const dhaka = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
+const onHand = async (variantId: string) => (await t.db.inventory.findUniqueOrThrow({ where: { variantId } })).quantity;
+const receive = (variantId: string, quantity: number, code: string, extra: { expiresAt?: Date; unitCost?: string } = {}) => t.db.$transaction((tx) => stock.receive(tx, { variantId, quantity, kind: 'IMPORT', code, ...extra }));
+/** Places a COD order for the given [variantId, quantity] lines. `as` is a signed-in customer client. */
+const place = async (lines: [string, number][], as: TestClient = t.client()) => {
+  for (const [variantId, quantity] of lines) await as.post('/cart/items').send({ variantId, quantity }).expect(201);
+  await as.put('/cart/shipping').send({ district: 'Dhaka' }).expect(200);
+  const r = await as.post('/checkout').send({ email: 'buyer@test.local', phone: '01712345678', shippingAddress: await checkoutAddress(t.db), paymentMethod: 'cod', acceptTerms: true }).expect(201);
+  return t.db.order.findUniqueOrThrow({ where: { number: Number(r.body.orderNumber.slice(3)) }, include: { items: true } });
+};
+const confirm = (id: string, body: object = {}) => admin.post(`/admin/orders/${id}/confirm`).send(body);
+const reject = (id: string, body: object) => admin.post(`/admin/orders/${id}/reject`).send(body);
+const logs = (orderId: string) => t.db.orderLog.findMany({ where: { orderId }, orderBy: { createdAt: 'asc' } });
+const password = 'Password123';
+const staff = async (permissions: string[]) => {
+  const role = (await admin.post('/admin/roles').send({ name: uniq('CUSTOM_').toUpperCase(), permissions }).expect(201)).body;
+  const email = `${uniq('conf')}@test.local`; await admin.post('/admin/staff').send({ name: 'Confirm Tester', email, password, roles: [role.name] }).expect(201);
+  const c = t.client(); await c.post('/auth/login').send({ email, password }).expect(200);
+  return { c, id: (await t.db.user.findUniqueOrThrow({ where: { email } })).id };
+};
+const adminId = async () => (await t.db.user.findUniqueOrThrow({ where: { email: 'admin@test.local' } })).id;
+
+describe('confirming an order', () => {
+  it('checkout takes no stock; Confirm takes it, assigns the invoice number and delivery date, and credits the confirmer', async () => {
+    const p = await make({}, { stockQuantity: 10 }); const v = vid(p);
+    const order = await place([[v, 3]]);
+    expect(order.status).toBe('PENDING');
+    expect(await onHand(v)).toBe(10);
+    expect(await t.db.stockMovement.count({ where: { referenceId: order.id } })).toBe(0);
+    expect(order.invoiceNumber).toBeNull();
+
+    const res = await confirm(order.id).expect(200);
+    expect(res.body).toMatchObject({ status: 'CONFIRMED', targetCreditId: await adminId() });
+    expect(res.body.invoiceNumber).toBeGreaterThan(0);
+    expect(res.body.deliveryDate.slice(0, 10)).toBe(dhaka(1));
+    expect(await onHand(v)).toBe(7);
+    const after = await t.db.order.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
+    expect(after.confirmedAt).not.toBeNull();
+    expect(after.items[0].batchId).not.toBeNull();
+    expect(after.items[0].unitCost).not.toBeNull();
+    expect((await logs(order.id)).map((l) => [l.field, l.fromValue, l.toValue, l.actorId])).toEqual(expect.arrayContaining([['status', 'PENDING', 'CONFIRMED', await adminId()], ['deliveryDate', null, dhaka(1), await adminId()]]));
+    expect(await t.db.orderStatusHistory.count({ where: { orderId: order.id, toStatus: 'CONFIRMED' } })).toBe(1);
+    expect((await t.db.auditLog.findFirst({ where: { action: 'order.confirm', entityId: order.id } }))).not.toBeNull();
+  });
+
+  it('numbers invoices one after another with no gaps, and keeps the number when stock is short', async () => {
+    const v = vid(await make({}, { stockQuantity: 5 }));
+    const [a, b, c] = [await place([[v, 1]]), await place([[v, 1]]), await place([[v, 5]])];
+    const na = (await confirm(a.id).expect(200)).body.invoiceNumber; const nb = (await confirm(b.id).expect(200)).body.invoiceNumber;
+    expect(nb).toBe(na + 1);
+    await confirm(c.id).expect(409);
+    const d = await place([[v, 1]]);
+    expect((await confirm(d.id).expect(200)).body.invoiceNumber).toBe(nb + 1);
+    expect((await t.db.order.findUniqueOrThrow({ where: { id: c.id } })).invoiceNumber).toBeNull();
+  });
+
+  it('refuses a short order, lists the short lines, and changes nothing', async () => {
+    const [p1, p2, p3] = [await make({ name: uniq('Short A ') }, { stockQuantity: 5 }), await make({ name: uniq('Short B ') }, { stockQuantity: 5 }), await make({ name: uniq('Fine C ') }, { stockQuantity: 5 })];
+    const order = await place([[vid(p1), 4], [vid(p2), 4], [vid(p3), 4]]);
+    // Someone else's order took stock in the meantime.
+    for (const p of [p1, p2]) await t.db.$transaction((tx) => stock.take(tx, { variantId: vid(p), quantity: 3, kind: 'SALE', referenceType: 'test', referenceId: 'other' }));
+    const res = await confirm(order.id).expect(409);
+    expect(res.body.errors).toHaveLength(2);
+    expect(res.body.errors.map((e: { message: string }) => e.message).join('|')).toContain(p1.name);
+    expect(res.body.errors.map((e: { message: string }) => e.message).join('|')).toContain(p2.name);
+    expect(res.body.errors.map((e: { message: string }) => e.message).join('|')).not.toContain(p3.name);
+    expect(res.body.errors.map((e: { message: string }) => e.message).join('|')).toMatch(/4 ordered, 2 in stock/);
+    expect(await onHand(vid(p3))).toBe(5);
+    expect((await t.db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('PENDING');
+    expect(await logs(order.id)).toHaveLength(0);
+  });
+
+  it('never sells the last unit twice when two confirms race, for two orders and for one order', async () => {
+    const v = vid(await make({}, { stockQuantity: 1 }));
+    const [a, b] = [await place([[v, 1]]), await place([[v, 1]])];
+    const rs = await Promise.all([confirm(a.id), confirm(b.id)]);
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await onHand(v)).toBe(0);
+
+    const w = vid(await make({}, { stockQuantity: 5 }));
+    const one = await place([[w, 2]]);
+    const twice = await Promise.all([confirm(one.id), confirm(one.id)]);
+    expect(twice.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(twice.filter((r) => r.status !== 200)[0].status).toBeGreaterThanOrEqual(400);
+    expect(await onHand(w)).toBe(3);
+    expect(await t.db.orderLog.count({ where: { orderId: one.id, field: 'status' } })).toBe(1);
+  });
+
+  it('takes first-expiry-first-out and copies the Batch and cost, averaging when a line spans Batches', async () => {
+    const v = vid(await make({}, { stockQuantity: 0 }));
+    const dated = await receive(v, 2, 'SOON', { expiresAt: day('2027-03-01'), unitCost: '10.00' });
+    const undated = await receive(v, 5, 'LATER', { unitCost: '20.00' });
+    const order = await place([[v, 4]]);
+    await confirm(order.id).expect(200);
+    const item = await t.db.orderItem.findFirstOrThrow({ where: { orderId: order.id } });
+    expect(item.batchId).toBe(dated.id);
+    expect(item.unitCost?.toFixed(2)).toBe('15.00');
+    expect((await t.db.stockBatch.findUniqueOrThrow({ where: { id: dated.id } })).quantity).toBe(0);
+    expect((await t.db.stockBatch.findUniqueOrThrow({ where: { id: undated.id } })).quantity).toBe(3);
+
+    const single = await place([[v, 2]]);
+    await confirm(single.id).expect(200);
+    const one = await t.db.orderItem.findFirstOrThrow({ where: { orderId: single.id } });
+    expect([one.batchId, one.unitCost?.toFixed(2)]).toEqual([undated.id, '20.00']);
+  });
+
+  it('applies quantity, discount, delivery charge and date edits, recalculates totals and logs each old and new value', async () => {
+    const v = vid(await make({}, { stockQuantity: 10 }));
+    const order = await place([[v, 2]]);
+    const unit = Number(order.items[0].unitPrice);
+    const res = await confirm(order.id, { items: [{ itemId: order.items[0].id, quantity: 3 }], discount: '100', deliveryCharge: '75', deliveryDate: dhaka(4), note: 'Customer called' }).expect(200);
+    const o = await t.db.order.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
+    expect(o.items[0].quantity).toBe(3);
+    expect(Number(o.items[0].lineTotal)).toBe(unit * 3);
+    expect(Number(o.subtotal)).toBe(unit * 3);
+    expect(o.discountTotal.toFixed(2)).toBe('100.00');
+    expect(o.shippingTotal.toFixed(2)).toBe('75.00');
+    expect(Number(o.grandTotal)).toBe(unit * 3 - 100 + 75 + Number(o.packagingTotal) + Number(o.taxTotal));
+    expect(res.body.deliveryDate.slice(0, 10)).toBe(dhaka(4));
+    expect(await onHand(v)).toBe(7);
+    const l = await logs(order.id);
+    const by = (f: string) => l.find((x) => x.field === f)!;
+    expect([by('quantity').fromValue, by('quantity').toValue, by('quantity').itemId]).toEqual(['2', '3', order.items[0].id]);
+    expect([by('discount').fromValue, by('discount').toValue]).toEqual([order.discountTotal.toFixed(2), '100.00']);
+    expect([by('deliveryCharge').fromValue, by('deliveryCharge').toValue]).toEqual([order.shippingTotal.toFixed(2), '75.00']);
+    expect(by('deliveryDate').toValue).toBe(dhaka(4));
+    expect(by('status').note).toBe('Customer called');
+    expect(l.every((x) => x.actorId === o.targetCreditId)).toBe(true);
+  });
+
+  it('refuses bad edits: a line from another order, a discount over the items, a past date', async () => {
+    const v = vid(await make({}, { stockQuantity: 10 }));
+    const [a, b] = [await place([[v, 1]]), await place([[v, 1]])];
+    await confirm(a.id, { items: [{ itemId: b.items[0].id, quantity: 1 }] }).expect(400);
+    await confirm(a.id, { discount: '999999' }).expect(400);
+    await confirm(a.id, { deliveryDate: dhaka(-3) }).expect(400);
+    await confirm(a.id, { deliveryDate: 'tomorrow' }).expect(400);
+    expect((await t.db.order.findUniqueOrThrow({ where: { id: a.id } })).status).toBe('PENDING');
+    expect(await onHand(v)).toBe(10);
+  });
+
+  it('credits the creator when the order was created by staff, else the confirmer', async () => {
+    const v = vid(await make({}, { stockQuantity: 10 }));
+    const creator = await staff([P.ORDER_VIEW]);
+    const made = await place([[v, 1]]);
+    await t.db.order.update({ where: { id: made.id }, data: { createdById: creator.id } });
+    expect((await confirm(made.id).expect(200)).body.targetCreditId).toBe(creator.id);
+    const self = await place([[v, 1]]);
+    expect((await confirm(self.id).expect(200)).body.targetCreditId).toBe(await adminId());
+  });
+
+  it('only a Pending order can be confirmed, and the generic status route cannot skip Confirm', async () => {
+    const v = vid(await make({}, { stockQuantity: 10 }));
+    const o = await place([[v, 1]]);
+    await admin.patch(`/admin/orders/${o.id}/status`).send({ status: 'DELIVERED' }).expect(400);
+    await admin.patch(`/admin/orders/${o.id}/status`).send({ status: 'PACKED' }).expect(400);
+    await confirm(o.id).expect(200);
+    await confirm(o.id).expect(400);
+    await reject(o.id, { reason: 'Out of stock' }).expect(400);
+    expect(await onHand(v)).toBe(9);
+    // The generic route still confirms, through the same routine.
+    const g = await place([[v, 1]]);
+    await admin.patch(`/admin/orders/${g.id}/status`).send({ status: 'CONFIRMED' }).expect(200);
+    const gg = await t.db.order.findUniqueOrThrow({ where: { id: g.id } });
+    expect(gg.invoiceNumber).not.toBeNull(); expect(gg.deliveryDate).not.toBeNull();
+    expect(await onHand(v)).toBe(8);
+  });
+
+  it('gives a cancelled confirmed order back to stock once, and a rejected Pending order moves nothing', async () => {
+    const v = vid(await make({}, { stockQuantity: 10 }));
+    const o = await place([[v, 4]]);
+    await confirm(o.id).expect(200);
+    expect(await onHand(v)).toBe(6);
+    const cancel = (id: string, c = admin) => c.post(`/admin/orders/${id}/cancel`).send({ reason: 'Out of stock' });
+    await cancel(o.id).expect(200);
+    expect(await onHand(v)).toBe(10);
+    await cancel(o.id).expect(400);
+    expect(await onHand(v)).toBe(10);
+
+    const p = await place([[v, 4]]);
+    await reject(p.id, { reason: 'Fake or duplicate order' }).expect(200);
+    expect(await onHand(v)).toBe(10);
+    expect(await t.db.stockMovement.count({ where: { referenceId: p.id } })).toBe(0);
+  });
+});
+
+describe('rejecting an order', () => {
+  it('records the reason from the setting, counts once against the customer, and logs it', async () => {
+    const v = vid(await make({}, { stockQuantity: 10 }));
+    const reasons = (await admin.get('/admin/orders/reject-reasons').expect(200)).body.reasons as string[];
+    expect(reasons).toEqual(expect.arrayContaining(['Customer unreachable', 'Out of stock']));
+
+    const buyer = t.client(); const email = `${uniq('rej')}@test.local`;
+    await t.register(buyer, { name: 'Reject Buyer', email, password });
+    const o = await place([[v, 1]], buyer);
+    const before = await t.db.user.findUniqueOrThrow({ where: { email } });
+    await reject(o.id, { reason: 'Not a real reason' }).expect(400);
+    await reject(o.id, {}).expect(400);
+    const res = await reject(o.id, { reason: reasons[0], note: 'Phone off twice' }).expect(200);
+    expect(res.body).toMatchObject({ status: 'REJECTED', rejectReason: reasons[0] });
+    const row = await t.db.order.findUniqueOrThrow({ where: { id: o.id } });
+    expect([row.status, row.rejectReason]).toEqual(['REJECTED', reasons[0]]);
+    expect(row.cancelledAt).not.toBeNull();
+    const after = await t.db.user.findUniqueOrThrow({ where: { email } });
+    expect(after.rejectedCount).toBe(before.rejectedCount + 1);
+    expect((await logs(o.id)).map((l) => [l.field, l.fromValue, l.toValue])).toEqual([['status', 'PENDING', 'REJECTED']]);
+    expect((await logs(o.id))[0].note).toContain('Phone off twice');
+    await reject(o.id, { reason: reasons[0] }).expect(400);
+    expect((await t.db.user.findUniqueOrThrow({ where: { email } })).rejectedCount).toBe(before.rejectedCount + 1);
+  });
+
+  it('follows the editable reason list', async () => {
+    const v = vid(await make({}, { stockQuantity: 10 }));
+    const was = (await admin.get('/admin/orders/reject-reasons').expect(200)).body.reasons;
+    await admin.put('/admin/settings/order.rejectReasons').send({ value: ['Only this one'] }).expect(200);
+    try {
+      const o = await place([[v, 1]]);
+      await reject(o.id, { reason: was[0] }).expect(400);
+      await reject(o.id, { reason: 'Only this one' }).expect(200);
+    } finally { await admin.put('/admin/settings/order.rejectReasons').send({ value: was }).expect(200); }
+  });
+});
+
+describe('orders placed before Confirm took stock (legacy Pending)', () => {
+  const legacy = async (variantId: string, quantity: number) => {
+    const o = await place([[variantId, quantity]]);
+    await t.db.$transaction((tx) => stock.take(tx, { variantId, quantity, kind: 'SALE', referenceType: 'order', referenceId: o.id }));
+    return o;
+  };
+  const held = async (orderId: string) => 0 - ((await t.db.stockMovement.aggregate({ where: { referenceType: 'order', referenceId: orderId, kind: { in: ['SALE', 'CANCEL'] } }, _sum: { quantity: true } }))._sum.quantity ?? 0);
+
+  it('confirming takes no second time: on-hand drops exactly once', async () => {
+    const v = vid(await make({}, { stockQuantity: 10 }));
+    const o = await legacy(v, 3);
+    expect(await onHand(v)).toBe(7);
+    await confirm(o.id).expect(200);
+    expect(await onHand(v)).toBe(7);
+    expect(await held(o.id)).toBe(3);
+    expect(await t.db.stockMovement.count({ where: { referenceId: o.id, kind: 'SALE' } })).toBe(1);
+    const item = await t.db.orderItem.findFirstOrThrow({ where: { orderId: o.id } });
+    expect(item.batchId).not.toBeNull();
+  });
+
+  it('counts the held stock when checking: confirms with nothing else on the shelf, takes only the extra, gives back the excess', async () => {
+    const v = vid(await make({}, { stockQuantity: 3 }));
+    const o = await legacy(v, 3);
+    expect(await onHand(v)).toBe(0);
+    await confirm(o.id).expect(200);
+    expect(await onHand(v)).toBe(0);
+
+    const w = vid(await make({}, { stockQuantity: 10 }));
+    const up = await legacy(w, 2);
+    await confirm(up.id, { items: [{ itemId: up.items[0].id, quantity: 5 }] }).expect(200);
+    expect([await onHand(w), await held(up.id)]).toEqual([5, 5]);
+
+    const down = await legacy(w, 4);
+    expect(await onHand(w)).toBe(1);
+    await confirm(down.id, { items: [{ itemId: down.items[0].id, quantity: 1 }] }).expect(200);
+    expect([await onHand(w), await held(down.id)]).toEqual([4, 1]);
+
+    const short = await legacy(w, 4);
+    await confirm(short.id, { items: [{ itemId: short.items[0].id, quantity: 20 }] }).expect(409);
+    expect(await held(short.id)).toBe(4);
+  });
+
+  it('rejecting gives the checkout stock back, and cancelling a never-confirmed new order does not invent stock', async () => {
+    const v = vid(await make({}, { stockQuantity: 10 }));
+    const o = await legacy(v, 3);
+    await reject(o.id, { reason: 'Customer unreachable' }).expect(200);
+    expect(await onHand(v)).toBe(10);
+    expect(await held(o.id)).toBe(0);
+    const fresh = await place([[v, 3]]);
+    await t.db.order.update({ where: { id: fresh.id }, data: { status: 'CONFIRMED', paymentStatus: 'PAID' } });
+    await admin.post(`/admin/orders/${fresh.id}/cancel`).send({ reason: 'Out of stock' }).expect(200);
+    expect(await onHand(v)).toBe(10);
+  });
+});
+
+describe('who may confirm and reject', () => {
+  it('needs the Confirm orders permission, on every route that can confirm or reject', async () => {
+    const v = vid(await make({}, { stockQuantity: 20 }));
+    const editor = await staff([P.ORDER_VIEW, P.ORDER_EDIT]); const confirmer = await staff([P.ORDER_VIEW, P.ORDER_CONFIRM]); const canceller = await staff([P.ORDER_VIEW, P.ORDER_CANCEL]);
+    const [a, b, c, d, e] = [await place([[v, 1]]), await place([[v, 1]]), await place([[v, 1]]), await place([[v, 1]]), await place([[v, 1]])];
+    await editor.c.post(`/admin/orders/${a.id}/confirm`).send({}).expect(403);
+    await editor.c.post(`/admin/orders/${a.id}/reject`).send({ reason: 'Out of stock' }).expect(403);
+    await editor.c.get('/admin/orders/reject-reasons').expect(403);
+    await editor.c.patch(`/admin/orders/${a.id}/status`).send({ status: 'CONFIRMED' }).expect(403);
+    await editor.c.post(`/admin/orders/${a.id}/cancel`).send({ reason: 'Out of stock' }).expect(403);
+    await editor.c.get('/admin/orders/cancel-reasons').expect(403);
+    const bulk = (await editor.c.post('/admin/orders/bulk').send({ ids: [a.id], status: 'CONFIRMED' }).expect(200)).body;
+    expect([bulk.updated, bulk.failed.length]).toEqual([0, 1]);
+    await t.client().post(`/admin/orders/${a.id}/confirm`).send({}).expect(401);
+    expect((await t.db.order.findUniqueOrThrow({ where: { id: a.id } })).status).toBe('PENDING');
+
+    await confirmer.c.post(`/admin/orders/${a.id}/confirm`).send({}).expect(200);
+    await confirmer.c.post(`/admin/orders/${b.id}/reject`).send({ reason: 'Out of stock' }).expect(200);
+    await confirmer.c.get('/admin/orders/reject-reasons').expect(200);
+    expect((await t.db.orderLog.findFirstOrThrow({ where: { orderId: a.id, field: 'status' } })).actorId).toBe(confirmer.id);
+    // Cancelling is its own permission: Edit orders alone is not enough, and the generic status route never cancels.
+    await editor.c.patch(`/admin/orders/${a.id}/status`).send({ status: 'CANCELLED' }).expect(400);
+    await canceller.c.get('/admin/orders/cancel-reasons').expect(200);
+    await canceller.c.post(`/admin/orders/${a.id}/cancel`).send({ reason: 'Out of stock' }).expect(200);
+    void c; void d; void e;
+  });
+});
+
+describe('what staff see on the order', () => {
+  it('returns the customer success record, the risky flag, the creator and the Order log with who did what', async () => {
+    const v = vid(await make({}, { stockQuantity: 10 }));
+    const buyer = t.client(); const email = `${uniq('card')}@test.local`;
+    await t.register(buyer, { name: 'Card Buyer', email, password });
+    const o = await place([[v, 1]], buyer);
+    let body = (await admin.get(`/admin/orders/${o.id}`).expect(200)).body;
+    expect(body.customer).toMatchObject({ successRate: null, risky: false, deliveredCount: 0, returnedCount: 0, rejectedCount: 0 });
+    expect(body.logs).toEqual([]);
+    await t.db.user.update({ where: { email }, data: { ordersCount: 5, deliveredCount: 1, returnedCount: 2, rejectedCount: 1, tag: 'RISKY' } });
+    await confirm(o.id, { discount: '10' }).expect(200);
+    body = (await admin.get(`/admin/orders/${o.id}`).expect(200)).body;
+    expect(body.customer).toMatchObject({ successRate: 33, risky: true, returnedCount: 2, rejectedCount: 1, tag: 'RISKY' });
+    expect(body.logs.map((l: { field: string }) => l.field)).toEqual(expect.arrayContaining(['discount', 'deliveryDate', 'status']));
+    expect(body.logs.every((l: { actor: { name: string } }) => l.actor.name.length > 0)).toBe(true);
+    expect(body).toMatchObject({ status: 'CONFIRMED', invoiceNumber: expect.any(Number), targetCredit: { id: await adminId() } });
+    // A guest order belongs to the customer with that phone, so staff see that record too.
+    const g = await place([[v, 1]]);
+    expect((await admin.get(`/admin/orders/${g.id}`).expect(200)).body.customer).toMatchObject({ id: expect.any(String), risky: false });
+  });
+});

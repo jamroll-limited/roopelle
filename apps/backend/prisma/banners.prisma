@@ -1,0 +1,8 @@
+/// What a banner opens. `Banner.linkValue` holds the id (PRODUCT, CATEGORY, BRAND), a storefront path (OFFER_PAGE) or a full or relative address (URL).
+enum BannerLinkType {
+  PRODUCT
+  CATEGORY
+  BRAND
+  OFFER_PAGE
+  URL
+}

@@ -32,6 +32,24 @@ const schema = z.object({
   SSLCOMMERZ_STORE_ID: z.string().optional(),
   SSLCOMMERZ_STORE_PASSWORD: z.string().optional(),
   SSLCOMMERZ_SANDBOX: bool.default(true),
+  SMS_DRIVER: z.enum(['memory', 'muthofun']).default(process.env.NODE_ENV === 'test' ? 'memory' : 'muthofun'),
+  /** Required for the Muthofun driver; gateway failures are recorded without sensitive response bodies. */
+  MUTHOFUN_API_KEY: opt,
+  MUTHOFUN_API_URL: z.string().default('https://sysadmin.muthobarta.com/api/v1/send-sms'),
+  /** Empty uses the account's default sender. Set only a sender Muthofun has assigned to the account. */
+  MUTHOFUN_SENDER_ID: opt,
+  /** fake keeps Pathao in memory for tests; http calls Pathao and needs the keys below. Nothing here has a default value that is a secret. */
+  PATHAO_DRIVER: z.enum(['fake', 'http']).default(process.env.NODE_ENV === 'test' ? 'fake' : 'http'),
+  /** https://api-hermes.pathao.com for production, https://courier-api-sandbox.pathao.com for the sandbox. */
+  PATHAO_BASE_URL: opt,
+  PATHAO_CLIENT_ID: opt,
+  PATHAO_CLIENT_SECRET: opt,
+  /** The merchant panel login e-mail and password (Pathao's password grant). */
+  PATHAO_USERNAME: opt,
+  PATHAO_PASSWORD: opt,
+  PATHAO_STORE_ID: z.string().optional().transform((v) => (v ? Number(v) : undefined)).pipe(z.number().int().positive().optional()),
+  /** The value typed into the panel's webhook form; compared with X-PATHAO-Signature. Unset = every webhook is refused. */
+  PATHAO_WEBHOOK_SECRET: opt,
   PUBLIC_API_URL: z.string().default('http://localhost:4000'),
   /** Shared with the storefront. When set, catalogue and content changes refresh storefront pages at once. */
   REVALIDATE_SECRET: z.string().min(16).optional().or(z.literal('').transform(() => undefined)),

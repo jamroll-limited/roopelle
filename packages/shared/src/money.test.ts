@@ -30,8 +30,12 @@ describe('money', () => {
 describe('order state machine', () => {
   it('allows only defined transitions', () => {
     expect(canTransition('PENDING', 'CONFIRMED')).toBe(true);
+    expect(canTransition('PENDING', 'REJECTED')).toBe(true);
+    expect(canTransition('PACKED', 'CANCELLED')).toBe(true);
+    expect(canTransition('HANDED_OVER', 'CANCELLED')).toBe(false);
+    expect(canTransition('PENDING', 'CANCELLED')).toBe(false);
     expect(canTransition('DELIVERED', 'PENDING')).toBe(false);
-    expect(canTransition('CANCELLED', 'PROCESSING')).toBe(false);
+    expect(canTransition('CANCELLED', 'CONFIRMED')).toBe(false);
   });
 });
 
@@ -51,8 +55,8 @@ describe('schemas', () => {
   it('validates BD checkout', () => {
     const order = {
       email: 'A@B.com', phone: '01712-345678',
-      shippingAddress: { fullName: 'Test User', phone: '+8801712345678', line1: 'House 1, Road 2', area: 'Mirpur', district: 'Dhaka' },
-      shippingMethodId: 'x', paymentMethod: 'cod', acceptTerms: true,
+      shippingAddress: { fullName: 'Test User', phone: '+8801712345678', line1: 'House 1, Road 2', area: 'Mirpur', district: 'Dhaka', policeStationId: 'station1' },
+      paymentMethod: 'cod', acceptTerms: true,
     };
     expect(checkoutSchema.parse(order).email).toBe('a@b.com');
     expect(checkoutSchema.safeParse({ ...order, email: undefined }).success).toBe(true);
@@ -61,6 +65,7 @@ describe('schemas', () => {
     fails({ acceptTerms: false });
     fails({ acceptTerms: undefined });
     fails({ shippingAddress: { ...order.shippingAddress, area: undefined } });
+    fails({ shippingAddress: { ...order.shippingAddress, policeStationId: undefined } });
     fails({ email: undefined, marketingConsent: true });
     fails({ paymentMethod: 'paystation' });
   });

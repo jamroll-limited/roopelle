@@ -1,0 +1,13 @@
+/**
+ * ===================================================== customers
+ * A Customer is a non-staff User identified by a unique normalised Bangladeshi mobile number (User.phoneKey).
+ * Counts live on the User and change only through CustomersService.record (src/modules/customers); the tag is derived
+ * from them and the thresholds in Setting (customers.*).
+ */
+
+enum CustomerTag {
+  NEW
+  REGULAR
+  LOYAL
+  RISKY
+}

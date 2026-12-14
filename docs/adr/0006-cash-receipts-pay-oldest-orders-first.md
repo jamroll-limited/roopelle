@@ -1,0 +1,3 @@
+# Cash receipts pay off a Delivery man's oldest orders first
+
+When Accounts receives cash from a Delivery man, they type the amount handed over, and it is not a ticked list of orders. The system settles his unpaid Delivered Orders oldest first, part-paying the last one, and every allocation is stored so each balance still links back to its Orders. We chose speed at the counter over exact per-order ticking: a busy Delivery man hands over one bundle of cash for dozens of orders, as on the reference panel. The cost is that a part-paid Order can only be explained by reading its allocations. A wrong receipt is reversed with a note and never edited.

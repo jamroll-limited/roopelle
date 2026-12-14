@@ -1,33 +1,44 @@
 'use client';
 import { PERMISSIONS as P } from '@roopelle/shared/enums';
 import type { SessionUserDTO } from '@roopelle/shared';
-import { Bell, ChevronDown, ExternalLink, LayoutDashboard, LifeBuoy, LogOut, Megaphone, Menu, Monitor, Package, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, ShoppingBag, UserRound, Users, X, type LucideIcon } from 'lucide-react';
+import { Bell, BarChart3, Boxes, ChevronDown, ClipboardList, ExternalLink, Handshake, Landmark, LayoutDashboard, LifeBuoy, LogOut, Megaphone, Menu, Monitor, Package, PanelLeftClose, PanelLeftOpen, PhoneCall, Plus, Search, Settings, UserCog, ShoppingBag, Truck, UserRound, Users, Wallet, X, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/client';
 import { Login } from './login';
 import { unsaved } from './ui';
 import { Logo, Mark } from './logo';
 
-export interface Overview { customers: { total: number; recent: number; top: { name: string; orders: number }[] | null }; products: { active: number; drafts: number }; categories: { total: number; inMenu: number }; brands: { total: number; featured: number }; payments: { method: string; revenue: string; orders: number }[] | null; rating: { average: number | null; count: number }; todo: { pendingOrders: number | null; lowStock: number | null; requests: number | null; reviews: number | null }; emailReady: boolean }
-const Ctx = createContext<{ user: SessionUserDTO; can: (p: string) => boolean; notify: (m: string) => void; overview: Overview | null; overviewError: string; reloadOverview: () => void } | null>(null);
+export interface Overview { customers: { total: number; recent: number; top: { name: string; orders: number }[] | null }; products: { active: number; drafts: number }; categories: { total: number; inMenu: number }; brands: { total: number; featured: number }; payments: { method: string; revenue: string; orders: number }[] | null; rating: { average: number | null; count: number }; todo: { lowStock: number | null; requests: number | null; reviews: number | null }; emailReady: boolean }
+const Ctx = createContext<{ user: SessionUserDTO; can: (p: string) => boolean; notify: (m: string) => void; overview: Overview | null; overviewError: string; reloadOverview: () => void; reloadRequests: () => void } | null>(null);
 export const useAdmin = () => { const c = useContext(Ctx); if (!c) throw new Error('Shell missing'); return c; };
-type NavLink = [label: string, href: string, permission: string];
+/** `hiddenWith`: an office Permission that replaces this link, so an Admin does not see a Delivery man's own page. `orWith`: a second Permission that also shows the link. */
+type NavLink = [label: string, href: string, permission: string, hiddenWith?: string, orWith?: string];
+const allows = (u: SessionUserDTO, l: NavLink) => (u.permissions.includes(l[2]) || (!!l[4] && u.permissions.includes(l[4]))) && !(l[3] && u.permissions.includes(l[3]));
 const NAV: [label: string, icon: LucideIcon, links: NavLink[]][] = [
   ['Dashboard', LayoutDashboard, [['Dashboard', '/', P.DASHBOARD_VIEW]]],
-  ['Orders', ShoppingBag, [['Orders', '/orders', P.ORDER_READ]]],
-  ['Products', Package, [['All products', '/products', P.PRODUCT_READ], ['Add product', '/products/new', P.PRODUCT_WRITE], ['Categories', '/categories', P.PRODUCT_READ], ['Brands', '/brands', P.PRODUCT_READ], ['Attributes', '/attributes', P.PRODUCT_READ], ['Low stock', '/low-stock', P.PRODUCT_READ], ['Product migration', '/product-migration', P.IMPORT_RUN]]],
-  ['Customers', Users, [['Customers', '/customers', P.CUSTOMER_READ]]],
+  ['Orders', ShoppingBag, [['Orders', '/orders', P.ORDER_VIEW], ['New order', '/orders/new', P.ORDER_CREATE], ['Packing list', '/packing', P.PACK_MANAGE], ['Handovers', '/handovers', P.HANDOVER_MANAGE], ['Pathao', '/pathao', P.HANDOVER_MANAGE]]],
+  ['Products', Package, [['All products', '/products', P.PRODUCT_VIEW], ['Add product', '/products/new', P.PRODUCT_EDIT], ['Categories', '/categories', P.PRODUCT_VIEW], ['Brands', '/brands', P.PRODUCT_VIEW], ['Suppliers', '/suppliers', P.PRODUCT_VIEW], ['Attributes', '/attributes', P.PRODUCT_VIEW], ['Low stock', '/low-stock', P.PRODUCT_VIEW], ['Product migration', '/product-migration', P.IMPORT_RUN]]],
+  ['Purchases', ClipboardList, [['Purchases', '/purchases', P.PURCHASE_VIEW], ['New purchase', '/purchases/new', P.PURCHASE_MANAGE], ['Purchase plan', '/purchase-plan', P.PURCHASE_VIEW], ['Purchase reports', '/purchase-reports', P.REPORT_VIEW]]],
+  ['Accounts', Landmark, [['Advances to verify', '/advances', P.ADVANCE_VERIFY], ['Cash receipt', '/cash-receipt', P.LEDGER_RECEIVE], ['Receivable report', '/receivable-report', P.LEDGER_VIEW], ['Payable report', '/payable-report', P.LEDGER_VIEW], ['Pathao payouts', '/pathao-payouts', P.LEDGER_VIEW], ['Unpaid by Pathao', '/pathao-unpaid', P.LEDGER_VIEW], ['Expenses', '/expenses', P.EXPENSE_CREATE], ['Expense report', '/expense-report', P.REPORT_VIEW], ['Net profit', '/net-profit', P.REPORT_VIEW]]],
+  ['Stock', Boxes, [['Adjustments', '/adjustments', P.ADJUSTMENT_CREATE], ['Waiting for approval', '/adjustments/pending', P.ADJUSTMENT_APPROVE], ['Adjustment report', '/adjustments/report', P.REPORT_VIEW], ['Returns', '/returns', P.RETURN_CHECK], ['Unfit stock', '/unfit', P.RETURN_CHECK]]],
+  ['Reports', BarChart3, [['Area-wise', '/reports/area', P.REPORT_AREA, undefined, P.REPORT_VIEW], ['Monthly summary', '/reports/summary', P.REPORT_VIEW], ['Targets', '/targets', P.TARGET_MANAGE]]],
+  ['Customers', Users, [['Customers', '/customers', P.CUSTOMER_VIEW]]],
+  ['Drop customers', PhoneCall, [['Drop batches', '/drop-batches', P.DROP_ASSIGN], ['My calls', '/my-calls', P.DROP_CALL]]],
   ['Support', LifeBuoy, [['Requests', '/requests', P.REQUEST_MANAGE], ['Reviews', '/reviews', P.REQUEST_MANAGE]]],
-  ['Marketing', Megaphone, [['Coupons', '/coupons', P.PROMOTION_WRITE], ['Promotions', '/promotions', P.PROMOTION_WRITE]]],
-  ['Website setup', Monitor, [['Homepage', '/homepage', P.CONTENT_WRITE], ['Banners', '/banners', P.CONTENT_WRITE], ['Pages', '/pages', P.CONTENT_WRITE]]],
-  ['Setup', Settings, [['Store', '/settings', P.SETTINGS_WRITE], ['Shipping', '/shipping', P.SETTINGS_WRITE], ['Packaging', '/packaging', P.SETTINGS_WRITE], ['Staff', '/staff', P.STAFF_MANAGE], ['Audit log', '/audit', P.AUDIT_VIEW]]],
+  ['Marketing', Megaphone, [['Coupons', '/coupons', P.PROMOTION_EDIT], ['Discounts', '/discounts', P.PROMOTION_EDIT], ['Promotions', '/promotions', P.PROMOTION_EDIT], ['SMS campaigns', '/sms-campaigns', P.SMS_CAMPAIGN]]],
+  ['Website setup', Monitor, [['Homepage', '/homepage', P.CONTENT_EDIT], ['Banners', '/banners', P.BANNER_MANAGE], ['Pages', '/pages', P.CONTENT_EDIT]]],
+  ['Setup', Settings, [['Store', '/settings', P.SETTINGS_EDIT], ['Locations', '/locations', P.LOCATION_MANAGE], ['Delivery partners', '/delivery-partners', P.PARTNER_MANAGE], ['Packaging', '/packaging', P.SETTINGS_EDIT], ['SMS log', '/sms-log', P.SMS_VIEW]]],
+  ['Team', UserCog, [['Employees', '/staff', P.EMPLOYEE_MANAGE], ['Roles', '/roles', P.EMPLOYEE_MANAGE], ['Audit log', '/audit', P.AUDIT_VIEW]]],
+  ['My handovers', Handshake, [['My handovers', '/my-handovers', P.HANDOVER_ACCEPT, P.HANDOVER_MANAGE]]],
+  ['My orders', Truck, [['My orders', '/my-orders', P.DELIVERY_OWN, P.DELIVERY_VIEW]]],
+  ['My ledger', Wallet, [['My ledger', '/my-ledger', P.LEDGER_OWN, P.LEDGER_VIEW]]],
 ];
-const QUICK: NavLink[] = [['Dashboard', '/', P.DASHBOARD_VIEW], ['Orders', '/orders', P.ORDER_READ], ['Products', '/products', P.PRODUCT_READ], ['Homepage settings', '/homepage', P.CONTENT_WRITE]];
-const ADD: NavLink[] = [['Product', '/products/new', P.PRODUCT_WRITE], ['Coupon', '/coupons?new', P.PROMOTION_WRITE], ['Promotion', '/promotions?new', P.PROMOTION_WRITE], ['Banner', '/banners?new', P.CONTENT_WRITE], ['Page', '/pages?new', P.CONTENT_WRITE]];
+const QUICK: NavLink[] = [['Dashboard', '/', P.DASHBOARD_VIEW], ['Orders', '/orders', P.ORDER_VIEW], ['Products', '/products', P.PRODUCT_VIEW], ['Homepage settings', '/homepage', P.CONTENT_EDIT]];
+const ADD: NavLink[] = [['Product', '/products/new', P.PRODUCT_EDIT], ['Coupon', '/coupons?new', P.PROMOTION_EDIT], ['Promotion', '/promotions?new', P.PROMOTION_EDIT], ['Banner', '/banners?new', P.BANNER_MANAGE], ['Page', '/pages?new', P.CONTENT_EDIT]];
 const STORE = process.env.NEXT_PUBLIC_STOREFRONT_URL ?? 'http://localhost:3000';
-const isOn = (path: string, h: string) => (h === '/' ? path === '/' : path === h || (path.startsWith(`${h}/`) && !(h === '/products' && path === '/products/new')));
+const isOn = (path: string, h: string) => (h === '/' ? path === '/' : path === h || (path.startsWith(`${h}/`) && !(['/products', '/purchases', '/orders'].includes(h) && path === `${h}/new`) && !(h === '/adjustments' && path !== '/adjustments/new')));
 export const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((x) => x[0]?.toUpperCase() ?? '').join('') || '?';
 export const Avatar = ({ name, className = 'size-10' }: { name: string; className?: string }) => <span aria-hidden data-avatar className={`grid shrink-0 place-items-center rounded-full bg-soft text-sm font-semibold text-brand-dark ${className}`}>{initials(name)}</span>;
 
@@ -46,27 +57,36 @@ function Expired({ open, onSignedIn }: { open: boolean; onSignedIn: () => Promis
   return <dialog ref={ref} data-chrome aria-label="Sign in again" onKeyDown={(e) => { if (e.key === 'Escape') e.preventDefault(); }} onCancel={(e) => e.preventDefault()} onClose={() => { if (open) ref.current?.showModal(); }} className="m-0 h-dvh max-h-none w-screen max-w-none bg-white p-0 text-body">{open && <Login expired onSignedIn={onSignedIn} />}</dialog>;
 }
 export function Shell({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<SessionUserDTO | null | undefined>(undefined); const [open, setOpen] = useState(false); const [slim, setSlim] = useState(false); const [msg, setMsg] = useState(''); const [down, setDown] = useState(false); const [groups, setGroups] = useState<Record<string, boolean>>({}); const [find, setFind] = useState(''); const [overview, setOverview] = useState<Overview | null>(null); const [overviewError, setOverviewError] = useState(''); const [expired, setExpired] = useState(false); const menuBtn = useRef<HTMLButtonElement>(null); const closeBtn = useRef<HTMLButtonElement>(null); const asked = useRef(0); const signedIn = useRef(false); const path = usePathname();
+  const [user, setUser] = useState<SessionUserDTO | null | undefined>(undefined); const [open, setOpen] = useState(false); const [slim, setSlim] = useState(false); const [msg, setMsg] = useState(''); const [down, setDown] = useState(false); const [groups, setGroups] = useState<Record<string, boolean>>({}); const [find, setFind] = useState(''); const [overview, setOverview] = useState<Overview | null>(null); const [overviewError, setOverviewError] = useState(''); const [expired, setExpired] = useState(false); const menuBtn = useRef<HTMLButtonElement>(null); const closeBtn = useRef<HTMLButtonElement>(null); const asked = useRef(0); const signedIn = useRef(false); const path = usePathname(); const router = useRouter();
   const load = useCallback(() => api<{ user: SessionUserDTO | null }>('/auth/me').then((r) => { setUser(r.user); setDown(false); }, () => setDown(true)), []);
   useEffect(() => { signedIn.current = !!user; }, [user]);
   const staff = !!user?.isStaff; const mayView = staff && user.permissions.includes(P.DASHBOARD_VIEW);
+  // Someone without the dashboard (a Delivery man) is sent from "/" to the first page the menu offers them.
+  const landing = user && staff && !mayView ? NAV.flatMap(([, , links]) => links).find((l) => allows(user, l)) : undefined;
   const reloadOverview = useCallback(() => { if (!mayView) return; asked.current = Date.now(); api<Overview>('/admin/overview').then((o) => { setOverview(o); setOverviewError(''); }, (e: Error) => setOverviewError(e.message)); }, [mayView]);
+  const mayRequests = staff && user.permissions.includes(P.REQUEST_MANAGE); const [wanted, setWanted] = useState<number | null>(null);
+  // The bell keeps its last count if a refresh fails; the next navigation or status change tries again.
+  const reloadRequests = useCallback(() => { if (mayRequests) api<{ count: number }>('/admin/requests/products/new-count').then((r) => setWanted(r.count), () => undefined); }, [mayRequests]);
+  useEffect(reloadRequests, [path, reloadRequests]);
+  useEffect(() => { if (path === '/' && landing) router.replace(landing[1]); }, [path, landing, router]);
   useEffect(() => { load(); const out = () => { if (signedIn.current) setExpired(true); }; window.addEventListener('admin:signed-out', out); return () => window.removeEventListener('admin:signed-out', out); }, [load]);
   useEffect(() => { setOpen(false); if (path === '/' || Date.now() - asked.current > 20_000) reloadOverview(); }, [path, reloadOverview]);
   useEffect(() => { if (!open) return; closeBtn.current?.focus(); const back = menuBtn.current; const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); }; const wide = window.matchMedia('(min-width: 64rem)'); const grow = () => wide.matches && setOpen(false); document.addEventListener('keydown', esc); wide.addEventListener('change', grow); return () => { document.removeEventListener('keydown', esc); wide.removeEventListener('change', grow); back?.focus(); }; }, [open]);
   useEffect(() => { try { setSlim(localStorage.getItem('admin:slim') === '1'); } catch { /* private window */ } }, []);
   useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(''), 5000); return () => clearTimeout(t); }, [msg]);
-  const ctx = useMemo(() => (user ? { user, can: (p: string) => user.permissions.includes(p), notify: setMsg, overview, overviewError, reloadOverview } : null), [user, overview, overviewError, reloadOverview]);
+  const ctx = useMemo(() => (user ? { user, can: (p: string) => user.permissions.includes(p), notify: setMsg, overview, overviewError, reloadOverview, reloadRequests } : null), [user, overview, overviewError, reloadOverview, reloadRequests]);
   if (down) return <main className="grid min-h-dvh place-content-center gap-4 text-center"><h1>The admin can’t reach the store API</h1><button type="button" className="btn" onClick={load}>Try again</button></main>;
   if (user === undefined) return <div aria-busy className="min-h-dvh" />;
-  if (!staff || !user) return <Login notStaff={user?.email} onSignedIn={load} />;
+  if (!staff || !user) return <Login notStaff={user?.email ?? user?.name} onSignedIn={load} />;
   // Signing in again after the session ends keeps the open page, so nothing typed is lost. Another person starts fresh.
-  const signedInAgain = async () => { const r = await api<{ user: SessionUserDTO | null }>('/auth/me'); if (r.user?.id !== user.id) { window.location.assign('/'); return; } setUser(r.user); setExpired(false); reloadOverview(); window.dispatchEvent(new Event('admin:signed-in')); };
-  const may = (l: NavLink) => user.permissions.includes(l[2]); const logout = () => { if (!unsaved.ask()) return; api('/auth/logout', 'POST').then(() => { signedIn.current = false; unsaved.on = false; asked.current = 0; setOverview(null); setUser(null); setExpired(false); }, (e: Error) => setMsg(e.message)); };
+  const signedInAgain = async () => { const r = await api<{ user: SessionUserDTO | null }>('/auth/me'); if (r.user?.id !== user.id) { window.location.assign('/'); return; } setUser(r.user); setExpired(false); reloadOverview(); reloadRequests(); window.dispatchEvent(new Event('admin:signed-in')); };
+  const may = (l: NavLink) => allows(user, l); const logout = () => { if (!unsaved.ask()) return; api('/auth/logout', 'POST').then(() => { signedIn.current = false; unsaved.on = false; asked.current = 0; setOverview(null); setUser(null); setExpired(false); }, (e: Error) => setMsg(e.message)); };
   const slimmer = (v: boolean) => { setSlim(v); if (v) setFind(''); try { localStorage.setItem('admin:slim', v ? '1' : '0'); } catch { /* private window */ } };
   const term = find.trim().toLowerCase(); const nav = NAV.map(([g, icon, links]) => [g, icon, links.filter((l) => may(l) && (!term || l[0].toLowerCase().includes(term) || g.toLowerCase().includes(term)))] as const).filter(([, , l]) => l.length);
-  const todo = overview?.todo; const alerts = ([['orders awaiting confirmation', todo?.pendingOrders, '/orders?status=PENDING'], ['products low in stock', todo?.lowStock, '/low-stock'], ['new requests', todo?.requests, '/requests'], ['reviews to approve', todo?.reviews, '/reviews']] as const).filter((a) => a[1]); const add = ADD.filter(may); const role = user.roles.map((r) => r.toLowerCase().replace(/_/g, ' ')).join(', ');
+  const todo = overview?.todo; const alerts = ([['products low in stock', todo?.lowStock, '/low-stock'], ['reviews to approve', todo?.reviews, '/reviews']] as const).filter((a) => a[1]); const add = ADD.filter(may); const role = user.roles.map((r) => r.toLowerCase().replace(/_/g, ' ')).join(', ');
   const hide = slim ? 'lg:hidden' : '';
+  // A Delivery man sees only his three pages, so the account page (a fourth) is left out of his menu.
+  const ownPagesOnly = (() => { const pages = NAV.flatMap(([, , links]) => links).filter(may); return pages.length > 0 && pages.every((l) => l[3]); })();
   return (
     <Ctx value={ctx}><Expired open={expired} onSignedIn={signedInAgain} /><a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:z-[60] focus:bg-white focus:p-3">Skip to main content</a>
       <div data-layout className={`lg:grid lg:min-h-dvh lg:transition-[grid-template-columns] lg:duration-300 ${slim ? 'lg:grid-cols-[84px_minmax(0,1fr)]' : 'lg:grid-cols-[256px_minmax(0,1fr)]'}`}>
@@ -88,11 +108,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <nav aria-label="Quick links" className="hidden items-center gap-1 xl:flex">{QUICK.filter(may).map(([t, h]) => <Link key={h} href={h} aria-current={isOn(path, h) ? 'page' : undefined} className={`flex min-h-9 items-center rounded-full px-4 font-semibold transition-colors ${isOn(path, h) ? 'bg-brand text-white' : 'text-ink hover:bg-tint hover:text-brand'}`}>{t}</Link>)}</nav>
             {add.length > 0 && <Pop left className="flex min-h-9 items-center gap-2 rounded-full bg-soft px-4 font-semibold text-brand-dark transition-colors hover:bg-[#f6dbe3]" button={<><span className="max-sm:sr-only">Add new</span><Plus size={16} aria-hidden /></>}>{add.map(([t, h]) => <Link key={h} href={h} className={item}>{t}</Link>)}</Pop>}
             <div className="ml-auto flex items-center gap-2 sm:gap-3">
-              <Pop label={`Notifications, ${alerts.length} ${alerts.length === 1 ? 'topic' : 'topics'}`} className="icon-btn relative" button={<><Bell size={18} aria-hidden />{alerts.length > 0 && <span aria-hidden className="absolute top-1.5 right-2 size-2.5 rounded-full border-2 border-white bg-brand" />}</>}><p className="px-3 py-2 font-semibold text-ink">Needs attention</p>{alerts.length ? alerts.map(([t, n, h]) => <Link key={h} href={h} className={item}><span className="grid min-w-8 place-items-center rounded-full bg-soft px-2 py-0.5 text-sm font-semibold text-brand-dark tabular-nums">{n}</span>{t}</Link>) : <p className="px-3 pb-2">You’re all caught up.</p>}</Pop>
-              <Pop className="flex items-center gap-2.5 rounded-full p-1 pr-2 transition-colors hover:bg-tint" button={<><span className="sr-only">Account menu, </span><span className="hidden text-right leading-tight md:block"><span className="block max-w-40 truncate font-semibold text-ink">{user.name}</span><span className="block max-w-40 truncate text-xs">{role}</span></span><Avatar name={user.name} className="size-9" /></>}><p className="border-b border-line px-3 pt-1 pb-3 text-sm break-words"><b className="text-ink">{user.name}</b><br />{user.email}<br />{role}</p><Link href="/account" className={`${item} mt-1`}><UserRound size={17} aria-hidden />Your account</Link><button type="button" onClick={logout} className={`${item} w-full`}><LogOut size={17} aria-hidden />Sign out</button></Pop>
+              {mayRequests && <Link href="/requests" aria-label={wanted === null ? 'Product requests' : `New product requests: ${wanted}`} title="New product requests" className="icon-btn relative"><Bell size={18} aria-hidden />{!!wanted && <span aria-hidden className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full border-2 border-white bg-brand px-1 text-[11px] leading-none font-semibold text-white tabular-nums">{wanted > 99 ? '99+' : wanted}</span>}</Link>}
+              <Pop label={`Notifications, ${alerts.length} ${alerts.length === 1 ? 'topic' : 'topics'}`} className="icon-btn relative" button={<><ClipboardList size={18} aria-hidden />{alerts.length > 0 && <span aria-hidden className="absolute top-1.5 right-2 size-2.5 rounded-full border-2 border-white bg-brand" />}</>}><p className="px-3 py-2 font-semibold text-ink">Needs attention</p>{alerts.length ? alerts.map(([t, n, h]) => <Link key={h} href={h} className={item}><span className="grid min-w-8 place-items-center rounded-full bg-soft px-2 py-0.5 text-sm font-semibold text-brand-dark tabular-nums">{n}</span>{t}</Link>) : <p className="px-3 pb-2">You’re all caught up.</p>}</Pop>
+              <Pop className="flex items-center gap-2.5 rounded-full p-1 pr-2 transition-colors hover:bg-tint" button={<><span className="sr-only">Account menu, </span><span className="hidden text-right leading-tight md:block"><span className="block max-w-40 truncate font-semibold text-ink">{user.name}</span><span className="block max-w-40 truncate text-xs">{role}</span></span><Avatar name={user.name} className="size-9" /></>}><p className="border-b border-line px-3 pt-1 pb-3 text-sm break-words"><b className="text-ink">{user.name}</b><br />{user.email}<br />{role}</p>{!ownPagesOnly && <Link href="/account" className={`${item} mt-1`}><UserRound size={17} aria-hidden />Your account</Link>}<button type="button" onClick={logout} className={`${item} w-full`}><LogOut size={17} aria-hidden />Sign out</button></Pop>
             </div>
           </header>
-          <main id="main" tabIndex={-1} className="min-w-0 outline-none"><div key={path} className="animate-rise">{children}</div></main>
+          <main id="main" tabIndex={-1} className="min-w-0 outline-none"><div key={path} className="animate-rise">{path === '/' && landing ? null : children}</div></main>
         </div>
       </div>
       <div data-chrome role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4">{msg && <p className="animate-pop rounded-full bg-night px-6 py-3 text-white shadow-xl">{msg}</p>}</div></Ctx>

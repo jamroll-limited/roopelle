@@ -88,11 +88,14 @@ async function load(keepMenu: boolean) {
       const p = await db.product.create({ data: { name, slug, status: 'ACTIVE', brandId: brand.get(b)!, shortDescription: tagline, description: '<p>Sample product from the homepage design.</p>', salesCount: sales, publishedAt: new Date(Date.now() - i * 60_000),
         categories: { create: [{ categoryId: cat.get(c)!, isPrimary: true }] }, tags: { create: [{ tagId: tag.id }] },
         images: { create: pics.map((x, n) => ({ url: x.url, alt: name, width: x.width, height: x.height, position: n })) },
-        variants: { create: [{ sku, isDefault: true, regularPrice: '1650', salePrice: sale, inventory: { create: { quantity: 25, stockStatus: 'IN_STOCK' } } }] } } });
+        variants: { create: [{ sku, isDefault: true, regularPrice: '1650', salePrice: sale, inventory: { create: { quantity: 25, stockStatus: 'IN_STOCK' } } }] } }, include: { variants: { select: { id: true } } } });
+      // Stock lives in Batches: the sample stock is an opening Batch with its OPENING movement.
+      const batch = await db.stockBatch.create({ data: { variantId: p.variants[0].id, code: 'OPENING', quantity: 25, supplierId: 'supplier_opening_stock' } });
+      await db.stockMovement.create({ data: { variantId: batch.variantId, batchId: batch.id, kind: 'OPENING', quantity: 25, note: 'Sample stock' } });
       s.products.push(p.id); await aggregates.refreshProduct(p.id);
     }
     /* banners */
-    const banner = async (f: string, title: string, placement: 'HERO' | 'OFFER' | 'STRIP' | 'PROMO', position: number, linkUrl: string | null = '/shop') => { const b = await db.banner.create({ data: { title, imageUrl: (await image(f)).url, linkUrl, placement, position } }); s.banners.push(b.id); return b.id; };
+    const banner = async (f: string, title: string, placement: 'HERO' | 'OFFER' | 'STRIP' | 'PROMO', position: number, link: string | null = '/shop') => { const b = await db.banner.create({ data: { title, imageUrl: (await image(f)).url, linkType: link ? 'URL' : null, linkValue: link, placement, position } }); s.banners.push(b.id); return b.id; };
     const hero = [await banner('hero/hero-1-sale.webp', 'Up to 60% off', 'HERO', 0), await banner('hero/hero-2-serums.webp', 'Serums', 'HERO', 1), await banner('hero/hero-3-model.webp', 'Skincare', 'HERO', 2)];
     const offers = [await banner('offers/offer-cerave.webp', 'Discount on selected CeraVe products', 'OFFER', 0, '/brand/cerave'), await banner('offers/offer-jewellery.webp', 'Save up to 30% or more on all jewellery', 'OFFER', 1, keepMenu ? '/shop' : '/product-category/accessories'), await banner('offers/offer-lux.webp', 'Lux body wash offer', 'OFFER', 2), await banner('offers/offer-free-delivery.webp', 'Free delivery', 'OFFER', 3), await banner('offers/strip-caudalie.webp', 'Up to 50% discount on Caudalie', 'STRIP', 4)];
     const promos = [await banner('banners/promo-combo-offer.webp', 'Combo offer', 'PROMO', 0), await banner('banners/promo-hottest-products.webp', 'Hottest products', 'PROMO', 1, '/shop?sort=popularity')];

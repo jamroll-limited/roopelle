@@ -1,0 +1,142 @@
+/**
+ * ===================================================== Pathao Consignments
+ * Pathao's own city > zone > area lists (fetched by a background job, never in a request), one Consignment per booked Order,
+ * and the webhook events already applied. Every Pathao call goes through the adapter in src/modules/pathao/adapter.ts.
+ */
+
+/// A Pathao city. `id` is Pathao's city_id.
+model PathaoCity {
+  id    Int          @id
+  name  String
+  zones PathaoZone[]
+}
+
+/// A Pathao zone. `id` is Pathao's zone_id.
+model PathaoZone {
+  id     Int          @id
+  cityId Int
+  name   String
+  city   PathaoCity   @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  areas  PathaoArea[]
+
+  @@index([cityId])
+}
+
+/// A Pathao area. `id` is Pathao's area_id.
+model PathaoArea {
+  id                    Int        @id
+  zoneId                Int
+  name                  String
+  homeDeliveryAvailable Boolean    @default(true)
+  pickupAvailable       Boolean    @default(true)
+  zone                  PathaoZone @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+
+  @@index([zoneId])
+}
+
+/// STARTED is written before the booking call (Pathao has no idempotency key); a booking that timed out stays TIMED_OUT until staff have checked the Pathao panel.
+enum ConsignmentState {
+  STARTED
+  BOOKED
+  FAILED
+  TIMED_OUT
+}
+
+/// Pathao's booking for one Order. Created as STARTED just before the call, so a crash or timeout never loses the fact that a booking may exist.
+model Consignment {
+  id              String           @id @default(cuid())
+  orderId         String           @unique
+  state           ConsignmentState @default(STARTED)
+  /// Pathao's consignment_id (14 characters); null until Pathao answered.
+  consignmentId   String?          @unique
+  trackingUrl     String?
+  /// Pathao's latest status, as the event slug (order.picked) or the short-info status slug (Pending); text only, our Order status is the Order.
+  pathaoStatus    String?
+  /// The reason of the last failed booking, shown to staff.
+  failureReason   String?
+  /// A failure, hold, pickup problem or timed-out booking staff must look at; cleared by staff.
+  needsStaffCheck Boolean          @default(false)
+  staffCheckNote  String?
+  deliveryFee     Decimal?         @db.Decimal(12, 2)
+  /// Pathao's whole fee on the newest event (delivery charge plus COD fee); `deliveryFee` is the delivery-charge part.
+  totalFee        Decimal?         @db.Decimal(12, 2)
+  /// Cash Pathao reports collecting (delivered and partial delivery events).
+  collectedAmount Decimal?         @db.Decimal(12, 2)
+  /// The cash we asked Pathao to collect at booking.
+  amountToCollect Decimal          @default(0) @db.Decimal(12, 2)
+  /// Pathao's updated_at of the newest event applied (Pathao sends Bangladesh local time; stored as the instant). Older events are ignored.
+  lastEventAt     DateTime?        @db.Timestamptz(3)
+  /// When Pathao delivered it (the delivered / partial delivery event's time); the Unpaid by Pathao report counts days from here.
+  deliveredAt     DateTime?        @db.Timestamptz(3)
+  invoiceId       String?
+  bookedAt        DateTime?        @db.Timestamptz(3)
+  bookedById      String?
+  startedAt       DateTime         @default(now()) @db.Timestamptz(3)
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @db.Timestamptz(3)
+  order           Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  bookedBy        User?            @relation("ConsignmentBookedBy", fields: [bookedById], references: [id], onDelete: SetNull)
+
+  @@index([state, needsStaffCheck])
+}
+
+/// A webhook event already applied, so Pathao posting it again changes nothing. `updatedAt` is Pathao's own text, not parsed.
+model PathaoWebhookEvent {
+  id            String   @id @default(cuid())
+  consignmentId String
+  event         String
+  updatedAt     String
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([consignmentId, event, updatedAt])
+}
+
+enum PathaoPayoutSource {
+  WEBHOOK
+  FILE
+}
+
+/// One consignment Pathao has paid out on, posted to the Partner ledger once (CASH_COLLECTED, DELIVERY_CHARGE, COD_FEE, PATHAO_PAYOUT entries, all on the Order).
+/// The unique pair is what stops a webhook and a payout file (or two files) from posting the same consignment twice.
+model PathaoPayoutLine {
+  id             String             @id @default(cuid())
+  invoiceId      String
+  /// Pathao's consignment_id, as on `Consignment.consignmentId`.
+  consignmentId  String
+  orderId        String
+  source         PathaoPayoutSource
+  collected      Decimal            @db.Decimal(12, 2)
+  deliveryCharge Decimal            @db.Decimal(12, 2)
+  codFee         Decimal            @db.Decimal(12, 2)
+  payout         Decimal            @db.Decimal(12, 2)
+  createdById    String?
+  createdAt      DateTime           @default(now()) @db.Timestamptz(3)
+  order          Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  createdBy      User?              @relation("PathaoPayoutLineCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([invoiceId, consignmentId])
+  @@index([consignmentId])
+  @@index([orderId])
+}
+
+/// Something in a payout (webhook or file row) that was NOT posted and needs a person: no matching consignment, a difference from what was already posted,
+/// bad numbers, a missing amount. `key` makes the same problem one row however often it is seen; it is closed by a person or when the row posts.
+model PathaoPayoutIssue {
+  id            String             @id @default(cuid())
+  key           String             @unique
+  code          String
+  invoiceId     String?
+  consignmentId String?
+  source        PathaoPayoutSource
+  reason        String
+  /// The file row as read, for the person to look at.
+  row           Json?
+  resolvedAt    DateTime?          @db.Timestamptz(3)
+  resolvedById  String?
+  resolveNote   String?
+  createdAt     DateTime           @default(now()) @db.Timestamptz(3)
+  resolvedBy    User?              @relation("PathaoPayoutIssueResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([resolvedAt, createdAt])
+  @@index([consignmentId])
+}

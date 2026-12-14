@@ -5,7 +5,9 @@ import { PrismaService } from '../../infra/prisma.service.js';
 import { RedisService } from '../../infra/redis.service.js';
 import { cardInclude, toCard, VISIBLE } from '../catalog/catalog.service.js';
 
-const scheduled = (now: Date) => ({ isActive: true, AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] });
+export const scheduled = (now: Date) => ({ isActive: true, AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] });
+/** What the storefront may see of a banner: never the click count, and the link is followed through /banners/:id/go. */
+export const PUBLIC_BANNER = { id: true, title: true, subtitle: true, eyebrow: true, imageUrl: true, mobileImageUrl: true, ctaLabel: true, placement: true, position: true, linkType: true } as const;
 
 @Injectable()
 export class ContentService {
@@ -29,7 +31,7 @@ export class ContentService {
     }
     if (type === 'BRAND_CAROUSEL') return { brands: await this.db.brand.findMany({ where: { isActive: true, ...(c.brandIds?.length ? { id: { in: c.brandIds } } : { isFeatured: true }) }, orderBy: { sortOrder: 'asc' }, take: 24, select: { id: true, name: true, slug: true, logoUrl: true } }) };
     if (['HERO', 'BANNER_GRID', 'PROMO_BANNER'].includes(type)) {
-      return { banners: c.bannerIds?.length ? await this.db.banner.findMany({ where: { ...scheduled(new Date()), id: { in: c.bannerIds } }, orderBy: { position: 'asc' } }) : [] };
+      return { banners: c.bannerIds?.length ? await this.db.banner.findMany({ where: { ...scheduled(new Date()), id: { in: c.bannerIds } }, orderBy: { position: 'asc' }, select: PUBLIC_BANNER }) : [] };
     }
     return {};
   }
@@ -57,7 +59,7 @@ export class ContentService {
       return [...new Set(ids)].map((id) => rows.get(id)).filter((r) => !!r).slice(0, limit).map((r) => toCard(r!));
     }
     if (c.source === 'trending') {
-      const top = await this.db.orderItem.groupBy({ by: ['productId'], where: { productId: { not: null }, order: { placedAt: { gte: new Date(Date.now() - 14 * 86_400_000) }, status: { notIn: ['CANCELLED', 'FAILED'] } } }, _sum: { quantity: true }, orderBy: { _sum: { quantity: 'desc' } }, take: limit });
+      const top = await this.db.orderItem.groupBy({ by: ['productId'], where: { productId: { not: null }, order: { placedAt: { gte: new Date(Date.now() - 14 * 86_400_000) }, status: { notIn: ['CANCELLED', 'REJECTED'] } } }, _sum: { quantity: true }, orderBy: { _sum: { quantity: 'desc' } }, take: limit });
       if (!top.length) return [];
       const ids = top.map((t) => t.productId!);
       const rows = await this.db.product.findMany({ where: { AND: [VISIBLE, { id: { in: ids } }] }, include: cardInclude });
@@ -69,8 +71,8 @@ export class ContentService {
 
   /** What customers are told about delivery: the same zones and charges the checkout uses. */
   async delivery(): Promise<DeliveryInfoDTO[]> {
-    const zones = await this.db.shippingZone.findMany({ where: { isActive: true, methods: { some: { isActive: true } } }, orderBy: { sortOrder: 'asc' }, include: { methods: { where: { isActive: true }, orderBy: [{ cost: 'asc' }, { sortOrder: 'asc' }], take: 1 } } });
-    return zones.map(({ name, methods: [m] }) => ({ name, cost: m.cost.toFixed(2), freeOver: m.freeOverAmount?.toFixed(2) ?? null, estimatedDays: m.estimatedDays, codAllowed: m.codAllowed }));
+    const zones = await this.db.zone.findMany({ orderBy: [{ isFallback: 'asc' }, { createdAt: 'asc' }, { name: 'asc' }] });
+    return zones.map((z) => ({ name: z.name, cost: z.charge.toFixed(2), freeOver: z.freeOverAmount?.toFixed(2) ?? null, estimatedDays: z.estimatedDays, codAllowed: z.codAllowed }));
   }
   async page(slug: string) {
     const p = await this.redis.cached(['content'], `page:${slug}`, 600, () => this.db.page.findFirst({ where: { slug, isPublished: true } }));

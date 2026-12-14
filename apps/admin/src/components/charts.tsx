@@ -36,14 +36,3 @@ export function SalesChart({ points, range }: { points: SalesPoint[]; range: 'ye
     {hasBefore && <p className="mt-1 flex flex-wrap gap-4 text-sm"><span className="flex items-center gap-2"><i className="size-2.5 rounded-full bg-c1" />{range === 'year' ? 'This year' : 'Last 30 days'}</span><span className="flex items-center gap-2"><i className="size-2.5 rounded-full bg-[#a8989e]" />{was}</span></p>}
     <details className="mt-2 text-sm"><summary className="w-fit underline">Show as table</summary><div className="mt-2 max-h-72 overflow-y-auto"><Table heads={[range === 'year' ? 'Month' : 'Day', 'Sales', 'Orders', was]} empty="">{points.map((p) => <tr key={p.date}><td>{name(p, true)}</td><td>{p.future ? '—' : formatBDT(p.revenue)}</td><td>{p.future ? '—' : p.orders}</td><td>{formatBDT(p.previous)}</td></tr>)}</Table></div></details></figure>;
 }
-
-export interface Slice { key: string; name: string; value: number; color: string; href?: string }
-/** Ring of parts. Colours keep a fixed order in which every neighbour stays distinguishable; the list beside it carries names and numbers. */
-export function Donut({ slices, total, caption }: { slices: Slice[]; total: number; caption: string }) {
-  const [on, setOn] = useState<string | null>(null); const R = 78, W = 30, C = 2 * Math.PI * R; let from = 0; const shown = slices.find((s) => s.key === on);
-  return <svg viewBox="0 0 200 200" className="mx-auto w-full max-w-60" role="img" aria-label={`${caption}: ${total}. ${slices.map((s) => `${s.name} ${s.value}`).join(', ')}.`}>
-    <circle cx="100" cy="100" r={R} fill="none" stroke="var(--color-page)" strokeWidth={W} />
-    <g transform="rotate(-90 100 100)">{total > 0 && slices.filter((s) => s.value > 0).map((s) => { const len = (s.value / total) * C; const gap = s.value === total ? 0 : 3; const el = <circle key={s.key} cx="100" cy="100" r={R} fill="none" stroke={s.color} strokeWidth={on === s.key ? W + 6 : W} strokeDasharray={`${Math.max(1, len - gap)} ${C}`} strokeDashoffset={-from} className="transition-[stroke-width,opacity] duration-200" opacity={on && on !== s.key ? 0.35 : 1} onPointerEnter={() => setOn(s.key)} onPointerLeave={() => setOn(null)} />; from += len; return el; })}</g>
-    <text x="100" y="100" textAnchor="middle" fontSize="30" fontWeight="600" fill="var(--color-ink)">{shown ? shown.value : total}</text><text x="100" y="120" textAnchor="middle" fontSize="12" fill="var(--color-body)">{shown ? shown.name : caption}</text>
-  </svg>;
-}

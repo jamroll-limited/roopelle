@@ -1,0 +1,33 @@
+/**
+ * ===================================================== SMS campaigns
+ * A promotional SMS to the Customers a filter selects. Sending runs in queued chunks (QueueService); every message is an
+ * SmsLog row with this campaign's id. Customers with User.smsOptOut are skipped and counted.
+ */
+
+enum SmsCampaignStatus {
+  SENDING
+  COMPLETED
+}
+
+model SmsCampaign {
+  id            String            @id @default(cuid())
+  message       String
+  /// The filter as sent: { tag?, divisionId?, districtId?, policeStationId?, lastOrderFrom?, lastOrderTo? }
+  filter        Json
+  status        SmsCampaignStatus @default(SENDING)
+  /// Customers the filter selected when the campaign was sent (opted-out ones included).
+  totalCount    Int
+  sentCount     Int               @default(0)
+  failedCount   Int               @default(0)
+  skippedCount  Int               @default(0)
+  /// SMS parts per message and the per-part price in force at send time.
+  parts         Int
+  pricePerPart  Decimal           @db.Decimal(12, 2)
+  createdById   String
+  createdBy     User              @relation(fields: [createdById], references: [id])
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+  finishedAt    DateTime?         @db.Timestamptz(3)
+  logs          SmsLog[]
+
+  @@index([createdAt])
+}

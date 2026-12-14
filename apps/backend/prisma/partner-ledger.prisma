@@ -1,0 +1,87 @@
+/**
+ * ===================================================== partner ledger
+ * What a Delivery partner owes Roopelle, as an append-only list of signed entries: positive = he owes more (cash he collected, Missing goods at sale
+ * price), negative = he owes less (cash he handed to the office). The balance is always SUM(amount); it is never stored. Rows are never edited or
+ * deleted: a wrong Payment or a changed outcome is cancelled by an opposite entry. Written only by src/modules/delivery/partner-ledger.ts.
+ * CASH_COLLECTED / REVERSAL(orderId) come from the delivery outcome (OrdersService.recordOutcomeIn / changeOutcomeIn), MISSING_GOODS from MissingGoodsService,
+ * PAYMENT / REVERSAL(paymentId) from a Cash receipt. CASH_COLLECTED / DELIVERY_CHARGE / COD_FEE / PATHAO_PAYOUT for a Pathao consignment come from a Pathao
+ * payout (PathaoPayoutService, webhook or payout file; ticket 21); an in-house delivery charge is already inside the cash the Delivery man collected, so it
+ * has no entry of its own.
+ */
+
+enum PartnerLedgerKind {
+  CASH_COLLECTED
+  DELIVERY_CHARGE
+  COD_FEE
+  PATHAO_PAYOUT
+  MISSING_GOODS
+  PAYMENT
+  REVERSAL
+}
+
+model PartnerLedgerEntry {
+  id             String            @id @default(cuid())
+  partnerId      String
+  kind           PartnerLedgerKind
+  /// Signed, never zero (CHECK `PartnerLedgerEntry_amount_nonzero`, see the migration).
+  amount         Decimal           @db.Decimal(12, 2)
+  orderId        String?
+  /// The Cash receipt (or its reversal row) this entry belongs to.
+  paymentId      String?
+  /// Set on MISSING_GOODS entries; one entry per Missing goods row.
+  missingGoodsId String?           @unique
+  note           String?
+  createdById    String?
+  /// The order entries were written in; a running balance is read in this order, since entries of one transaction can share a timestamp.
+  seq            Int               @unique @default(autoincrement())
+  createdAt      DateTime          @default(now()) @db.Timestamptz(3)
+
+  partner      DeliveryPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  order        Order?          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  payment      PartnerPayment? @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  missingGoods MissingGoods?   @relation(fields: [missingGoodsId], references: [id], onDelete: Restrict)
+  createdBy    User?           @relation("PartnerLedgerEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([partnerId, createdAt])
+  @@index([orderId])
+  @@index([paymentId])
+}
+
+/// Cash a Delivery partner handed to the office (a Cash receipt). Reversing it adds a second row with a negative amount and `reversalOfId` set, so both
+/// rows stay and a Payment can be reversed once. `number` is the gapless voucher number (Counter key `cash-receipt`); reversal rows have none.
+model PartnerPayment {
+  id           String   @id @default(cuid())
+  number       Int?     @unique
+  partnerId    String
+  /// Positive for the receipt, negative for its reversal (CHECK `PartnerPayment_amount_nonzero`).
+  amount       Decimal  @db.Decimal(12, 2)
+  note         String?
+  reversalOfId String?  @unique
+  createdById  String?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  partner     DeliveryPartner            @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  createdBy   User?                      @relation("PartnerPaymentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  reversalOf  PartnerPayment?            @relation("PartnerPaymentReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy  PartnerPayment?            @relation("PartnerPaymentReversal")
+  allocations PartnerPaymentAllocation[]
+  entries     PartnerLedgerEntry[]
+
+  @@index([partnerId, createdAt])
+}
+
+/// How much of a Payment paid off which order (oldest unpaid order first, the last one part-paid); a reversal row mirrors them with negative amounts.
+/// Whatever the Payment did not allocate stays as the partner's unallocated credit.
+model PartnerPaymentAllocation {
+  id        String   @id @default(cuid())
+  paymentId String
+  orderId   String
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  payment PartnerPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  order   Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId])
+  @@index([orderId])
+}

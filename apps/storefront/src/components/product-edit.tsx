@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useMemo, useState } from 'react
 import { useStore } from './store-provider';
 
 /**
- * On-page product editing for staff with product.write. For everyone else the provider only passes its children through,
+ * On-page product editing for staff with product.edit. For everyone else the provider only passes its children through,
  * every slot renders nothing, and the editor's code is never downloaded.
  */
 export type EditTarget = 'details' | 'price' | 'brand' | 'variants' | 'images' | 'description' | 'returns';
@@ -19,12 +19,12 @@ const KEY = 'rp-edit-mode';
 
 export function ProductEditProvider({ product, returns, children }: { product: ProductDetailDTO; returns: ReturnsInfo; children: React.ReactNode }) {
   const { ready, user } = useStore();
-  const allowed = ready && !!user?.isStaff && user.permissions.includes('product.write');
+  const allowed = ready && !!user?.isStaff && user.permissions.includes('product.edit');
   const [on, setOnState] = useState(() => typeof window === 'undefined' || localStorage.getItem(KEY) !== 'off');
   const [open, setOpen] = useState<{ target: EditTarget; variantId?: string } | null>(null);
   const setOn = useCallback((v: boolean) => { setOnState(v); try { localStorage.setItem(KEY, v ? 'on' : 'off'); } catch { /* private mode */ } }, []);
   const value = useMemo(() => (allowed ? { on, open: (target: EditTarget, variantId?: string) => setOpen({ target, variantId }) } : null), [allowed, on]);
-  return <EditCtx value={value}>{children}{allowed && <Editor product={product} returns={returns} on={on} setOn={setOn} open={open} close={() => setOpen(null)} canSettings={user.permissions.includes('settings.write')} canStock={user.permissions.includes('inventory.write')} />}</EditCtx>;
+  return <EditCtx value={value}>{children}{allowed && <Editor product={product} returns={returns} on={on} setOn={setOn} open={open} close={() => setOpen(null)} canSettings={user.permissions.includes('settings.edit')} />}</EditCtx>;
 }
 
 /** A group of edit buttons. Renders nothing unless staff are editing. */

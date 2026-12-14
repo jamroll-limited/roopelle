@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { registerCustomer } from './register';
 const A = 'http://localhost:4100/api/v1'; const O = { Origin: 'http://localhost:3101' };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const png = (n: string) => ({ name: `${n}.png`, mimeType: 'image/png', buffer: PNG });
@@ -23,7 +24,7 @@ const expectNoEditing = async (page: Page, slug: string) => {
 
 test('guests and customers see no editing on the product page', async ({ page, request }) => {
   const p = await makeProduct(request); await expectNoEditing(page, p.slug);
-  await page.goto('/my-account'); const reg = page.locator('section', { hasText: 'Register' }); await reg.getByLabel('Full name').fill('Plain Customer'); await reg.getByLabel('Email').fill(`e2e${id()}@test.local`); await reg.getByLabel('Password').fill('Password1'); await reg.getByRole('button', { name: 'Create account' }).click(); await expect(page).toHaveURL(/\/account$/);
+  await registerCustomer(page, { name: 'Plain Customer', email: `e2e${id()}@test.local` });
   await expectNoEditing(page, p.slug);
 });
 

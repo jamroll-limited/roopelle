@@ -1,0 +1,44 @@
+enum PurchasePlanLineStatus {
+  /// Still to buy.
+  OPEN
+  /// Bought: the Purchase that carried it is `purchaseId`.
+  DONE
+  /// Taken off the plan by hand. An auto line that was removed is not listed again while its variant stays low or its request stays open.
+  REMOVED
+}
+
+enum PurchasePlanLineSource {
+  /// Listed by the plan itself: a variant at or below its alert level, or an open Product request.
+  AUTO
+  /// Added by Store.
+  MANUAL
+}
+
+/// One thing to buy on the Purchase plan: a variant, a Product request, or free text. Quantity and note are edited by hand and survive a refresh.
+/// At most one OPEN line exists per variant and per Product request (partial unique indexes in the migration).
+model PurchasePlanLine {
+  id               String                 @id @default(cuid())
+  variantId        String?
+  productRequestId String?
+  /// What to buy when the line has neither a variant nor a Product request.
+  label            String?
+  quantity         Int
+  note             String?
+  status           PurchasePlanLineStatus @default(OPEN)
+  source           PurchasePlanLineSource
+  /// The Purchase that bought it, once DONE.
+  purchaseId       String?
+  createdById      String?
+  createdAt        DateTime               @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime               @updatedAt @db.Timestamptz(3)
+
+  variant        ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  productRequest ProductRequest? @relation(fields: [productRequestId], references: [id], onDelete: Cascade)
+  purchase       Purchase?       @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  createdBy      User?           @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([variantId])
+  @@index([productRequestId])
+  @@index([purchaseId])
+}

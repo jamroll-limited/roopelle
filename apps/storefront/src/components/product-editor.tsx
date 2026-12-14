@@ -1,6 +1,6 @@
 'use client';
 /**
- * Staff-only on-page product editor. Loaded by product-edit.tsx only for signed-in staff with product.write,
+ * Staff-only on-page product editor. Loaded by product-edit.tsx only for signed-in staff with product.edit,
  * so customers never download it. Every change goes to the admin API, which checks permissions again.
  */
 import type { ProductDetailDTO, ProductPatch } from '@roopelle/shared';
@@ -20,7 +20,7 @@ interface Img { id: string; url: string; alt: string | null }
 interface Variant { id: string; sku: string | null; name: string | null; regularPrice: string; salePrice: string | null; saleStartsAt: string | null; saleEndsAt: string | null; imageId: string | null; isActive: boolean; inventory: { quantity: number; trackInventory: boolean } | null; attributes: { attribute: { slug: string }; value: { slug: string } }[] }
 interface Admin { id: string; name: string; sku: string | null; type: 'SIMPLE' | 'VARIABLE'; shortDescription: string | null; description: string | null; brandId: string | null; returnWindow: string | null; returnRules: string | null; images: Img[]; variants: Variant[] }
 interface Attr { id: string; slug: string; name: string; values: { id: string; slug: string; value: string }[] }
-type Save = (body: ProductPatch, done: string, o?: { keepOpen?: boolean; after?: (saved: Admin) => Promise<void> }) => Promise<Admin>;
+type Save = (body: ProductPatch, done: string, o?: { keepOpen?: boolean }) => Promise<Admin>;
 
 const TITLES: Record<EditTarget, string> = { details: 'Edit title and summary', price: 'Edit price and SKU', brand: 'Edit brand', variants: 'Edit variations', images: 'Edit images', description: 'Edit description', returns: 'Edit returns' };
 const WIDE = new Set<EditTarget>(['variants', 'images', 'description']);
@@ -38,14 +38,14 @@ function useAdminData<T>(path: string | null) {
   return { data, error, setData };
 }
 
-export function ProductEditor({ product, returns, on, setOn, open, close, canSettings, canStock }: { product: ProductDetailDTO; returns: ReturnsInfo; on: boolean; setOn: (v: boolean) => void; open: { target: EditTarget; variantId?: string } | null; close: () => void; canSettings: boolean; canStock: boolean }) {
+export function ProductEditor({ product, returns, on, setOn, open, close, canSettings }: { product: ProductDetailDTO; returns: ReturnsInfo; on: boolean; setOn: (v: boolean) => void; open: { target: EditTarget; variantId?: string } | null; close: () => void; canSettings: boolean }) {
   const { notify } = useStore();
   const p = useAdminData<Admin>(open ? `/admin/products/${product.id}` : null); const setP = p.setData;
   /** Drops the cached data; the action's answer carries the page as it is now, so it updates in place and open dialogs keep their state. */
   const refresh = useCallback(async (tags: string[] = ['products']) => refreshAfterStaffEdit(tags).then(() => true, () => { notify('Saved. Reload the page to see the change.'); return false; }), [notify]);
   const save: Save = async (body, done, o = {}) => {
     const saved = await api<Admin>(`/admin/products/${product.id}`, 'PATCH', body); setP(saved);
-    await o.after?.(saved); if (await refresh()) notify(done); if (!o.keepOpen) close();
+    if (await refresh()) notify(done); if (!o.keepOpen) close();
     return saved;
   };
   const admin = process.env.NEXT_PUBLIC_ADMIN_URL; const t = open?.target;
@@ -54,7 +54,7 @@ export function ProductEditor({ product, returns, on, setOn, open, close, canSet
     : t === 'price' ? <Price p={p.data} variantId={open.variantId} save={save} />
     : t === 'brand' ? <Brand p={p.data} save={save} />
     : t === 'images' ? <Images p={p.data} setP={setP} save={save} refresh={refresh} />
-    : t === 'variants' ? <Variants p={p.data} setP={setP} save={save} refresh={refresh} canStock={canStock} />
+    : t === 'variants' ? <Variants p={p.data} setP={setP} save={save} refresh={refresh} />
     : t === 'description' ? <Description p={p.data} save={save} />
     : <Returns p={p.data} info={returns} canSettings={canSettings} save={save} refresh={refresh} close={close} />;
   return <>
@@ -141,7 +141,7 @@ let seq = 0;
 const toDraft = (v: Variant): Draft => ({ key: v.id, id: v.id, sku: v.sku ?? '', regularPrice: v.regularPrice, salePrice: v.salePrice ?? '', isActive: v.isActive, imageId: v.imageId ?? '', attributes: attrsOf(v), stock: String(v.inventory?.quantity ?? 0), quantity: v.inventory?.quantity ?? null, tracked: v.inventory?.trackInventory ?? true });
 const blank = (): Draft => ({ key: `new-${seq++}`, sku: '', regularPrice: '', salePrice: '', isActive: true, imageId: '', attributes: {}, stock: '0', quantity: null, tracked: true });
 
-function Variants({ p, setP, save, refresh, canStock }: { p: Admin; setP: (a: Admin) => void; save: Save; refresh: () => Promise<boolean>; canStock: boolean }) {
+function Variants({ p, setP, save, refresh }: { p: Admin; setP: (a: Admin) => void; save: Save; refresh: () => Promise<boolean> }) {
   const { notify } = useStore(); const attrs = useAdminData<Attr[]>('/admin/attributes');
   const [type, setType] = useState(p.type); const [vs, setVs] = useState(() => kept(p).map(toDraft)); const [images, setImages] = useState(p.images);
   const [varAttrs, setVarAttrs] = useState(() => [...new Set(kept(p).flatMap((v) => v.attributes.map((a) => a.attribute.slug)))]);
@@ -155,9 +155,7 @@ function Variants({ p, setP, save, refresh, canStock }: { p: Admin; setP: (a: Ad
     if (type === 'VARIABLE' && !varAttrs.length) throw new RequestError(400, 'Choose at least one attribute for the variations.');
     if (type === 'VARIABLE' && shown.some((d) => varAttrs.some((a) => !d.attributes[a]))) throw new RequestError(400, 'Choose a value for every variation attribute.');
     const variants = shown.map((d) => ({ ...(d.id ? { id: d.id } : { stockQuantity: Number(d.stock || 0), trackInventory: true }), sku: d.sku || null, regularPrice: d.regularPrice, salePrice: d.salePrice || null, isActive: d.isActive, imageId: d.imageId || null, attributes: type === 'VARIABLE' ? Object.fromEntries(varAttrs.map((a) => [a, d.attributes[a]])) : {} }));
-    // Saved stock changes through an inventory adjustment, so the change is recorded like one made in the admin.
-    const stock = canStock ? shown.filter((d) => d.id && d.tracked && d.quantity !== null && d.stock !== '' && Number(d.stock) !== d.quantity) : [];
-    await save({ type, variants }, 'Variations saved', { after: async () => { for (const d of stock) await api('/admin/inventory/adjust', 'POST', { variantId: d.id, mode: 'set', quantity: Number(d.stock), note: 'Changed on the product page' }); } });
+    await save({ type, variants }, 'Variations saved');
   };
   const box = 'rounded-none border border-line p-4';
   return <Form onSubmit={submit}>{({ busy, error }) => <>
@@ -173,7 +171,7 @@ function Variants({ p, setP, save, refresh, canStock }: { p: Admin; setP: (a: Ad
         <Field name={`${n}regularPrice`} label="Regular price" inputMode="decimal" value={d.regularPrice} onChange={(e) => set(d.key, { regularPrice: e.target.value })} />
         <Field name={`${n}salePrice`} label="Sale price" optional inputMode="decimal" value={d.salePrice} onChange={(e) => set(d.key, { salePrice: e.target.value })} />
         {!d.id ? <Field name={`${n}stockQuantity`} label="Opening stock" type="number" min={0} step={1} value={d.stock} onChange={(e) => set(d.key, { stock: e.target.value })} />
-          : d.tracked && d.quantity !== null && (canStock ? <Field name={`${n}stock`} label="In stock" optional type="number" min={0} step={1} value={d.stock} onChange={(e) => set(d.key, { stock: e.target.value })} /> : <div><p className="label">In stock</p><p className="flex min-h-11 items-center">{d.quantity}</p></div>)}
+          : d.tracked && d.quantity !== null && <div><p className="label">In stock</p><p className="flex min-h-11 items-center">{d.quantity}</p></div>}
       </div>
       <fieldset className="mt-4"><legend className="label">Image for this variation</legend><div className="flex flex-wrap items-center gap-2">
         <label className={`flex min-h-16 cursor-pointer items-center border px-3 text-sm has-focus-visible:outline-2 has-focus-visible:outline-brand ${d.imageId ? 'border-line' : 'border-brand bg-soft text-ink'}`}><input type="radio" className="sr-only" name={`${d.key}-img`} checked={!d.imageId} onChange={() => set(d.key, { imageId: '' })} />Main image</label>
@@ -207,7 +205,7 @@ function Returns({ p, info, canSettings, save, refresh, close }: { p: Admin; inf
     }}>{({ busy, error }) => <>
       <Field name="returnWindow" label="Product returns" optional={scope === 'product'} defaultValue={scope === 'product' ? (p.returnWindow ?? '') : info.storeWindow} placeholder={scope === 'product' ? info.storeWindow : undefined} hint={scope === 'product' ? 'Shown next to “Product Returns:”. Leave empty to use the store’s text.' : 'Shown next to “Product Returns:”.'} />
       <Field name="returnRules" label="Return rules, one per line" as="textarea" optional defaultValue={scope === 'product' ? (p.returnRules ?? '') : info.storeRules} placeholder={scope === 'product' ? info.storeRules : undefined} hint="Listed under Returns in “Shipping and Returns”." />
-      <p className="text-sm">Delivery charges in that section come from the shipping zones in the admin.</p>
+      <p className="text-sm">Delivery charges in that section come from the Zones in the admin (Locations).</p>
       {error}<div className="flex flex-wrap gap-3"><button className="btn" disabled={busy}>Save returns</button>{scope === 'product' && own && <button type="button" className="btn btn-outline" disabled={busy} onClick={async () => { try { await save({ returnWindow: null, returnRules: null }, 'This product now uses the store’s returns text'); } catch (e) { notify((e as Error).message); } }}>Use the store’s text</button>}</div>
     </>}</Form>
   </div>;

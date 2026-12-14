@@ -1,0 +1,21 @@
+/// A shop Roopelle buys stock from. The system Supplier "Opening stock" (isSystem) carries go-live stock and cannot be edited or deleted.
+model Supplier {
+  id             String   @id @default(cuid())
+  name           String   @unique
+  ownerName      String?
+  phone          String?
+  address        String?
+  /// What Roopelle already owed this Supplier at go-live; the first line of its ledger.
+  openingBalance Decimal  @default(0) @db.Decimal(12, 2)
+  isActive       Boolean  @default(true)
+  isSystem       Boolean  @default(false)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  batches   StockBatch[]
+  purchases Purchase[]
+  payments  SupplierPayment[]
+  returns   SupplierReturn[]
+
+  @@index([isActive, name])
+}

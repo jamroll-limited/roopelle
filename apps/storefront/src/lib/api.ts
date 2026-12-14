@@ -16,7 +16,8 @@ async function buildSafe<T>(p: Promise<T>, fallback: T): Promise<T> {
 export interface Category { id: string; parentId: string | null; name: string; slug: string; path: string; depth: number; description: string | null; imageUrl: string | null; showInMenu: boolean; productCount: number; seoTitle: string | null; seoDescription: string | null }
 export interface Brand { id: string; name: string; slug: string; logoUrl: string | null; description: string | null; productCount: number; seoTitle: string | null; seoDescription: string | null }
 export interface Facets { brands: { slug: string; name: string; count: number }[]; price: { min: string; max: string }; attributes: { slug: string; name: string; values: { slug: string; value: string; count: number }[] }[] }
-export interface Section { id: string; key: string | null; type: string; title: string | null; subtitle: string | null; eyebrow: string | null; endsAt: string | null; config: HomepageSectionInput['config']; products?: ProductCardDTO[]; categories?: Category[]; brands?: Brand[]; banners?: { id: string; title: string | null; subtitle: string | null; imageUrl: string; linkUrl: string | null; ctaLabel: string | null; placement: 'HERO' | 'OFFER' | 'STRIP' | 'PROMO' | 'CATEGORY' }[] }
+export interface StoreBanner { id: string; title: string | null; subtitle: string | null; eyebrow: string | null; imageUrl: string; mobileImageUrl: string | null; linkType: 'PRODUCT' | 'CATEGORY' | 'BRAND' | 'OFFER_PAGE' | 'URL' | null; ctaLabel: string | null; placement: 'HERO' | 'OFFER' | 'STRIP' | 'PROMO' | 'CATEGORY' | 'POPUP' }
+export interface Section { id: string; key: string | null; type: string; title: string | null; subtitle: string | null; eyebrow: string | null; endsAt: string | null; config: HomepageSectionInput['config']; products?: ProductCardDTO[]; categories?: Category[]; brands?: Brand[]; banners?: StoreBanner[] }
 export interface Review { id: string; name: string; rating: number; title: string | null; body: string; isVerifiedPurchase: boolean; createdAt: string }
 export type Listing = Paginated<ProductCardDTO> & { facets: Facets };
 
@@ -24,6 +25,7 @@ export const getCategories = () => buildSafe(get<Category[]>('/categories', 300,
 export const getBrands = () => buildSafe(get<Brand[]>('/brands', 300, ['taxonomy']), []);
 export const getSettings = () => buildSafe(get<Record<string, unknown>>('/settings', 300, ['content']), {});
 export const getHomepage = () => buildSafe(get<Section[]>('/homepage', 60, ['content', 'products', 'taxonomy']), []);
+export const getBanners = (placement: StoreBanner['placement']) => buildSafe(get<StoreBanner[]>(`/banners?placement=${placement}`, 60, ['content']), []);
 export const getDelivery = () => buildSafe(get<DeliveryInfoDTO[]>('/delivery', 60, ['content']), []);
 export const getSitemap = () => buildSafe(get<{ slug: string; updatedAt: string }[]>('/sitemap', 900), []);
 export const getListing = (qs: string, search = false) => get<Listing>(`/${search ? 'search' : 'products'}?${qs}`, 60);

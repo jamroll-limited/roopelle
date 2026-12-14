@@ -21,35 +21,89 @@ enum UserStatus {
 }
 
 model User {
-  id              String     @id @default(cuid())
-  email           String     @unique
+  id              String      @id @default(cuid())
+  /// Optional for Customers (they sign in with their phone); always set for staff.
+  email           String?     @unique
+  /// Phone as typed, normalised (01XXXXXXXXX).
   phone           String?
+  /// Unique identity of a Customer: the normalised phone. Null for staff and for legacy duplicate-phone rows waiting for a person to merge them.
+  phoneKey        String?     @unique
   name            String
   passwordHash    String?
-  status          UserStatus @default(ACTIVE)
-  isStaff         Boolean    @default(false)
-  emailVerifiedAt DateTime?  @db.Timestamptz(3)
-  lastLoginAt     DateTime?  @db.Timestamptz(3)
-  createdAt       DateTime   @default(now()) @db.Timestamptz(3)
-  updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
+  status          UserStatus  @default(ACTIVE)
+  isStaff         Boolean     @default(false)
+  emailVerifiedAt DateTime?   @db.Timestamptz(3)
+  phoneVerifiedAt DateTime?   @db.Timestamptz(3)
+  lastLoginAt     DateTime?   @db.Timestamptz(3)
+  createdAt       DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime    @updatedAt @db.Timestamptz(3)
+  /// Counters for the Customers list and tag. Changed only by CustomersService.record.
+  ordersCount     Int         @default(0)
+  deliveredCount  Int         @default(0)
+  returnedCount   Int         @default(0)
+  rejectedCount   Int         @default(0)
+  totalSpent      Decimal     @default(0) @db.Decimal(12, 2)
+  lastOrderAt     DateTime?   @db.Timestamptz(3)
+  tag             CustomerTag @default(NEW)
+  /// Staff-set: skipped by SMS campaigns. Order and sign-in SMS ignore it.
+  smsOptOut       Boolean     @default(false)
 
-  roles              UserRole[]
-  sessions           Session[]
-  tokens             VerificationToken[]
-  profile            CustomerProfile?
-  addresses          Address[]
-  cart               Cart?
-  wishlist           Wishlist?
-  orders             Order[]
-  reviews            ProductReview[]
-  auditLogs          AuditLog[]
-  importJobs         ImportJob[]
-  inventoryMovements InventoryMovement[]
-  couponUsages       CouponUsage[]
+  roles                 UserRole[]
+  sessions              Session[]
+  tokens                VerificationToken[]
+  profile               CustomerProfile?
+  addresses             Address[]
+  cart                  Cart?
+  wishlist              Wishlist?
+  orders                Order[]
+  reviews               ProductReview[]
+  auditLogs             AuditLog[]
+  loginHistory          LoginHistory[]
+  productRequestChanges ProductRequestStatusChange[]
+  importJobs            ImportJob[]
+  stockMovements        StockMovement[]
+  adjustmentsMade       Adjustment[]                 @relation("AdjustmentCreatedBy")
+  adjustmentsDecided    Adjustment[]                 @relation("AdjustmentDecidedBy")
+  purchases             Purchase[]
+  purchasePlanLines     PurchasePlanLine[]
+  supplierPayments      SupplierPayment[]
+  couponUsages          CouponUsage[]
+  deliveryPartner       DeliveryPartner?
+  smsCampaigns          SmsCampaign[]
+  ordersCreated         Order[]                      @relation("OrderCreatedBy")
+  ordersCredited        Order[]                      @relation("OrderTargetCredit")
+  orderLogs             OrderLog[]
+  consignmentsBooked    Consignment[]                @relation("ConsignmentBookedBy")
+  dropBatchesCreated    DropBatch[]                  @relation("DropBatchCreatedBy")
+  dropBatchesClosed     DropBatch[]                  @relation("DropBatchClosedBy")
+  dropCustomerContacts  DropContact[]                @relation("DropContactCustomer")
+  dropCallerContacts    DropContact[]                @relation("DropContactCaller")
+  dropCalls             DropCall[]                   @relation("DropCallCaller")
+  handoversCreated      Handover[]                   @relation("HandoverCreatedBy")
+  handoversAccepted     Handover[]                   @relation("HandoverAcceptedBy")
+  handoverScans         HandoverItem[]               @relation("HandoverItemScannedBy")
+  missingGoodsRecorded  MissingGoods[]               @relation("MissingGoodsCreatedBy")
+  partnerLedgerEntries  PartnerLedgerEntry[]         @relation("PartnerLedgerEntryCreatedBy")
+  partnerPayments       PartnerPayment[]             @relation("PartnerPaymentCreatedBy")
+  returnsReceived       Return[]                     @relation("ReturnCreatedBy")
+  returnsChecked        Return[]                     @relation("ReturnCheckedBy")
+  supplierReturnsMade   SupplierReturn[]             @relation("SupplierReturnCreatedBy")
+  expensesCreated       Expense[]                    @relation("ExpenseCreatedBy")
+  expensesUpdated       Expense[]                    @relation("ExpenseUpdatedBy")
+  advancesCreated       Advance[]                    @relation("AdvanceCreatedBy")
+  advancesVerified      Advance[]                    @relation("AdvanceVerifiedBy")
+  advancesRejected      Advance[]                    @relation("AdvanceRejectedBy")
+  refundsCreated        Refund[]                     @relation("RefundCreatedBy")
+  pathaoPayoutLinesPosted    PathaoPayoutLine[]        @relation("PathaoPayoutLineCreatedBy")
+  pathaoPayoutIssuesResolved PathaoPayoutIssue[]       @relation("PathaoPayoutIssueResolvedBy")
+  targetsCreated             Target[]                  @relation("TargetCreatedBy")
+  targetsUpdated             Target[]                  @relation("TargetUpdatedBy")
+  targetSplits               TargetSplit[]             @relation("TargetSplitEmployee")
 
   @@index([isStaff])
   @@index([createdAt])
   @@index([phone])
+  @@index([tag])
 }
 
 model Role {
@@ -130,7 +184,7 @@ model CustomerProfile {
 }
 
 model Address {
-  id                String   @id @default(cuid())
+  id                String         @id @default(cuid())
   userId            String
   label             String?
   fullName          String
@@ -141,12 +195,14 @@ model Address {
   city              String?
   district          String
   postcode          String?
-  country           String   @default("BD") @db.Char(2)
-  isDefaultShipping Boolean  @default(false)
-  isDefaultBilling  Boolean  @default(false)
-  createdAt         DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
-  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  country           String         @default("BD") @db.Char(2)
+  isDefaultShipping Boolean        @default(false)
+  isDefaultBilling  Boolean        @default(false)
+  createdAt         DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @db.Timestamptz(3)
+  policeStationId   String?
+  policeStation     PoliceStation? @relation(fields: [policeStationId], references: [id])
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
@@ -160,6 +216,7 @@ model Brand {
   name           String
   slug           String    @unique
   logoUrl        String?
+  country        String?
   description    String?
   isFeatured     Boolean   @default(false)
   isActive       Boolean   @default(true)
@@ -365,6 +422,7 @@ model ProductVariant {
   saleStartsAt DateTime? @db.Timestamptz(3)
   saleEndsAt   DateTime? @db.Timestamptz(3)
   costPrice    Decimal?  @db.Decimal(12, 2)
+  mrp          Decimal?  @db.Decimal(12, 2)
   barcode      String?
   weightGrams  Int?
   imageId      String?
@@ -374,13 +432,18 @@ model ProductVariant {
   createdAt    DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
 
-  product    Product                   @relation(fields: [productId], references: [id], onDelete: Cascade)
-  image      ProductImage?             @relation("VariantImage", fields: [imageId], references: [id], onDelete: SetNull)
-  attributes ProductVariantAttribute[]
-  inventory  Inventory?
-  movements  InventoryMovement[]
-  cartItems  CartItem[]
-  orderItems OrderItem[]
+  product        Product                   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  image          ProductImage?             @relation("VariantImage", fields: [imageId], references: [id], onDelete: SetNull)
+  attributes     ProductVariantAttribute[]
+  inventory      Inventory?
+  stockBatches   StockBatch[]
+  stockMovements StockMovement[]
+  adjustments    Adjustment[]
+  unfitItems     UnfitItem[]
+  purchaseLines  PurchaseLine[]
+  planLines      PurchasePlanLine[]
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
 
   @@index([productId, position])
 }
@@ -454,33 +517,6 @@ model Inventory {
   @@index([quantity])
 }
 
-enum InventoryReason {
-  INITIAL
-  ADJUSTMENT
-  ORDER_PLACED
-  ORDER_CANCELLED
-  RETURN
-  IMPORT
-}
-
-model InventoryMovement {
-  id            String          @id @default(cuid())
-  variantId     String
-  delta         Int
-  quantityAfter Int
-  reason        InventoryReason
-  referenceType String?
-  referenceId   String?
-  note          String?
-  actorId       String?
-  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
-  variant       ProductVariant  @relation(fields: [variantId], references: [id], onDelete: Cascade)
-  actor         User?           @relation(fields: [actorId], references: [id], onDelete: SetNull)
-
-  @@index([variantId, createdAt(sort: Desc)])
-  @@index([referenceType, referenceId])
-}
-
 /**
  * ===================================================== wishlist & cart
  */
@@ -512,7 +548,7 @@ model Cart {
   guestTokenHash    String?    @unique
   couponCode        String?
   district          String?
-  shippingMethodId  String?
+  policeStationId   String?
   packagingOptionId String?
   expiresAt         DateTime?  @db.Timestamptz(3)
   createdAt         DateTime   @default(now()) @db.Timestamptz(3)
@@ -542,15 +578,14 @@ model CartItem {
 
 enum OrderStatus {
   PENDING
-  AWAITING_PAYMENT
-  PROCESSING
+  REJECTED
   CONFIRMED
   PACKED
-  SHIPPED
+  HANDED_OVER
   DELIVERED
+  PARTIAL_DELIVERY
+  RETURNED
   CANCELLED
-  REFUNDED
-  FAILED
 }
 
 enum PaymentStatus {
@@ -581,7 +616,9 @@ model Order {
   grandTotal         Decimal       @db.Decimal(12, 2)
   refundedTotal      Decimal       @default(0) @db.Decimal(12, 2)
   couponCode         String?
-  shippingMethodId   String?
+  /// The automatic Discount (OrderDiscount) applied at checkout: its name and amount. `discountTotal` already includes the amount; the coupon's share is `discountTotal - autoDiscountTotal`.
+  autoDiscountName   String?
+  autoDiscountTotal  Decimal?      @db.Decimal(12, 2)
   shippingMethodName String?
   packagingName      String?
   packagingTotal     Decimal       @default(0) @db.Decimal(12, 2)
@@ -594,16 +631,48 @@ model Order {
   userAgent          String?
   placedAt           DateTime      @default(now()) @db.Timestamptz(3)
   cancelledAt        DateTime?     @db.Timestamptz(3)
+  /// Staff member who entered the order; null for online checkouts.
+  createdById        String?
+  /// Employee credited with the sale: the creator of a staff-entered order, else whoever confirmed it.
+  targetCreditId     String?
+  /// Where the order came from: the website checkout, or staff entering a phone or Facebook order.
+  source             OrderSource   @default(WEBSITE)
+  /// Gapless number given at Confirm, separate from `number`; null until then.
+  invoiceNumber      Int?          @unique
+  deliveryDate       DateTime?     @db.Date
+  confirmedAt        DateTime?     @db.Timestamptz(3)
+  /// One of the `order.rejectReasons` when it was rejected; kept as text so editing the list never rewrites history.
+  rejectReason       String?
+  /// When the Delivery man (or a Manager's correction) last set the delivery outcome: Delivered, Partial delivery or Returned. Null before.
+  outcomeAt          DateTime?     @db.Timestamptz(3)
+  /// What the Customer is charged for what they kept: the order total for Delivered, nothing for Returned, the recomputed total for Partial delivery (rule in outcome.ts). Null when no outcome was recorded through the outcome flow; then `grandTotal` stands.
+  outcomeTotal       Decimal?      @db.Decimal(12, 2)
+  /// Cash the Delivery man says he took at the door. Null when no outcome was recorded through the outcome flow.
+  cashCollected      Decimal?      @db.Decimal(12, 2)
   updatedAt          DateTime      @updatedAt @db.Timestamptz(3)
 
   user          User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdBy     User?                @relation("OrderCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  targetCredit  User?                @relation("OrderTargetCredit", fields: [targetCreditId], references: [id], onDelete: SetNull)
   items         OrderItem[]
   addresses     OrderAddress[]
   payments      Payment[]
   shipments     Shipment[]
   statusHistory OrderStatusHistory[]
+  logs          OrderLog[]
   notes         OrderNote[]
+  smsLogs       SmsLog[]
   couponUsage   CouponUsage?
+  handoverItems HandoverItem[]
+  consignment   Consignment?
+  missingGoods  MissingGoods[]
+  partnerLedgerEntries PartnerLedgerEntry[]
+  partnerAllocations   PartnerPaymentAllocation[]
+  returns       Return[]
+  unfitItems    UnfitItem[]
+  advances             Advance[]
+  refunds              Refund[]
+  pathaoPayoutLines    PathaoPayoutLine[]
 
   @@index([userId, placedAt(sort: Desc)])
   @@index([status, placedAt(sort: Desc)])
@@ -628,9 +697,18 @@ model OrderItem {
   regularPrice Decimal         @db.Decimal(12, 2)
   quantity     Int
   discount     Decimal         @default(0) @db.Decimal(12, 2)
+  /// Quantity the Customer kept, set with the delivery outcome: all for Delivered, none for Returned, the Delivery man's figure for Partial delivery. Null before an outcome. The refused quantity (expected back at the store) is `quantity - keptQuantity`.
+  keptQuantity Int?
   lineTotal    Decimal         @db.Decimal(12, 2)
+  /// The Batch the line was taken from at Confirm; with several Batches, the first in expiry order (the full split is in the Stock movements).
+  batchId      String?
+  /// That Batch's unit cost; with several Batches, the quantity-weighted average to 2 places.
+  unitCost     Decimal?        @db.Decimal(12, 2)
   order        Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
   variant      ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  batch        StockBatch?     @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  missingGoods MissingGoods[]
+  returnLines  ReturnLine[]
 
   @@index([orderId])
   @@index([productId])
@@ -643,19 +721,21 @@ enum AddressType {
 }
 
 model OrderAddress {
-  id       String      @id @default(cuid())
-  orderId  String
-  type     AddressType
-  fullName String
-  phone    String
-  line1    String
-  line2    String?
-  area     String?
-  city     String?
-  district String
-  postcode String?
-  country  String      @default("BD") @db.Char(2)
-  order    Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  id              String         @id @default(cuid())
+  orderId         String
+  type            AddressType
+  fullName        String
+  phone           String
+  line1           String
+  line2           String?
+  area            String?
+  city            String?
+  district        String
+  postcode        String?
+  country         String         @default("BD") @db.Char(2)
+  policeStationId String?
+  policeStation   PoliceStation? @relation(fields: [policeStationId], references: [id])
+  order           Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@unique([orderId, type])
 }
@@ -718,38 +798,6 @@ model PaymentTransaction {
   payment   Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
 
   @@index([paymentId])
-}
-
-model ShippingZone {
-  id         String           @id @default(cuid())
-  name       String
-  /// District names covered. Empty + isFallback=true means "rest of country".
-  districts  String[]
-  isFallback Boolean          @default(false)
-  isActive   Boolean          @default(true)
-  sortOrder  Int              @default(0)
-  createdAt  DateTime         @default(now()) @db.Timestamptz(3)
-  updatedAt  DateTime         @updatedAt @db.Timestamptz(3)
-  methods    ShippingMethod[]
-}
-
-model ShippingMethod {
-  id             String       @id @default(cuid())
-  zoneId         String
-  name           String
-  description    String?
-  cost           Decimal      @db.Decimal(12, 2)
-  freeOverAmount Decimal?     @db.Decimal(12, 2)
-  minOrderAmount Decimal?     @db.Decimal(12, 2)
-  codAllowed     Boolean      @default(true)
-  estimatedDays  String?
-  isActive       Boolean      @default(true)
-  sortOrder      Int          @default(0)
-  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
-  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
-  zone           ShippingZone @relation(fields: [zoneId], references: [id], onDelete: Cascade)
-
-  @@index([zoneId, isActive])
 }
 
 model PackagingOption {
@@ -888,6 +936,7 @@ enum BannerPlacement {
   STRIP
   PROMO
   CATEGORY
+  POPUP
 }
 
 model Banner {
@@ -897,13 +946,15 @@ model Banner {
   eyebrow        String?
   imageUrl       String
   mobileImageUrl String?
-  linkUrl        String?
+  linkType       BannerLinkType?
+  linkValue      String?
   ctaLabel       String?
   placement      BannerPlacement
   position       Int             @default(0)
   isActive       Boolean         @default(true)
   startsAt       DateTime?       @db.Timestamptz(3)
   endsAt         DateTime?       @db.Timestamptz(3)
+  clickCount     Int             @default(0)
   createdAt      DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime        @updatedAt @db.Timestamptz(3)
 
@@ -966,7 +1017,7 @@ model ProductReview {
   productId          String
   userId             String?
   name               String
-  email              String
+  email              String?
   rating             Int
   title              String?
   body               String
@@ -1004,17 +1055,18 @@ model ContactRequest {
 }
 
 model ProductRequest {
-  id           String        @id @default(cuid())
-  productName  String
-  brandName    String
-  contact      String
-  referenceUrl String?
-  imageUrl     String?
-  status       RequestStatus @default(NEW)
-  staffNote    String?
-  ip           String?
-  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
-  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+  id            String                       @id @default(cuid())
+  productName   String
+  brandName     String
+  contact       String
+  referenceUrl  String?
+  imageUrl      String?
+  status        RequestStatus                @default(NEW)
+  statusChanges ProductRequestStatusChange[]
+  planLines     PurchasePlanLine[]
+  ip            String?
+  createdAt     DateTime                     @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime                     @updatedAt @db.Timestamptz(3)
 
   @@index([status, createdAt])
 }

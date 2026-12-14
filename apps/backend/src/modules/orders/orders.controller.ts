@@ -22,10 +22,10 @@ export class OrdersController {
   @RequireAuth() @HttpCode(200) @Post('account/orders/:number/cancel') cancel(@Param('number') n: string, @CurrentUser() u: SessionUserDTO) { return this.orders.cancelOwn(n, u.id); }
 
   @SkipOriginCheck() @HttpCode(200) @Post('payments/sslcommerz/ipn')
-  async ipn(@Body() b: Record<string, string>) { await this.orders.confirmOnlinePayment(String(b.tran_id), b.val_id); return { ok: true }; }
+  async ipn(@Body() b: Record<string, string>) { await this.orders.confirmOnlinePayment(String(b.tran_id), b.val_id, b.status); return { ok: true }; }
   @SkipOriginCheck() @Post('payments/sslcommerz/return')
   async ret(@Body() b: Record<string, string>, @Res() res: Response) {
-    const o = await this.orders.confirmOnlinePayment(String(b.tran_id), b.val_id);
+    const o = await this.orders.confirmOnlinePayment(String(b.tran_id), b.val_id, b.status);
     const fresh = await this.db.order.findUniqueOrThrow({ where: { id: o.id } });
     res.redirect(303, `${config.STOREFRONT_URL}/order/${orderNumber(fresh.number)}?payment=${fresh.paymentStatus === 'PAID' ? 'success' : 'failed'}`);
   }

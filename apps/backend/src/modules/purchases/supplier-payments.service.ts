@@ -1,0 +1,102 @@
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { fromMinor, toMinor, type SupplierPaymentInput } from '@roopelle/shared';
+import { Prisma } from '../../generated/prisma/client.js';
+import { PrismaService } from '../../infra/prisma.service.js';
+import { dhakaDay, fieldError, purchaseNumber, PurchasesService } from './purchases.service.js';
+
+/**
+ * Money paid to a Supplier outside a Purchase, its receipt, its reversal, and the payable report. Every balance comes from
+ * `PurchasesService.ledger`, so the Supplier page, the receipt and the report cannot disagree.
+ */
+@Injectable()
+export class SupplierPaymentsService {
+  constructor(private readonly db: PrismaService, private readonly purchases: PurchasesService) {}
+
+  /** Posts one payment. More than the balance (an advance) is refused with the balance until the caller sends `confirmAdvance`. */
+  async pay(supplierId: string, b: SupplierPaymentInput, actorId: string) {
+    const amount = toMinor(b.amount);
+    const today = dhakaDay(new Date());
+    if (b.paidAt && b.paidAt > today) throw fieldError('paidAt', 'The payment date cannot be in the future');
+    const id = await this.db.$transaction(async (tx) => {
+      // The Supplier row is locked, so two payments entered together each see the other's effect on the balance.
+      const found = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM "Supplier" WHERE id = ${supplierId} FOR UPDATE`);
+      if (!found.length) throw new NotFoundException();
+      const supplier = await tx.supplier.findUniqueOrThrow({ where: { id: supplierId } });
+      if (supplier.isSystem) throw new ConflictException(`Nothing is owed to "${supplier.name}", so nothing can be paid`);
+      const balance = toMinor((await this.purchases.ledger(supplier, tx)).balanceToPay);
+      if (amount > balance && !b.confirmAdvance) {
+        throw new ConflictException({
+          message: balance > 0 ? 'This is more than the balance to pay, so the extra would be an advance to the Supplier. Confirm to record it.' : 'Nothing is owed to this Supplier, so this payment would be an advance. Confirm to record it.',
+          balance: fromMinor(balance),
+          requiresConfirmation: true,
+        });
+      }
+      // A date picked from the calendar is stored at noon Bangladesh time, so it shows on that day wherever it is read.
+      const paidAt = b.paidAt && b.paidAt !== today ? new Date(`${b.paidAt}T12:00:00+06:00`) : new Date();
+      const p = await tx.supplierPayment.create({ data: { supplierId, amount: fromMinor(amount), method: b.method, reference: b.reference || null, note: b.note || null, paidAt, createdById: actorId } });
+      return p.id;
+    });
+    return this.receipt(id);
+  }
+
+  /** What the printed receipt shows: the row, who entered it, and the balance on the Supplier's ledger right after it. */
+  async receipt(id: string) {
+    const x = await this.db.supplierPayment.findUnique({ where: { id }, include: { supplier: true, createdBy: { select: { name: true } }, purchase: { select: { id: true, number: true } }, reversedBy: { select: { id: true, paidAt: true, note: true } } } });
+    if (!x) throw new NotFoundException();
+    const line = (await this.purchases.ledger(x.supplier)).lines.find((l) => l.paymentId === x.id)!;
+    return {
+      id: x.id,
+      supplier: { id: x.supplier.id, name: x.supplier.name, phone: x.supplier.phone, address: x.supplier.address },
+      amount: x.amount.toFixed(2), method: x.method, reference: x.reference, note: x.note, paidAt: x.paidAt, createdByName: x.createdBy?.name ?? null,
+      purchase: x.purchase ? { id: x.purchase.id, purchaseNumber: purchaseNumber(x.purchase.number) } : null,
+      reversalOfId: x.reversalOfId, reversedBy: x.reversedBy,
+      balanceAfter: line.balance, isAdvance: toMinor(line.balance) < 0,
+    };
+  }
+
+  /**
+   * Cancels a payment with a second, negative row that points back at it: nothing is edited or deleted, a payment is reversed once,
+   * and a reversal cannot itself be reversed. Reversing a Purchase's paid-now payment puts its balance back.
+   */
+  async reverse(id: string, note: string, actorId: string) {
+    const reversalId = await this.db.$transaction(async (tx) => {
+      const found = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM "SupplierPayment" WHERE id = ${id} FOR UPDATE`);
+      if (!found.length) throw new NotFoundException();
+      const x = await tx.supplierPayment.findUniqueOrThrow({ where: { id }, include: { reversedBy: { select: { id: true } } } });
+      if (x.reversalOfId) throw new ConflictException('This row is a reversal already, so it cannot be reversed');
+      if (x.reversedBy) throw new ConflictException('This payment has already been reversed');
+      const r = await tx.supplierPayment.create({ data: { supplierId: x.supplierId, purchaseId: x.purchaseId, amount: fromMinor(-toMinor(x.amount)), method: x.method, reference: x.reference, note, createdById: actorId, reversalOfId: x.id } });
+      return r.id;
+    });
+    return this.receipt(reversalId);
+  }
+
+  /**
+   * What Roopelle owes each Supplier: opening balance plus Purchases minus payments (reversals are negative payments) minus goods sent
+   * back, one row per Supplier with a balance, so the total is the sum of the rows. A negative balance is an advance to that Supplier.
+   */
+  async payable() {
+    const [suppliers, bought, paid, sentBack] = await Promise.all([
+      this.db.supplier.findMany({ where: { isSystem: false }, select: { id: true, name: true, phone: true, isActive: true, openingBalance: true } }),
+      this.db.purchase.groupBy({ by: ['supplierId'], _sum: { total: true } }),
+      this.db.supplierPayment.groupBy({ by: ['supplierId'], _sum: { amount: true } }),
+      this.db.supplierReturn.groupBy({ by: ['supplierId'], _sum: { amount: true } }),
+    ]);
+    const purchased = new Map(bought.map((g) => [g.supplierId, g._sum.total ? toMinor(g._sum.total.toFixed(2)) : 0]));
+    const payments = new Map(paid.map((g) => [g.supplierId, g._sum.amount ? toMinor(g._sum.amount.toFixed(2)) : 0]));
+    const returns = new Map(sentBack.map((g) => [g.supplierId, g._sum.amount ? toMinor(g._sum.amount.toFixed(2)) : 0]));
+    const rows = suppliers
+      .map((s) => {
+        const opening = toMinor(s.openingBalance); const bou = purchased.get(s.id) ?? 0; const pay = payments.get(s.id) ?? 0; const ret = returns.get(s.id) ?? 0;
+        return { id: s.id, name: s.name, phone: s.phone, isActive: s.isActive, opening, purchased: bou, paid: pay, returned: ret, balance: opening + bou - pay - ret };
+      })
+      .filter((r) => r.balance !== 0)
+      .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
+    const owed = rows.filter((r) => r.balance > 0).reduce((n, r) => n + r.balance, 0);
+    const advance = rows.filter((r) => r.balance < 0).reduce((n, r) => n - r.balance, 0);
+    return {
+      rows: rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, isActive: r.isActive, openingBalance: fromMinor(r.opening), totalPurchased: fromMinor(r.purchased), totalPaid: fromMinor(r.paid), totalReturned: fromMinor(r.returned), balance: fromMinor(r.balance), isAdvance: r.balance < 0 })),
+      totals: { suppliers: rows.length, toPay: fromMinor(owed), advance: fromMinor(advance), balance: fromMinor(owed - advance) },
+    };
+  }
+}

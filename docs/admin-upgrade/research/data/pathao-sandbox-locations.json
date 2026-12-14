@@ -1,0 +1,4658 @@
+{
+ "meta": {
+  "fetched_at": "2026-12-13T10:55:17.076Z",
+  "base_url": "https://courier-api-sandbox.pathao.com",
+  "counts": {
+   "cities": 64,
+   "cities_with_zones_fetched": 30,
+   "zones": 858,
+   "zones_with_areas_fetched": 0,
+   "areas": 0
+  },
+  "complete": false,
+  "source": "GET /aladdin/api/v1/city-list, /cities/{city_id}/zone-list, /zones/{zone_id}/area-list (read-only), using the public sandbox credentials published in the Pathao docs (https://merchant.pathao.com/courier/developer-api)",
+  "note": "PARTIAL, time-boxed crawl (the sandbox API took several seconds per call). cities lists all 64 sandbox cities. \"zones\": null = zone list not fetched yet; \"areas\": null = area list not fetched yet (no area lists were fetched; counts.areas = 0). The first 30 cities in city-list order have their zones; the Dhaka city (city_id 1) has 367 zones. Sandbox IDs and names may differ from production; re-fetch from production with the real credentials before mapping Police stations to Pathao city/zone/area."
+ },
+ "cities": [
+  {
+   "city_id": 52,
+   "city_name": "Bagerhat",
+   "zones": [
+    {
+     "zone_id": 156,
+     "zone_name": "Bagerhat Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 989,
+     "zone_name": "Bajua",
+     "areas": null
+    },
+    {
+     "zone_id": 594,
+     "zone_name": "Chitalmari",
+     "areas": null
+    },
+    {
+     "zone_id": 595,
+     "zone_name": "Fakirhat",
+     "areas": null
+    },
+    {
+     "zone_id": 596,
+     "zone_name": "Kachua",
+     "areas": null
+    },
+    {
+     "zone_id": 593,
+     "zone_name": "Mollahat",
+     "areas": null
+    },
+    {
+     "zone_id": 868,
+     "zone_name": "Mongla",
+     "areas": null
+    },
+    {
+     "zone_id": 2129,
+     "zone_name": "Mongla Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 597,
+     "zone_name": "Morelganj",
+     "areas": null
+    },
+    {
+     "zone_id": 598,
+     "zone_name": "Rampal",
+     "areas": null
+    },
+    {
+     "zone_id": 599,
+     "zone_name": "Rayenda",
+     "areas": null
+    },
+    {
+     "zone_id": 984,
+     "zone_name": "Sarankhola",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 62,
+   "city_name": "Bandarban ",
+   "zones": [
+    {
+     "zone_id": 714,
+     "zone_name": "Alikadam",
+     "areas": null
+    },
+    {
+     "zone_id": 166,
+     "zone_name": "Bandarban Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 692,
+     "zone_name": "Kalaghata",
+     "areas": null
+    },
+    {
+     "zone_id": 696,
+     "zone_name": "Lama",
+     "areas": null
+    },
+    {
+     "zone_id": 693,
+     "zone_name": "Roanchhari",
+     "areas": null
+    },
+    {
+     "zone_id": 695,
+     "zone_name": "Thanchi",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 34,
+   "city_name": "Barguna ",
+   "zones": [
+    {
+     "zone_id": 931,
+     "zone_name": "Amtali",
+     "areas": null
+    },
+    {
+     "zone_id": 933,
+     "zone_name": "Bamna",
+     "areas": null
+    },
+    {
+     "zone_id": 135,
+     "zone_name": "Barguna Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 932,
+     "zone_name": "Betagi",
+     "areas": null
+    },
+    {
+     "zone_id": 934,
+     "zone_name": "Patharghata",
+     "areas": null
+    },
+    {
+     "zone_id": 930,
+     "zone_name": "Taltoli",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 17,
+   "city_name": "Barisal",
+   "zones": [
+    {
+     "zone_id": 911,
+     "zone_name": "Agailzhara",
+     "areas": null
+    },
+    {
+     "zone_id": 916,
+     "zone_name": "Babuganj",
+     "areas": null
+    },
+    {
+     "zone_id": 915,
+     "zone_name": "Bakergonj",
+     "areas": null
+    },
+    {
+     "zone_id": 914,
+     "zone_name": "Banaripara",
+     "areas": null
+    },
+    {
+     "zone_id": 1014,
+     "zone_name": "Barisal Bandor Thana",
+     "areas": null
+    },
+    {
+     "zone_id": 113,
+     "zone_name": "Barisal Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 910,
+     "zone_name": "Gauronodi",
+     "areas": null
+    },
+    {
+     "zone_id": 912,
+     "zone_name": "Hizla",
+     "areas": null
+    },
+    {
+     "zone_id": 909,
+     "zone_name": "Kotowali",
+     "areas": null
+    },
+    {
+     "zone_id": 607,
+     "zone_name": "Mahendiganj",
+     "areas": null
+    },
+    {
+     "zone_id": 913,
+     "zone_name": "Muladi",
+     "areas": null
+    },
+    {
+     "zone_id": 917,
+     "zone_name": "Wazirpur Powrosova",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 32,
+   "city_name": "B. Baria",
+   "zones": [
+    {
+     "zone_id": 2678,
+     "zone_name": "Ajampur",
+     "areas": null
+    },
+    {
+     "zone_id": 546,
+     "zone_name": "Akhaura",
+     "areas": null
+    },
+    {
+     "zone_id": 2677,
+     "zone_name": "Akhaura Checkpost",
+     "areas": null
+    },
+    {
+     "zone_id": 728,
+     "zone_name": "Ashuganj Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 2661,
+     "zone_name": "Austagram Ashuganj",
+     "areas": null
+    },
+    {
+     "zone_id": 133,
+     "zone_name": "Bancharampur",
+     "areas": null
+    },
+    {
+     "zone_id": 748,
+     "zone_name": "Bijoynagar",
+     "areas": null
+    },
+    {
+     "zone_id": 547,
+     "zone_name": "Brahamanbaria Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 2660,
+     "zone_name": "Char Chartola",
+     "areas": null
+    },
+    {
+     "zone_id": 2672,
+     "zone_name": "Chargachh",
+     "areas": null
+    },
+    {
+     "zone_id": 548,
+     "zone_name": "Kasba",
+     "areas": null
+    },
+    {
+     "zone_id": 2666,
+     "zone_name": "Kasba Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 2667,
+     "zone_name": "Kasba West",
+     "areas": null
+    },
+    {
+     "zone_id": 2671,
+     "zone_name": "Kharera",
+     "areas": null
+    },
+    {
+     "zone_id": 2676,
+     "zone_name": "Khorompur",
+     "areas": null
+    },
+    {
+     "zone_id": 2669,
+     "zone_name": "Kuti",
+     "areas": null
+    },
+    {
+     "zone_id": 2663,
+     "zone_name": "Lalpur Ashuganj",
+     "areas": null
+    },
+    {
+     "zone_id": 2674,
+     "zone_name": "Mogra Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 2670,
+     "zone_name": "Mojlishpur-kasba",
+     "areas": null
+    },
+    {
+     "zone_id": 2673,
+     "zone_name": "Moniondha",
+     "areas": null
+    },
+    {
+     "zone_id": 549,
+     "zone_name": "Nabinagar",
+     "areas": null
+    },
+    {
+     "zone_id": 551,
+     "zone_name": "Nasirnagar",
+     "areas": null
+    },
+    {
+     "zone_id": 2668,
+     "zone_name": "Noyanpur",
+     "areas": null
+    },
+    {
+     "zone_id": 2665,
+     "zone_name": "Panishwar-Sarail",
+     "areas": null
+    },
+    {
+     "zone_id": 550,
+     "zone_name": "Sarail",
+     "areas": null
+    },
+    {
+     "zone_id": 2662,
+     "zone_name": "Sohagpur",
+     "areas": null
+    },
+    {
+     "zone_id": 2664,
+     "zone_name": "Talshahar",
+     "areas": null
+    },
+    {
+     "zone_id": 2675,
+     "zone_name": "Tontor Bazar",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 53,
+   "city_name": "Bhola",
+   "zones": [
+    {
+     "zone_id": 157,
+     "zone_name": "Bhola Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 900,
+     "zone_name": "Burhanuddin",
+     "areas": null
+    },
+    {
+     "zone_id": 903,
+     "zone_name": "Char fashion",
+     "areas": null
+    },
+    {
+     "zone_id": 904,
+     "zone_name": "Dokkhin aicha",
+     "areas": null
+    },
+    {
+     "zone_id": 899,
+     "zone_name": "Doulatkhan",
+     "areas": null
+    },
+    {
+     "zone_id": 901,
+     "zone_name": "Lalmohon",
+     "areas": null
+    },
+    {
+     "zone_id": 2453,
+     "zone_name": "Monpura",
+     "areas": null
+    },
+    {
+     "zone_id": 2128,
+     "zone_name": "Soshibushion",
+     "areas": null
+    },
+    {
+     "zone_id": 902,
+     "zone_name": "Tazumuddin",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 9,
+   "city_name": "Bogra",
+   "zones": [
+    {
+     "zone_id": 753,
+     "zone_name": "Adamdighi",
+     "areas": null
+    },
+    {
+     "zone_id": 480,
+     "zone_name": "Bogra - Gabtoli",
+     "areas": null
+    },
+    {
+     "zone_id": 104,
+     "zone_name": "Bogra Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 756,
+     "zone_name": "Dhunat",
+     "areas": null
+    },
+    {
+     "zone_id": 719,
+     "zone_name": "Dupchachia",
+     "areas": null
+    },
+    {
+     "zone_id": 479,
+     "zone_name": "Kahalu",
+     "areas": null
+    },
+    {
+     "zone_id": 754,
+     "zone_name": "Nandigram",
+     "areas": null
+    },
+    {
+     "zone_id": 752,
+     "zone_name": "Sariakandi",
+     "areas": null
+    },
+    {
+     "zone_id": 1488,
+     "zone_name": "Shahjahanpur",
+     "areas": null
+    },
+    {
+     "zone_id": 751,
+     "zone_name": "Shajahanpur-Bogra",
+     "areas": null
+    },
+    {
+     "zone_id": 757,
+     "zone_name": "Shantaher",
+     "areas": null
+    },
+    {
+     "zone_id": 478,
+     "zone_name": "Sherpur",
+     "areas": null
+    },
+    {
+     "zone_id": 481,
+     "zone_name": "Shibganj",
+     "areas": null
+    },
+    {
+     "zone_id": 755,
+     "zone_name": "Sonatola",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 8,
+   "city_name": "Chandpur",
+   "zones": [
+    {
+     "zone_id": 3017,
+     "zone_name": "Chandpur-Baburhat",
+     "areas": null
+    },
+    {
+     "zone_id": 102,
+     "zone_name": "Chandpur Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 667,
+     "zone_name": "Dokkhin Matlab",
+     "areas": null
+    },
+    {
+     "zone_id": 563,
+     "zone_name": "Faridganj",
+     "areas": null
+    },
+    {
+     "zone_id": 565,
+     "zone_name": "Hayemchar",
+     "areas": null
+    },
+    {
+     "zone_id": 564,
+     "zone_name": "Haziganj",
+     "areas": null
+    },
+    {
+     "zone_id": 566,
+     "zone_name": "Kachua",
+     "areas": null
+    },
+    {
+     "zone_id": 749,
+     "zone_name": "Matlab-Uttar",
+     "areas": null
+    },
+    {
+     "zone_id": 567,
+     "zone_name": "Shahrasti",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 15,
+   "city_name": "Chapainawabganj",
+   "zones": [
+    {
+     "zone_id": 558,
+     "zone_name": "Bholahat",
+     "areas": null
+    },
+    {
+     "zone_id": 111,
+     "zone_name": "Chapainawabganj Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 508,
+     "zone_name": "Gomastapur",
+     "areas": null
+    },
+    {
+     "zone_id": 559,
+     "zone_name": "Nachole",
+     "areas": null
+    },
+    {
+     "zone_id": 509,
+     "zone_name": "Shibganj",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 2,
+   "city_name": "Chittagong",
+   "zones": [
+    {
+     "zone_id": 2896,
+     "zone_name": "Airport Chittagong",
+     "areas": null
+    },
+    {
+     "zone_id": 78,
+     "zone_name": "Akbarsha",
+     "areas": null
+    },
+    {
+     "zone_id": 3013,
+     "zone_name": "Aman Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 434,
+     "zone_name": "Anawara",
+     "areas": null
+    },
+    {
+     "zone_id": 69,
+     "zone_name": "Andarkilla",
+     "areas": null
+    },
+    {
+     "zone_id": 453,
+     "zone_name": "Anowara",
+     "areas": null
+    },
+    {
+     "zone_id": 2966,
+     "zone_name": "Bahaddarhat",
+     "areas": null
+    },
+    {
+     "zone_id": 83,
+     "zone_name": "Bakoliya thana",
+     "areas": null
+    },
+    {
+     "zone_id": 2999,
+     "zone_name": "Baraiyarhat",
+     "areas": null
+    },
+    {
+     "zone_id": 459,
+     "zone_name": "Bashkhali",
+     "areas": null
+    },
+    {
+     "zone_id": 80,
+     "zone_name": "Bayazid",
+     "areas": null
+    },
+    {
+     "zone_id": 3012,
+     "zone_name": "Bhujpur",
+     "areas": null
+    },
+    {
+     "zone_id": 394,
+     "zone_name": "Bibir Hat - Fatikchori",
+     "areas": null
+    },
+    {
+     "zone_id": 681,
+     "zone_name": "Boalkhali",
+     "areas": null
+    },
+    {
+     "zone_id": 1027,
+     "zone_name": "Bondor",
+     "areas": null
+    },
+    {
+     "zone_id": 73,
+     "zone_name": "CEPZ",
+     "areas": null
+    },
+    {
+     "zone_id": 1015,
+     "zone_name": "Chandanaish",
+     "areas": null
+    },
+    {
+     "zone_id": 375,
+     "zone_name": "Chandgaon",
+     "areas": null
+    },
+    {
+     "zone_id": 79,
+     "zone_name": "Chawkbazar (Chattogram)",
+     "areas": null
+    },
+    {
+     "zone_id": 88,
+     "zone_name": "Chawkbazar North Side",
+     "areas": null
+    },
+    {
+     "zone_id": 460,
+     "zone_name": "CTG - Lohagara",
+     "areas": null
+    },
+    {
+     "zone_id": 1032,
+     "zone_name": "Dohajari",
+     "areas": null
+    },
+    {
+     "zone_id": 86,
+     "zone_name": "Double mooring",
+     "areas": null
+    },
+    {
+     "zone_id": 400,
+     "zone_name": "East Joara",
+     "areas": null
+    },
+    {
+     "zone_id": 405,
+     "zone_name": "Enayet bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 2892,
+     "zone_name": "Estrin refinery housing",
+     "areas": null
+    },
+    {
+     "zone_id": 417,
+     "zone_name": "Fatikchhari",
+     "areas": null
+    },
+    {
+     "zone_id": 75,
+     "zone_name": "Halishahar",
+     "areas": null
+    },
+    {
+     "zone_id": 2912,
+     "zone_name": "haque shaheb er Goli",
+     "areas": null
+    },
+    {
+     "zone_id": 81,
+     "zone_name": "Hathazari",
+     "areas": null
+    },
+    {
+     "zone_id": 2906,
+     "zone_name": "Housing Colony",
+     "areas": null
+    },
+    {
+     "zone_id": 3000,
+     "zone_name": "Jorarganj Rastar matha",
+     "areas": null
+    },
+    {
+     "zone_id": 3001,
+     "zone_name": "Jorargonj",
+     "areas": null
+    },
+    {
+     "zone_id": 993,
+     "zone_name": "Karnophuli",
+     "areas": null
+    },
+    {
+     "zone_id": 2714,
+     "zone_name": "Karolia-Takia Fatikchori",
+     "areas": null
+    },
+    {
+     "zone_id": 2891,
+     "zone_name": "Katghor",
+     "areas": null
+    },
+    {
+     "zone_id": 2721,
+     "zone_name": "Kazirhat Borobill-Fatikchori",
+     "areas": null
+    },
+    {
+     "zone_id": 716,
+     "zone_name": "Keranihat",
+     "areas": null
+    },
+    {
+     "zone_id": 2908,
+     "zone_name": "Khalpar mazar goli",
+     "areas": null
+    },
+    {
+     "zone_id": 84,
+     "zone_name": "Khulshi",
+     "areas": null
+    },
+    {
+     "zone_id": 2468,
+     "zone_name": "Korean EPZ - Anwara ",
+     "areas": null
+    },
+    {
+     "zone_id": 364,
+     "zone_name": "Kotowali Chittagong",
+     "areas": null
+    },
+    {
+     "zone_id": 987,
+     "zone_name": "Kotwali (Chattogram)",
+     "areas": null
+    },
+    {
+     "zone_id": 70,
+     "zone_name": "Lalkhan Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 87,
+     "zone_name": "Mirsharai",
+     "areas": null
+    },
+    {
+     "zone_id": 2476,
+     "zone_name": "Muradpur - Bibirhat",
+     "areas": null
+    },
+    {
+     "zone_id": 685,
+     "zone_name": "Nasirabad",
+     "areas": null
+    },
+    {
+     "zone_id": 703,
+     "zone_name": "Nazirhat",
+     "areas": null
+    },
+    {
+     "zone_id": 72,
+     "zone_name": "New Market CTG",
+     "areas": null
+    },
+    {
+     "zone_id": 366,
+     "zone_name": "New Mooring",
+     "areas": null
+    },
+    {
+     "zone_id": 458,
+     "zone_name": "Notunbridge",
+     "areas": null
+    },
+    {
+     "zone_id": 2713,
+     "zone_name": "On-Demand-Chattogram",
+     "areas": null
+    },
+    {
+     "zone_id": 986,
+     "zone_name": "Pahartoli-Halishahar",
+     "areas": null
+    },
+    {
+     "zone_id": 2658,
+     "zone_name": "Pahartoli-Raozan",
+     "areas": null
+    },
+    {
+     "zone_id": 333,
+     "zone_name": "Panchlaish ctg",
+     "areas": null
+    },
+    {
+     "zone_id": 457,
+     "zone_name": "Patia",
+     "areas": null
+    },
+    {
+     "zone_id": 370,
+     "zone_name": "Potenga",
+     "areas": null
+    },
+    {
+     "zone_id": 378,
+     "zone_name": "Rangunia",
+     "areas": null
+    },
+    {
+     "zone_id": 2475,
+     "zone_name": "Rangunia - Ranirhat",
+     "areas": null
+    },
+    {
+     "zone_id": 68,
+     "zone_name": "Raozan",
+     "areas": null
+    },
+    {
+     "zone_id": 365,
+     "zone_name": "Sadarghat (Chattogram)",
+     "areas": null
+    },
+    {
+     "zone_id": 705,
+     "zone_name": "Sandwip",
+     "areas": null
+    },
+    {
+     "zone_id": 371,
+     "zone_name": "Satkaniya",
+     "areas": null
+    },
+    {
+     "zone_id": 382,
+     "zone_name": "Sholakbahar",
+     "areas": null
+    },
+    {
+     "zone_id": 436,
+     "zone_name": "Shulokhbor",
+     "areas": null
+    },
+    {
+     "zone_id": 420,
+     "zone_name": "Sitakunda",
+     "areas": null
+    },
+    {
+     "zone_id": 1026,
+     "zone_name": "Vatiary",
+     "areas": null
+    },
+    {
+     "zone_id": 730,
+     "zone_name": "Zorargonj",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 61,
+   "city_name": "Chuadanga",
+   "zones": [
+    {
+     "zone_id": 647,
+     "zone_name": "Alamdanga",
+     "areas": null
+    },
+    {
+     "zone_id": 165,
+     "zone_name": "Chuadanga Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 591,
+     "zone_name": "Damurhuda",
+     "areas": null
+    },
+    {
+     "zone_id": 968,
+     "zone_name": "Darshana",
+     "areas": null
+    },
+    {
+     "zone_id": 592,
+     "zone_name": "Doulatganj",
+     "areas": null
+    },
+    {
+     "zone_id": 646,
+     "zone_name": "Jiban nagar",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 11,
+   "city_name": "Cox's Bazar",
+   "zones": [
+    {
+     "zone_id": 107,
+     "zone_name": "Chakaria",
+     "areas": null
+    },
+    {
+     "zone_id": 106,
+     "zone_name": "Cox's bazar Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 898,
+     "zone_name": "Eidgah",
+     "areas": null
+    },
+    {
+     "zone_id": 638,
+     "zone_name": "Kutubdia",
+     "areas": null
+    },
+    {
+     "zone_id": 896,
+     "zone_name": "Moheshkhali",
+     "areas": null
+    },
+    {
+     "zone_id": 1008,
+     "zone_name": "Naikhongchori",
+     "areas": null
+    },
+    {
+     "zone_id": 560,
+     "zone_name": "Pakua",
+     "areas": null
+    },
+    {
+     "zone_id": 561,
+     "zone_name": "Ramu",
+     "areas": null
+    },
+    {
+     "zone_id": 897,
+     "zone_name": "Teknaf",
+     "areas": null
+    },
+    {
+     "zone_id": 562,
+     "zone_name": "Ukhia",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 5,
+   "city_name": "Cumilla",
+   "zones": [
+    {
+     "zone_id": 2019,
+     "zone_name": "Adarsha Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 2139,
+     "zone_name": "Bagmaranorth",
+     "areas": null
+    },
+    {
+     "zone_id": 2140,
+     "zone_name": "Bagmara South",
+     "areas": null
+    },
+    {
+     "zone_id": 2258,
+     "zone_name": "Bakoi",
+     "areas": null
+    },
+    {
+     "zone_id": 2931,
+     "zone_name": "Barashalghar",
+     "areas": null
+    },
+    {
+     "zone_id": 534,
+     "zone_name": "Barura",
+     "areas": null
+    },
+    {
+     "zone_id": 738,
+     "zone_name": "Batakandi",
+     "areas": null
+    },
+    {
+     "zone_id": 2236,
+     "zone_name": "Belghar south",
+     "areas": null
+    },
+    {
+     "zone_id": 2218,
+     "zone_name": "Belghar Uttor ",
+     "areas": null
+    },
+    {
+     "zone_id": 2261,
+     "zone_name": "Bhuloin North ",
+     "areas": null
+    },
+    {
+     "zone_id": 3131,
+     "zone_name": "Bijoypur",
+     "areas": null
+    },
+    {
+     "zone_id": 91,
+     "zone_name": "B.Para",
+     "areas": null
+    },
+    {
+     "zone_id": 92,
+     "zone_name": "B. Para - Burichang",
+     "areas": null
+    },
+    {
+     "zone_id": 98,
+     "zone_name": "Chandina",
+     "areas": null
+    },
+    {
+     "zone_id": 2134,
+     "zone_name": "chandina bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 97,
+     "zone_name": "Chauddagram",
+     "areas": null
+    },
+    {
+     "zone_id": 1497,
+     "zone_name": "Chayfullakandi",
+     "areas": null
+    },
+    {
+     "zone_id": 732,
+     "zone_name": "Comilla Companigonj",
+     "areas": null
+    },
+    {
+     "zone_id": 741,
+     "zone_name": "Cumilla Cantonment",
+     "areas": null
+    },
+    {
+     "zone_id": 3129,
+     "zone_name": "Cumilla Kotbari",
+     "areas": null
+    },
+    {
+     "zone_id": 93,
+     "zone_name": "Cumilla Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 734,
+     "zone_name": "Cumilla Sadar Dakkhin ",
+     "areas": null
+    },
+    {
+     "zone_id": 545,
+     "zone_name": "Daudkandi",
+     "areas": null
+    },
+    {
+     "zone_id": 1528,
+     "zone_name": "Delivery Cumilla City A",
+     "areas": null
+    },
+    {
+     "zone_id": 1529,
+     "zone_name": "Delivery Cumilla City B",
+     "areas": null
+    },
+    {
+     "zone_id": 99,
+     "zone_name": "Devidwar",
+     "areas": null
+    },
+    {
+     "zone_id": 736,
+     "zone_name": "Eliotgonj",
+     "areas": null
+    },
+    {
+     "zone_id": 1496,
+     "zone_name": "Farry Ghat",
+     "areas": null
+    },
+    {
+     "zone_id": 737,
+     "zone_name": "Gouripur",
+     "areas": null
+    },
+    {
+     "zone_id": 96,
+     "zone_name": "Homna",
+     "areas": null
+    },
+    {
+     "zone_id": 2020,
+     "zone_name": "Kangshanagar ",
+     "areas": null
+    },
+    {
+     "zone_id": 731,
+     "zone_name": "Kotbari",
+     "areas": null
+    },
+    {
+     "zone_id": 2135,
+     "zone_name": "Kutumpur",
+     "areas": null
+    },
+    {
+     "zone_id": 94,
+     "zone_name": "Laksam",
+     "areas": null
+    },
+    {
+     "zone_id": 735,
+     "zone_name": "Lalmai",
+     "areas": null
+    },
+    {
+     "zone_id": 2132,
+     "zone_name": "Madaiya Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 3133,
+     "zone_name": "Mainamati",
+     "areas": null
+    },
+    {
+     "zone_id": 740,
+     "zone_name": "Meghna ",
+     "areas": null
+    },
+    {
+     "zone_id": 552,
+     "zone_name": "Mia-Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 3134,
+     "zone_name": "Mokam",
+     "areas": null
+    },
+    {
+     "zone_id": 733,
+     "zone_name": "Monohorgonj",
+     "areas": null
+    },
+    {
+     "zone_id": 2034,
+     "zone_name": "Moynamoti",
+     "areas": null
+    },
+    {
+     "zone_id": 103,
+     "zone_name": "Muddafarganj",
+     "areas": null
+    },
+    {
+     "zone_id": 553,
+     "zone_name": "Muradnagar",
+     "areas": null
+    },
+    {
+     "zone_id": 95,
+     "zone_name": "Nangolkot",
+     "areas": null
+    },
+    {
+     "zone_id": 2021,
+     "zone_name": "Nimshar",
+     "areas": null
+    },
+    {
+     "zone_id": 2259,
+     "zone_name": "Perul North",
+     "areas": null
+    },
+    {
+     "zone_id": 2260,
+     "zone_name": "Perul South",
+     "areas": null
+    },
+    {
+     "zone_id": 2755,
+     "zone_name": "rajameher",
+     "areas": null
+    },
+    {
+     "zone_id": 2933,
+     "zone_name": "Rasulpur",
+     "areas": null
+    },
+    {
+     "zone_id": 1494,
+     "zone_name": "Ruposhdi",
+     "areas": null
+    },
+    {
+     "zone_id": 3130,
+     "zone_name": "Sadar South",
+     "areas": null
+    },
+    {
+     "zone_id": 3135,
+     "zone_name": "Sholanal",
+     "areas": null
+    },
+    {
+     "zone_id": 1495,
+     "zone_name": "Sonarampur",
+     "areas": null
+    },
+    {
+     "zone_id": 2455,
+     "zone_name": "Sultanpur Union",
+     "areas": null
+    },
+    {
+     "zone_id": 739,
+     "zone_name": "Titash",
+     "areas": null
+    },
+    {
+     "zone_id": 3132,
+     "zone_name": "Ward No-08",
+     "areas": null
+    },
+    {
+     "zone_id": 2930,
+     "zone_name": "Yousufpur",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 1,
+   "city_name": "Dhaka",
+   "zones": [
+    {
+     "zone_id": 298,
+     "zone_name": "60 feet",
+     "areas": null
+    },
+    {
+     "zone_id": 1070,
+     "zone_name": "Abdullahpur Uttara",
+     "areas": null
+    },
+    {
+     "zone_id": 1066,
+     "zone_name": "Abul Hotel",
+     "areas": null
+    },
+    {
+     "zone_id": 52,
+     "zone_name": "Adabor",
+     "areas": null
+    },
+    {
+     "zone_id": 1094,
+     "zone_name": "Adarsha Nagar - Kutubpur",
+     "areas": null
+    },
+    {
+     "zone_id": 300,
+     "zone_name": "Aftab Nagar",
+     "areas": null
+    },
+    {
+     "zone_id": 1764,
+     "zone_name": "Aganagar",
+     "areas": null
+    },
+    {
+     "zone_id": 17,
+     "zone_name": "Agargaon",
+     "areas": null
+    },
+    {
+     "zone_id": 1108,
+     "zone_name": "Agargaon-Taltola",
+     "areas": null
+    },
+    {
+     "zone_id": 1757,
+     "zone_name": "Akran Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 2700,
+     "zone_name": "Ali Nagar Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1465,
+     "zone_name": "Amin Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1765,
+     "zone_name": "Amritopur",
+     "areas": null
+    },
+    {
+     "zone_id": 1749,
+     "zone_name": "Amtola",
+     "areas": null
+    },
+    {
+     "zone_id": 317,
+     "zone_name": "Arambag",
+     "areas": null
+    },
+    {
+     "zone_id": 965,
+     "zone_name": "Ashkona",
+     "areas": null
+    },
+    {
+     "zone_id": 1538,
+     "zone_name": "Ashulia Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1041,
+     "zone_name": "azampur (Uttara)",
+     "areas": null
+    },
+    {
+     "zone_id": 55,
+     "zone_name": "Azimpur (Lalbag)",
+     "areas": null
+    },
+    {
+     "zone_id": 30,
+     "zone_name": "Badda",
+     "areas": null
+    },
+    {
+     "zone_id": 312,
+     "zone_name": "Baily Road",
+     "areas": null
+    },
+    {
+     "zone_id": 1476,
+     "zone_name": "Baipail",
+     "areas": null
+    },
+    {
+     "zone_id": 274,
+     "zone_name": "Bakshi Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1466,
+     "zone_name": "Bakurta",
+     "areas": null
+    },
+    {
+     "zone_id": 292,
+     "zone_name": "Balughat",
+     "areas": null
+    },
+    {
+     "zone_id": 1,
+     "zone_name": "Banani",
+     "areas": null
+    },
+    {
+     "zone_id": 181,
+     "zone_name": "Banani DOHS",
+     "areas": null
+    },
+    {
+     "zone_id": 1763,
+     "zone_name": "banani hq",
+     "areas": null
+    },
+    {
+     "zone_id": 24,
+     "zone_name": "Banasree (Block A-G)",
+     "areas": null
+    },
+    {
+     "zone_id": 1058,
+     "zone_name": "Banasree (Block H-J)",
+     "areas": null
+    },
+    {
+     "zone_id": 40,
+     "zone_name": "Bangla bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 355,
+     "zone_name": "Banglamotor",
+     "areas": null
+    },
+    {
+     "zone_id": 250,
+     "zone_name": "Bangshal",
+     "areas": null
+    },
+    {
+     "zone_id": 1531,
+     "zone_name": "Bank Colony, Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 958,
+     "zone_name": "Baridhara Diplomatic Zone",
+     "areas": null
+    },
+    {
+     "zone_id": 959,
+     "zone_name": "Baridhara DOHS",
+     "areas": null
+    },
+    {
+     "zone_id": 960,
+     "zone_name": "Baridhara J Block",
+     "areas": null
+    },
+    {
+     "zone_id": 1747,
+     "zone_name": "Barobaria",
+     "areas": null
+    },
+    {
+     "zone_id": 1477,
+     "zone_name": "Baroipara",
+     "areas": null
+    },
+    {
+     "zone_id": 303,
+     "zone_name": "Bashabo",
+     "areas": null
+    },
+    {
+     "zone_id": 6,
+     "zone_name": "Bashundhara R/A",
+     "areas": null
+    },
+    {
+     "zone_id": 176,
+     "zone_name": "Bawnia",
+     "areas": null
+    },
+    {
+     "zone_id": 1138,
+     "zone_name": "Begunbari",
+     "areas": null
+    },
+    {
+     "zone_id": 1132,
+     "zone_name": "Benaroshi Polli",
+     "areas": null
+    },
+    {
+     "zone_id": 1169,
+     "zone_name": "Benaroshi polli Blok A",
+     "areas": null
+    },
+    {
+     "zone_id": 1170,
+     "zone_name": "Benaroshi polli Blok B,C",
+     "areas": null
+    },
+    {
+     "zone_id": 1171,
+     "zone_name": "Benaroshi polli Blok D",
+     "areas": null
+    },
+    {
+     "zone_id": 981,
+     "zone_name": "Beraid",
+     "areas": null
+    },
+    {
+     "zone_id": 1554,
+     "zone_name": "Bibir Bagicha",
+     "areas": null
+    },
+    {
+     "zone_id": 1167,
+     "zone_name": "Block A,B, Mirpur 6",
+     "areas": null
+    },
+    {
+     "zone_id": 1154,
+     "zone_name": "Block A, C, Mirpur 11",
+     "areas": null
+    },
+    {
+     "zone_id": 1155,
+     "zone_name": "Block B, D, Mirpur 11",
+     "areas": null
+    },
+    {
+     "zone_id": 1166,
+     "zone_name": "Block D,E , Mirpur 6",
+     "areas": null
+    },
+    {
+     "zone_id": 1165,
+     "zone_name": "Block-E, Mirpur 12",
+     "areas": null
+    },
+    {
+     "zone_id": 1759,
+     "zone_name": "Bolivodro",
+     "areas": null
+    },
+    {
+     "zone_id": 1503,
+     "zone_name": "Borobag",
+     "areas": null
+    },
+    {
+     "zone_id": 2705,
+     "zone_name": "Borogram",
+     "areas": null
+    },
+    {
+     "zone_id": 964,
+     "zone_name": "Boro Moghbazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1499,
+     "zone_name": "Bosila",
+     "areas": null
+    },
+    {
+     "zone_id": 1785,
+     "zone_name": "Brahmonkitta",
+     "areas": null
+    },
+    {
+     "zone_id": 351,
+     "zone_name": "BUET",
+     "areas": null
+    },
+    {
+     "zone_id": 1168,
+     "zone_name": "Bulk Merchant",
+     "areas": null
+    },
+    {
+     "zone_id": 2752,
+     "zone_name": "Central Fulfillment",
+     "areas": null
+    },
+    {
+     "zone_id": 972,
+     "zone_name": "Central Road",
+     "areas": null
+    },
+    {
+     "zone_id": 1478,
+     "zone_name": "Chakraborty",
+     "areas": null
+    },
+    {
+     "zone_id": 1539,
+     "zone_name": "Charabag, Ashulia",
+     "areas": null
+    },
+    {
+     "zone_id": 630,
+     "zone_name": "ChawkBazar (Dhaka)",
+     "areas": null
+    },
+    {
+     "zone_id": 1766,
+     "zone_name": "Chunkutia",
+     "areas": null
+    },
+    {
+     "zone_id": 2708,
+     "zone_name": "Company Ghat",
+     "areas": null
+    },
+    {
+     "zone_id": 15,
+     "zone_name": "Dakshinkhan",
+     "areas": null
+    },
+    {
+     "zone_id": 287,
+     "zone_name": "Darussalam",
+     "areas": null
+    },
+    {
+     "zone_id": 245,
+     "zone_name": "Demra",
+     "areas": null
+    },
+    {
+     "zone_id": 1533,
+     "zone_name": "Deogao, Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 342,
+     "zone_name": "Dhaka cantonment",
+     "areas": null
+    },
+    {
+     "zone_id": 1056,
+     "zone_name": "Dhaka Medical",
+     "areas": null
+    },
+    {
+     "zone_id": 1501,
+     "zone_name": "Dhaka Uddyan",
+     "areas": null
+    },
+    {
+     "zone_id": 200,
+     "zone_name": "Dhaka University",
+     "areas": null
+    },
+    {
+     "zone_id": 1744,
+     "zone_name": "Dhamrai",
+     "areas": null
+    },
+    {
+     "zone_id": 1016,
+     "zone_name": "Dhamrai , Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 62,
+     "zone_name": "Dhanmondi",
+     "areas": null
+    },
+    {
+     "zone_id": 1552,
+     "zone_name": "Dholaipar",
+     "areas": null
+    },
+    {
+     "zone_id": 979,
+     "zone_name": "Dholpur",
+     "areas": null
+    },
+    {
+     "zone_id": 264,
+     "zone_name": "Dhonia",
+     "areas": null
+    },
+    {
+     "zone_id": 1745,
+     "zone_name": "Dhulivita",
+     "areas": null
+    },
+    {
+     "zone_id": 1045,
+     "zone_name": "Diabari",
+     "areas": null
+    },
+    {
+     "zone_id": 966,
+     "zone_name": "DIT Road",
+     "areas": null
+    },
+    {
+     "zone_id": 1948,
+     "zone_name": "Document-Central",
+     "areas": null
+    },
+    {
+     "zone_id": 1075,
+     "zone_name": "Dohar",
+     "areas": null
+    },
+    {
+     "zone_id": 23,
+     "zone_name": "ECB",
+     "areas": null
+    },
+    {
+     "zone_id": 967,
+     "zone_name": "Elephant Road",
+     "areas": null
+    },
+    {
+     "zone_id": 1479,
+     "zone_name": "EPZ",
+     "areas": null
+    },
+    {
+     "zone_id": 1079,
+     "zone_name": "Equria Thana",
+     "areas": null
+    },
+    {
+     "zone_id": 311,
+     "zone_name": "Eskaton",
+     "areas": null
+    },
+    {
+     "zone_id": 1149,
+     "zone_name": "Estern Housing",
+     "areas": null
+    },
+    {
+     "zone_id": 1131,
+     "zone_name": "Extension Pallabi",
+     "areas": null
+    },
+    {
+     "zone_id": 13,
+     "zone_name": "Faidabad",
+     "areas": null
+    },
+    {
+     "zone_id": 978,
+     "zone_name": "Faridabad",
+     "areas": null
+    },
+    {
+     "zone_id": 46,
+     "zone_name": "Farmgate",
+     "areas": null
+    },
+    {
+     "zone_id": 1469,
+     "zone_name": "Fulbariya",
+     "areas": null
+    },
+    {
+     "zone_id": 293,
+     "zone_name": "Gabtoli",
+     "areas": null
+    },
+    {
+     "zone_id": 42,
+     "zone_name": "Gandaria",
+     "areas": null
+    },
+    {
+     "zone_id": 1537,
+     "zone_name": "Ganda, Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 1767,
+     "zone_name": "GhatarChar",
+     "areas": null
+    },
+    {
+     "zone_id": 1097,
+     "zone_name": "Giridhara Abashik",
+     "areas": null
+    },
+    {
+     "zone_id": 1541,
+     "zone_name": "Gobindopur",
+     "areas": null
+    },
+    {
+     "zone_id": 1768,
+     "zone_name": "Golam Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 254,
+     "zone_name": "Gopibagh",
+     "areas": null
+    },
+    {
+     "zone_id": 308,
+     "zone_name": "Goran",
+     "areas": null
+    },
+    {
+     "zone_id": 1062,
+     "zone_name": "Gulbagh",
+     "areas": null
+    },
+    {
+     "zone_id": 35,
+     "zone_name": "Gulisthan",
+     "areas": null
+    },
+    {
+     "zone_id": 4,
+     "zone_name": "Gulshan 1",
+     "areas": null
+    },
+    {
+     "zone_id": 5,
+     "zone_name": "Gulshan 2",
+     "areas": null
+    },
+    {
+     "zone_id": 2706,
+     "zone_name": "Hasan Nagar",
+     "areas": null
+    },
+    {
+     "zone_id": 1769,
+     "zone_name": "Hasnabad",
+     "areas": null
+    },
+    {
+     "zone_id": 213,
+     "zone_name": "Hatirpool",
+     "areas": null
+    },
+    {
+     "zone_id": 56,
+     "zone_name": "Hazaribagh",
+     "areas": null
+    },
+    {
+     "zone_id": 1467,
+     "zone_name": "Hemayetpur",
+     "areas": null
+    },
+    {
+     "zone_id": 1043,
+     "zone_name": "house building",
+     "areas": null
+    },
+    {
+     "zone_id": 1935,
+     "zone_name": "Huzurbari Gate",
+     "areas": null
+    },
+    {
+     "zone_id": 1035,
+     "zone_name": "Ibrahimpur",
+     "areas": null
+    },
+    {
+     "zone_id": 1984,
+     "zone_name": "Islambag",
+     "areas": null
+    },
+    {
+     "zone_id": 257,
+     "zone_name": "Islampur",
+     "areas": null
+    },
+    {
+     "zone_id": 243,
+     "zone_name": "Islampur (Dhamrai)",
+     "areas": null
+    },
+    {
+     "zone_id": 1520,
+     "zone_name": "Jahangirnagar, Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 1473,
+     "zone_name": "Jamgora",
+     "areas": null
+    },
+    {
+     "zone_id": 1054,
+     "zone_name": "Jhauchor",
+     "areas": null
+    },
+    {
+     "zone_id": 2704,
+     "zone_name": "Jhawlahati",
+     "areas": null
+    },
+    {
+     "zone_id": 61,
+     "zone_name": "Jigatola",
+     "areas": null
+    },
+    {
+     "zone_id": 1063,
+     "zone_name": "Joardar Lane",
+     "areas": null
+    },
+    {
+     "zone_id": 1934,
+     "zone_name": "Jonopoth More Bus Stop",
+     "areas": null
+    },
+    {
+     "zone_id": 1150,
+     "zone_name": "Journalist Residential Area",
+     "areas": null
+    },
+    {
+     "zone_id": 977,
+     "zone_name": "Jurain",
+     "areas": null
+    },
+    {
+     "zone_id": 980,
+     "zone_name": "Kadamtoli",
+     "areas": null
+    },
+    {
+     "zone_id": 63,
+     "zone_name": "Kalabagan",
+     "areas": null
+    },
+    {
+     "zone_id": 1491,
+     "zone_name": "kalachadpur",
+     "areas": null
+    },
+    {
+     "zone_id": 1746,
+     "zone_name": "Kalampur",
+     "areas": null
+    },
+    {
+     "zone_id": 1771,
+     "zone_name": "Kalindi",
+     "areas": null
+    },
+    {
+     "zone_id": 64,
+     "zone_name": "Kallyanpur",
+     "areas": null
+    },
+    {
+     "zone_id": 252,
+     "zone_name": "Kamalapur",
+     "areas": null
+    },
+    {
+     "zone_id": 655,
+     "zone_name": "Kamranggirchar",
+     "areas": null
+    },
+    {
+     "zone_id": 2702,
+     "zone_name": "Kamrangirchar Thana",
+     "areas": null
+    },
+    {
+     "zone_id": 1938,
+     "zone_name": "Karatitola",
+     "areas": null
+    },
+    {
+     "zone_id": 1556,
+     "zone_name": "Katashur",
+     "areas": null
+    },
+    {
+     "zone_id": 1536,
+     "zone_name": "Katghora, Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 59,
+     "zone_name": "Kathalbagan",
+     "areas": null
+    },
+    {
+     "zone_id": 1750,
+     "zone_name": "Kawalipara",
+     "areas": null
+    },
+    {
+     "zone_id": 16,
+     "zone_name": "Kawla",
+     "areas": null
+    },
+    {
+     "zone_id": 58,
+     "zone_name": "Kawran Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 286,
+     "zone_name": "Kazipara",
+     "areas": null
+    },
+    {
+     "zone_id": 1772,
+     "zone_name": "Keraniganj Abdullahpur",
+     "areas": null
+    },
+    {
+     "zone_id": 1773,
+     "zone_name": "Keraniganj Atibazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1774,
+     "zone_name": "Keraniganj BoshundhoraRiverview ",
+     "areas": null
+    },
+    {
+     "zone_id": 1770,
+     "zone_name": "Keraniganj Kaliganj",
+     "areas": null
+    },
+    {
+     "zone_id": 1077,
+     "zone_name": "Keraniganj Model Thana",
+     "areas": null
+    },
+    {
+     "zone_id": 1775,
+     "zone_name": "Keraniganj Rajendrapur",
+     "areas": null
+    },
+    {
+     "zone_id": 66,
+     "zone_name": "Keraniganj Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 1776,
+     "zone_name": "Khejurbag",
+     "areas": null
+    },
+    {
+     "zone_id": 29,
+     "zone_name": "Khilgaon",
+     "areas": null
+    },
+    {
+     "zone_id": 178,
+     "zone_name": "Khilkhet",
+     "areas": null
+    },
+    {
+     "zone_id": 1777,
+     "zone_name": "Kholamura",
+     "areas": null
+    },
+    {
+     "zone_id": 1748,
+     "zone_name": "Khorarchar",
+     "areas": null
+    },
+    {
+     "zone_id": 290,
+     "zone_name": "Kochukhet",
+     "areas": null
+    },
+    {
+     "zone_id": 1778,
+     "zone_name": "Kodomtoli.",
+     "areas": null
+    },
+    {
+     "zone_id": 1779,
+     "zone_name": "Kolatia",
+     "areas": null
+    },
+    {
+     "zone_id": 1756,
+     "zone_name": "Kolma",
+     "areas": null
+    },
+    {
+     "zone_id": 1780,
+     "zone_name": "Konakhola",
+     "areas": null
+    },
+    {
+     "zone_id": 247,
+     "zone_name": "Konapara",
+     "areas": null
+    },
+    {
+     "zone_id": 239,
+     "zone_name": "Kotwali (Dhaka)",
+     "areas": null
+    },
+    {
+     "zone_id": 2707,
+     "zone_name": "Koyla Ghat",
+     "areas": null
+    },
+    {
+     "zone_id": 177,
+     "zone_name": "Kuril",
+     "areas": null
+    },
+    {
+     "zone_id": 1551,
+     "zone_name": "Kutubkhali",
+     "areas": null
+    },
+    {
+     "zone_id": 260,
+     "zone_name": "Lakshmibazar",
+     "areas": null
+    },
+    {
+     "zone_id": 57,
+     "zone_name": "Lalbag",
+     "areas": null
+    },
+    {
+     "zone_id": 1036,
+     "zone_name": "Lalkuthi",
+     "areas": null
+    },
+    {
+     "zone_id": 1498,
+     "zone_name": "Lalmatia",
+     "areas": null
+    },
+    {
+     "zone_id": 1540,
+     "zone_name": "LaxmiBazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1102,
+     "zone_name": "london market",
+     "areas": null
+    },
+    {
+     "zone_id": 1140,
+     "zone_name": "lost",
+     "areas": null
+    },
+    {
+     "zone_id": 1157,
+     "zone_name": "Love Road, Mirpur-2",
+     "areas": null
+    },
+    {
+     "zone_id": 1093,
+     "zone_name": "Madani nagar",
+     "areas": null
+    },
+    {
+     "zone_id": 2699,
+     "zone_name": "Madbor Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1065,
+     "zone_name": "Malibagh  Baganbari",
+     "areas": null
+    },
+    {
+     "zone_id": 1060,
+     "zone_name": "Malibagh College Road",
+     "areas": null
+    },
+    {
+     "zone_id": 1061,
+     "zone_name": "Malibagh Lane",
+     "areas": null
+    },
+    {
+     "zone_id": 1064,
+     "zone_name": "Malibagh Pabna Colony",
+     "areas": null
+    },
+    {
+     "zone_id": 1937,
+     "zone_name": "Maloncho Road",
+     "areas": null
+    },
+    {
+     "zone_id": 971,
+     "zone_name": "Manda",
+     "areas": null
+    },
+    {
+     "zone_id": 337,
+     "zone_name": "Manikdi",
+     "areas": null
+    },
+    {
+     "zone_id": 251,
+     "zone_name": "Manik Nagar",
+     "areas": null
+    },
+    {
+     "zone_id": 1158,
+     "zone_name": "Masjid Market, Mirpur 2",
+     "areas": null
+    },
+    {
+     "zone_id": 291,
+     "zone_name": "Matikata",
+     "areas": null
+    },
+    {
+     "zone_id": 255,
+     "zone_name": "Matuail",
+     "areas": null
+    },
+    {
+     "zone_id": 1134,
+     "zone_name": "Mazar road",
+     "areas": null
+    },
+    {
+     "zone_id": 1099,
+     "zone_name": "Middle Rosulbag",
+     "areas": null
+    },
+    {
+     "zone_id": 1553,
+     "zone_name": "Mirhazirbag",
+     "areas": null
+    },
+    {
+     "zone_id": 171,
+     "zone_name": "Mirpur 1",
+     "areas": null
+    },
+    {
+     "zone_id": 19,
+     "zone_name": "Mirpur 10",
+     "areas": null
+    },
+    {
+     "zone_id": 20,
+     "zone_name": "Mirpur 11",
+     "areas": null
+    },
+    {
+     "zone_id": 1156,
+     "zone_name": "Mirpur 11 Lalmatia",
+     "areas": null
+    },
+    {
+     "zone_id": 280,
+     "zone_name": "Mirpur 12",
+     "areas": null
+    },
+    {
+     "zone_id": 1163,
+     "zone_name": "Mirpur 12 Block A,C",
+     "areas": null
+    },
+    {
+     "zone_id": 1164,
+     "zone_name": "Mirpur 12 Block-Dhak, B",
+     "areas": null
+    },
+    {
+     "zone_id": 1176,
+     "zone_name": "Mirpur 12 Block Ta",
+     "areas": null
+    },
+    {
+     "zone_id": 717,
+     "zone_name": "Mirpur 13",
+     "areas": null
+    },
+    {
+     "zone_id": 21,
+     "zone_name": "Mirpur 14",
+     "areas": null
+    },
+    {
+     "zone_id": 1151,
+     "zone_name": "Mirpur 1 Market Area",
+     "areas": null
+    },
+    {
+     "zone_id": 22,
+     "zone_name": "Mirpur 2",
+     "areas": null
+    },
+    {
+     "zone_id": 283,
+     "zone_name": "Mirpur 6",
+     "areas": null
+    },
+    {
+     "zone_id": 1172,
+     "zone_name": "Mirpur 6 (Block C)",
+     "areas": null
+    },
+    {
+     "zone_id": 475,
+     "zone_name": "Mirpur 7",
+     "areas": null
+    },
+    {
+     "zone_id": 1159,
+     "zone_name": "Mirpur Cantonment",
+     "areas": null
+    },
+    {
+     "zone_id": 1174,
+     "zone_name": "Mirpur Cantonment (Ave new 3 )",
+     "areas": null
+    },
+    {
+     "zone_id": 281,
+     "zone_name": "Mirpur DOHS",
+     "areas": null
+    },
+    {
+     "zone_id": 1173,
+     "zone_name": "Mirpur DOHS (Ave new 2)",
+     "areas": null
+    },
+    {
+     "zone_id": 1175,
+     "zone_name": "Mirpur DOHS (Ave New 9)",
+     "areas": null
+    },
+    {
+     "zone_id": 1161,
+     "zone_name": "Mirpur-Rupnagar",
+     "areas": null
+    },
+    {
+     "zone_id": 315,
+     "zone_name": "Modhubag",
+     "areas": null
+    },
+    {
+     "zone_id": 32,
+     "zone_name": "Mogbazar",
+     "areas": null
+    },
+    {
+     "zone_id": 2,
+     "zone_name": "Mohakhali",
+     "areas": null
+    },
+    {
+     "zone_id": 11,
+     "zone_name": "Mohakhali DOHS",
+     "areas": null
+    },
+    {
+     "zone_id": 50,
+     "zone_name": "Mohammadpur",
+     "areas": null
+    },
+    {
+     "zone_id": 233,
+     "zone_name": "Monipur",
+     "areas": null
+    },
+    {
+     "zone_id": 1101,
+     "zone_name": "Monumia Market",
+     "areas": null
+    },
+    {
+     "zone_id": 34,
+     "zone_name": "Motijheel",
+     "areas": null
+    },
+    {
+     "zone_id": 307,
+     "zone_name": "Mugda",
+     "areas": null
+    },
+    {
+     "zone_id": 1096,
+     "zone_name": "mukti nagar",
+     "areas": null
+    },
+    {
+     "zone_id": 2703,
+     "zone_name": "Munshi Hati",
+     "areas": null
+    },
+    {
+     "zone_id": 182,
+     "zone_name": "Nadda",
+     "areas": null
+    },
+    {
+     "zone_id": 1074,
+     "zone_name": "Nakhal para",
+     "areas": null
+    },
+    {
+     "zone_id": 10,
+     "zone_name": "Nakhalpara",
+     "areas": null
+    },
+    {
+     "zone_id": 1095,
+     "zone_name": "narayanpur - keshobpur",
+     "areas": null
+    },
+    {
+     "zone_id": 266,
+     "zone_name": "Narinda",
+     "areas": null
+    },
+    {
+     "zone_id": 627,
+     "zone_name": "Nawabganj (Dhaka)",
+     "areas": null
+    },
+    {
+     "zone_id": 1076,
+     "zone_name": "Nawabganj (Dohar)",
+     "areas": null
+    },
+    {
+     "zone_id": 259,
+     "zone_name": "Nawabpur",
+     "areas": null
+    },
+    {
+     "zone_id": 41,
+     "zone_name": "Naya Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1139,
+     "zone_name": "Nayanagar",
+     "areas": null
+    },
+    {
+     "zone_id": 205,
+     "zone_name": "Nazim Uddin Road",
+     "areas": null
+    },
+    {
+     "zone_id": 36,
+     "zone_name": "Nazira Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 60,
+     "zone_name": "New Elephant Road",
+     "areas": null
+    },
+    {
+     "zone_id": 201,
+     "zone_name": "New Market",
+     "areas": null
+    },
+    {
+     "zone_id": 1055,
+     "zone_name": "new paltan azimpur",
+     "areas": null
+    },
+    {
+     "zone_id": 1942,
+     "zone_name": "New Town R/A ",
+     "areas": null
+    },
+    {
+     "zone_id": 9,
+     "zone_name": "Niketan",
+     "areas": null
+    },
+    {
+     "zone_id": 8,
+     "zone_name": "Nikunja",
+     "areas": null
+    },
+    {
+     "zone_id": 961,
+     "zone_name": "Nikunja 2",
+     "areas": null
+    },
+    {
+     "zone_id": 210,
+     "zone_name": "Nilkhet",
+     "areas": null
+    },
+    {
+     "zone_id": 1092,
+     "zone_name": "Nimaikishori",
+     "areas": null
+    },
+    {
+     "zone_id": 1470,
+     "zone_name": "Nischintapur",
+     "areas": null
+    },
+    {
+     "zone_id": 1482,
+     "zone_name": "Nobinagar",
+     "areas": null
+    },
+    {
+     "zone_id": 1500,
+     "zone_name": "Nobodoy",
+     "areas": null
+    },
+    {
+     "zone_id": 1471,
+     "zone_name": "Norosinhopur",
+     "areas": null
+    },
+    {
+     "zone_id": 1557,
+     "zone_name": "North Badda",
+     "areas": null
+    },
+    {
+     "zone_id": 1113,
+     "zone_name": "North Sanarpar",
+     "areas": null
+    },
+    {
+     "zone_id": 179,
+     "zone_name": "Notun Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 2698,
+     "zone_name": "Noyanagar",
+     "areas": null
+    },
+    {
+     "zone_id": 1484,
+     "zone_name": "Noyarhat",
+     "areas": null
+    },
+    {
+     "zone_id": 1067,
+     "zone_name": "Noyatola road",
+     "areas": null
+    },
+    {
+     "zone_id": 316,
+     "zone_name": "Nurerchala",
+     "areas": null
+    },
+    {
+     "zone_id": 2035,
+     "zone_name": "On-Demand",
+     "areas": null
+    },
+    {
+     "zone_id": 1009,
+     "zone_name": "On-demand  transfer",
+     "areas": null
+    },
+    {
+     "zone_id": 18,
+     "zone_name": "Paikpara",
+     "areas": null
+    },
+    {
+     "zone_id": 1534,
+     "zone_name": "Pakiza, Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 975,
+     "zone_name": "Pallabi",
+     "areas": null
+    },
+    {
+     "zone_id": 1160,
+     "zone_name": "Pallabi Residential area",
+     "areas": null
+    },
+    {
+     "zone_id": 1481,
+     "zone_name": "Palli Bidyut",
+     "areas": null
+    },
+    {
+     "zone_id": 33,
+     "zone_name": "Paltan",
+     "areas": null
+    },
+    {
+     "zone_id": 750,
+     "zone_name": "Panthapath",
+     "areas": null
+    },
+    {
+     "zone_id": 1939,
+     "zone_name": "Paterbag",
+     "areas": null
+    },
+    {
+     "zone_id": 2016,
+     "zone_name": "Pathao Central FTL",
+     "areas": null
+    },
+    {
+     "zone_id": 2081,
+     "zone_name": "Pathao Central Inbound",
+     "areas": null
+    },
+    {
+     "zone_id": 2017,
+     "zone_name": "Pathao Central LTL",
+     "areas": null
+    },
+    {
+     "zone_id": 973,
+     "zone_name": "Pirerbagh",
+     "areas": null
+    },
+    {
+     "zone_id": 1480,
+     "zone_name": "Polashbari",
+     "areas": null
+    },
+    {
+     "zone_id": 1940,
+     "zone_name": "Polashpur",
+     "areas": null
+    },
+    {
+     "zone_id": 1530,
+     "zone_name": "Radio Colony, Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 1535,
+     "zone_name": "Rajashon, Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 1042,
+     "zone_name": "rajlakkhi market",
+     "areas": null
+    },
+    {
+     "zone_id": 28,
+     "zone_name": "Rampura",
+     "areas": null
+    },
+    {
+     "zone_id": 324,
+     "zone_name": "ranavola",
+     "areas": null
+    },
+    {
+     "zone_id": 244,
+     "zone_name": "Rayerbag",
+     "areas": null
+    },
+    {
+     "zone_id": 1071,
+     "zone_name": "Rayer Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1137,
+     "zone_name": "Razarbag Police line",
+     "areas": null
+    },
+    {
+     "zone_id": 1543,
+     "zone_name": "Rohitpur",
+     "areas": null
+    },
+    {
+     "zone_id": 2701,
+     "zone_name": "Rony Market",
+     "areas": null
+    },
+    {
+     "zone_id": 974,
+     "zone_name": "Rupnagar",
+     "areas": null
+    },
+    {
+     "zone_id": 258,
+     "zone_name": "Sadarghat (Dhaka)",
+     "areas": null
+    },
+    {
+     "zone_id": 1941,
+     "zone_name": "Saddam Market",
+     "areas": null
+    },
+    {
+     "zone_id": 1472,
+     "zone_name": "Sarkar Market",
+     "areas": null
+    },
+    {
+     "zone_id": 1754,
+     "zone_name": "Savar Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1046,
+     "zone_name": "Savar-Nabinagar",
+     "areas": null
+    },
+    {
+     "zone_id": 1755,
+     "zone_name": "Savar Thana Road",
+     "areas": null
+    },
+    {
+     "zone_id": 39,
+     "zone_name": "Saydabad",
+     "areas": null
+    },
+    {
+     "zone_id": 1936,
+     "zone_name": "Sayedabad Bus Terminal",
+     "areas": null
+    },
+    {
+     "zone_id": 173,
+     "zone_name": "Senpara",
+     "areas": null
+    },
+    {
+     "zone_id": 1502,
+     "zone_name": "Senpara Parbata",
+     "areas": null
+    },
+    {
+     "zone_id": 1162,
+     "zone_name": "Shagufta Block-D",
+     "areas": null
+    },
+    {
+     "zone_id": 1135,
+     "zone_name": "Shah Ali Bag",
+     "areas": null
+    },
+    {
+     "zone_id": 199,
+     "zone_name": "Shahbag",
+     "areas": null
+    },
+    {
+     "zone_id": 1550,
+     "zone_name": "Shahid Faruk Road",
+     "areas": null
+    },
+    {
+     "zone_id": 957,
+     "zone_name": "Shahid Nagar",
+     "areas": null
+    },
+    {
+     "zone_id": 180,
+     "zone_name": "Shahjadpur",
+     "areas": null
+    },
+    {
+     "zone_id": 318,
+     "zone_name": "Shajahanpur",
+     "areas": null
+    },
+    {
+     "zone_id": 976,
+     "zone_name": "shampur",
+     "areas": null
+    },
+    {
+     "zone_id": 38,
+     "zone_name": "Shanir Akhra",
+     "areas": null
+    },
+    {
+     "zone_id": 1072,
+     "zone_name": "shankar",
+     "areas": null
+    },
+    {
+     "zone_id": 26,
+     "zone_name": "Shantinagar ",
+     "areas": null
+    },
+    {
+     "zone_id": 302,
+     "zone_name": "Shegunbagicha",
+     "areas": null
+    },
+    {
+     "zone_id": 1542,
+     "zone_name": "Sheikhdi",
+     "areas": null
+    },
+    {
+     "zone_id": 1152,
+     "zone_name": "Sheikh Rasel Park",
+     "areas": null
+    },
+    {
+     "zone_id": 1037,
+     "zone_name": "Sher-e Bangla Nagar",
+     "areas": null
+    },
+    {
+     "zone_id": 1133,
+     "zone_name": "Sher-E-Bangla National Cricket Stadium",
+     "areas": null
+    },
+    {
+     "zone_id": 174,
+     "zone_name": "Shewrapara",
+     "areas": null
+    },
+    {
+     "zone_id": 306,
+     "zone_name": "Shiddeshwari",
+     "areas": null
+    },
+    {
+     "zone_id": 1100,
+     "zone_name": "Shimrail",
+     "areas": null
+    },
+    {
+     "zone_id": 1474,
+     "zone_name": "Shimultola Jamgora",
+     "areas": null
+    },
+    {
+     "zone_id": 1532,
+     "zone_name": "Shimultola, Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 1128,
+     "zone_name": "Shishu Mela",
+     "areas": null
+    },
+    {
+     "zone_id": 304,
+     "zone_name": "Shobujbag",
+     "areas": null
+    },
+    {
+     "zone_id": 31,
+     "zone_name": "Shonalibagh",
+     "areas": null
+    },
+    {
+     "zone_id": 1555,
+     "zone_name": "Shukrabad",
+     "areas": null
+    },
+    {
+     "zone_id": 1782,
+     "zone_name": "Shuvadda",
+     "areas": null
+    },
+    {
+     "zone_id": 198,
+     "zone_name": "Shyamoli",
+     "areas": null
+    },
+    {
+     "zone_id": 1468,
+     "zone_name": "Singair Road",
+     "areas": null
+    },
+    {
+     "zone_id": 1492,
+     "zone_name": "Solmaid",
+     "areas": null
+    },
+    {
+     "zone_id": 297,
+     "zone_name": "SONY Cinema Hall",
+     "areas": null
+    },
+    {
+     "zone_id": 1558,
+     "zone_name": "South Badda",
+     "areas": null
+    },
+    {
+     "zone_id": 963,
+     "zone_name": "South Banasree",
+     "areas": null
+    },
+    {
+     "zone_id": 1111,
+     "zone_name": "South kafrul",
+     "areas": null
+    },
+    {
+     "zone_id": 1487,
+     "zone_name": "Sreepur-Kashimpur",
+     "areas": null
+    },
+    {
+     "zone_id": 661,
+     "zone_name": "Sutrapur",
+     "areas": null
+    },
+    {
+     "zone_id": 1136,
+     "zone_name": "Technical",
+     "areas": null
+    },
+    {
+     "zone_id": 3,
+     "zone_name": "Tejgaon",
+     "areas": null
+    },
+    {
+     "zone_id": 1559,
+     "zone_name": "Tejkunipara",
+     "areas": null
+    },
+    {
+     "zone_id": 1485,
+     "zone_name": "Tenari Savar",
+     "areas": null
+    },
+    {
+     "zone_id": 282,
+     "zone_name": "Tolarbag",
+     "areas": null
+    },
+    {
+     "zone_id": 327,
+     "zone_name": "Turag",
+     "areas": null
+    },
+    {
+     "zone_id": 1475,
+     "zone_name": "Unique Bus Stand",
+     "areas": null
+    },
+    {
+     "zone_id": 12,
+     "zone_name": "Uttara Sector 1",
+     "areas": null
+    },
+    {
+     "zone_id": 941,
+     "zone_name": "Uttara Sector 10",
+     "areas": null
+    },
+    {
+     "zone_id": 942,
+     "zone_name": "Uttara Sector 11",
+     "areas": null
+    },
+    {
+     "zone_id": 943,
+     "zone_name": "Uttara Sector 12",
+     "areas": null
+    },
+    {
+     "zone_id": 944,
+     "zone_name": "Uttara Sector 13",
+     "areas": null
+    },
+    {
+     "zone_id": 945,
+     "zone_name": "Uttara Sector 14",
+     "areas": null
+    },
+    {
+     "zone_id": 1000,
+     "zone_name": "Uttara Sector 15",
+     "areas": null
+    },
+    {
+     "zone_id": 1001,
+     "zone_name": "Uttara Sector 16",
+     "areas": null
+    },
+    {
+     "zone_id": 1002,
+     "zone_name": "Uttara Sector 17",
+     "areas": null
+    },
+    {
+     "zone_id": 1003,
+     "zone_name": "Uttara Sector 18",
+     "areas": null
+    },
+    {
+     "zone_id": 935,
+     "zone_name": "Uttara Sector 3",
+     "areas": null
+    },
+    {
+     "zone_id": 936,
+     "zone_name": "Uttara Sector 4",
+     "areas": null
+    },
+    {
+     "zone_id": 937,
+     "zone_name": "Uttara Sector 5",
+     "areas": null
+    },
+    {
+     "zone_id": 938,
+     "zone_name": "Uttara sector 6",
+     "areas": null
+    },
+    {
+     "zone_id": 939,
+     "zone_name": "Uttara Sector 7",
+     "areas": null
+    },
+    {
+     "zone_id": 946,
+     "zone_name": "Uttara Sector 8",
+     "areas": null
+    },
+    {
+     "zone_id": 940,
+     "zone_name": "Uttara Sector 9",
+     "areas": null
+    },
+    {
+     "zone_id": 14,
+     "zone_name": "UttarKhan",
+     "areas": null
+    },
+    {
+     "zone_id": 1483,
+     "zone_name": "Vadail",
+     "areas": null
+    },
+    {
+     "zone_id": 289,
+     "zone_name": "Vasan Tek",
+     "areas": null
+    },
+    {
+     "zone_id": 236,
+     "zone_name": "Vootergoli",
+     "areas": null
+    },
+    {
+     "zone_id": 37,
+     "zone_name": "Wari",
+     "areas": null
+    },
+    {
+     "zone_id": 1109,
+     "zone_name": "West Agargaon",
+     "areas": null
+    },
+    {
+     "zone_id": 1112,
+     "zone_name": "West Kafrul",
+     "areas": null
+    },
+    {
+     "zone_id": 1783,
+     "zone_name": "Zazira",
+     "areas": null
+    },
+    {
+     "zone_id": 1784,
+     "zone_name": "Zinzira",
+     "areas": null
+    },
+    {
+     "zone_id": 1758,
+     "zone_name": "Zirabo",
+     "areas": null
+    },
+    {
+     "zone_id": 1486,
+     "zone_name": "Zirani",
+     "areas": null
+    },
+    {
+     "zone_id": 1153,
+     "zone_name": "Zoo Road",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 35,
+   "city_name": "Dinajpur",
+   "zones": [
+    {
+     "zone_id": 582,
+     "zone_name": "Biral",
+     "areas": null
+    },
+    {
+     "zone_id": 817,
+     "zone_name": "Birampur",
+     "areas": null
+    },
+    {
+     "zone_id": 811,
+     "zone_name": "Birganj",
+     "areas": null
+    },
+    {
+     "zone_id": 814,
+     "zone_name": "Bochaganj",
+     "areas": null
+    },
+    {
+     "zone_id": 810,
+     "zone_name": "Chirirbandar",
+     "areas": null
+    },
+    {
+     "zone_id": 136,
+     "zone_name": "Dinajpur Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 816,
+     "zone_name": "Fulbari",
+     "areas": null
+    },
+    {
+     "zone_id": 819,
+     "zone_name": "Ghoraghat",
+     "areas": null
+    },
+    {
+     "zone_id": 820,
+     "zone_name": "Hakimpur (Hili)",
+     "areas": null
+    },
+    {
+     "zone_id": 812,
+     "zone_name": "Kaharol",
+     "areas": null
+    },
+    {
+     "zone_id": 813,
+     "zone_name": "Khanshama",
+     "areas": null
+    },
+    {
+     "zone_id": 818,
+     "zone_name": "Nawabganj Dinajpur",
+     "areas": null
+    },
+    {
+     "zone_id": 815,
+     "zone_name": "Parbatipur",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 18,
+   "city_name": "Faridpur",
+   "zones": [
+    {
+     "zone_id": 922,
+     "zone_name": "Alfadanga",
+     "areas": null
+    },
+    {
+     "zone_id": 923,
+     "zone_name": "Bhanga",
+     "areas": null
+    },
+    {
+     "zone_id": 924,
+     "zone_name": "Boalmari",
+     "areas": null
+    },
+    {
+     "zone_id": 925,
+     "zone_name": "Charbhadrashan",
+     "areas": null
+    },
+    {
+     "zone_id": 114,
+     "zone_name": "Faridpur Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 2001,
+     "zone_name": "Madhukhali Upazila",
+     "areas": null
+    },
+    {
+     "zone_id": 926,
+     "zone_name": "Madukhali",
+     "areas": null
+    },
+    {
+     "zone_id": 927,
+     "zone_name": "Nagarkanda",
+     "areas": null
+    },
+    {
+     "zone_id": 928,
+     "zone_name": "Sadarpur",
+     "areas": null
+    },
+    {
+     "zone_id": 929,
+     "zone_name": "Saltha",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 6,
+   "city_name": "Feni",
+   "zones": [
+    {
+     "zone_id": 568,
+     "zone_name": "Chhagalnaiya",
+     "areas": null
+    },
+    {
+     "zone_id": 569,
+     "zone_name": "Daganbhuiyan",
+     "areas": null
+    },
+    {
+     "zone_id": 100,
+     "zone_name": "Feni Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 746,
+     "zone_name": "Ful-Gazi",
+     "areas": null
+    },
+    {
+     "zone_id": 3062,
+     "zone_name": "New Munshir Hat",
+     "areas": null
+    },
+    {
+     "zone_id": 3063,
+     "zone_name": "Old Munshir Hat",
+     "areas": null
+    },
+    {
+     "zone_id": 572,
+     "zone_name": "Pashuram",
+     "areas": null
+    },
+    {
+     "zone_id": 573,
+     "zone_name": "Sonagazi",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 38,
+   "city_name": "Gaibandha",
+   "zones": [
+    {
+     "zone_id": 781,
+     "zone_name": "Fulchhari",
+     "areas": null
+    },
+    {
+     "zone_id": 139,
+     "zone_name": "Gaibandha Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 645,
+     "zone_name": "Gobindaganj",
+     "areas": null
+    },
+    {
+     "zone_id": 644,
+     "zone_name": "Palashbari",
+     "areas": null
+    },
+    {
+     "zone_id": 782,
+     "zone_name": "Sadulllahpur",
+     "areas": null
+    },
+    {
+     "zone_id": 783,
+     "zone_name": "Saghata",
+     "areas": null
+    },
+    {
+     "zone_id": 784,
+     "zone_name": "Sundarganj",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 22,
+   "city_name": "Gazipur",
+   "zones": [
+    {
+     "zone_id": 1732,
+     "zone_name": "1 No CNB",
+     "areas": null
+    },
+    {
+     "zone_id": 1733,
+     "zone_name": "2 No CNB",
+     "areas": null
+    },
+    {
+     "zone_id": 1714,
+     "zone_name": "Ambagh",
+     "areas": null
+    },
+    {
+     "zone_id": 1184,
+     "zone_name": "Amraid",
+     "areas": null
+    },
+    {
+     "zone_id": 1731,
+     "zone_name": "Anser Road",
+     "areas": null
+    },
+    {
+     "zone_id": 1182,
+     "zone_name": "Aral",
+     "areas": null
+    },
+    {
+     "zone_id": 1719,
+     "zone_name": "Arikhola",
+     "areas": null
+    },
+    {
+     "zone_id": 1727,
+     "zone_name": "Bagher Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1736,
+     "zone_name": "Barotopa",
+     "areas": null
+    },
+    {
+     "zone_id": 863,
+     "zone_name": "Bason",
+     "areas": null
+    },
+    {
+     "zone_id": 1723,
+     "zone_name": "Bhabanipur",
+     "areas": null
+    },
+    {
+     "zone_id": 1178,
+     "zone_name": "Bhawal Mirzapur",
+     "areas": null
+    },
+    {
+     "zone_id": 862,
+     "zone_name": "Board Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1722,
+     "zone_name": "Bonmala",
+     "areas": null
+    },
+    {
+     "zone_id": 1742,
+     "zone_name": "Bormi Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 861,
+     "zone_name": "Borobari",
+     "areas": null
+    },
+    {
+     "zone_id": 1183,
+     "zone_name": "Chalar Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1710,
+     "zone_name": "Chondra",
+     "areas": null
+    },
+    {
+     "zone_id": 859,
+     "zone_name": "College gate",
+     "areas": null
+    },
+    {
+     "zone_id": 1718,
+     "zone_name": "Dolan Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1760,
+     "zone_name": "Fulbaria.",
+     "areas": null
+    },
+    {
+     "zone_id": 990,
+     "zone_name": "Gacha",
+     "areas": null
+    },
+    {
+     "zone_id": 860,
+     "zone_name": "Gazipura",
+     "areas": null
+    },
+    {
+     "zone_id": 123,
+     "zone_name": "Gazipur Chowrasta",
+     "areas": null
+    },
+    {
+     "zone_id": 1730,
+     "zone_name": "Gorgoria Masterbari",
+     "areas": null
+    },
+    {
+     "zone_id": 1751,
+     "zone_name": "Haydrabad",
+     "areas": null
+    },
+    {
+     "zone_id": 866,
+     "zone_name": "Hotapara",
+     "areas": null
+    },
+    {
+     "zone_id": 1720,
+     "zone_name": "Jamalpur Kaliganj",
+     "areas": null
+    },
+    {
+     "zone_id": 1741,
+     "zone_name": "Joina Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1713,
+     "zone_name": "Jorun",
+     "areas": null
+    },
+    {
+     "zone_id": 864,
+     "zone_name": "Joydebpur",
+     "areas": null
+    },
+    {
+     "zone_id": 724,
+     "zone_name": "Kaliakair",
+     "areas": null
+    },
+    {
+     "zone_id": 715,
+     "zone_name": "Kaliganj",
+     "areas": null
+    },
+    {
+     "zone_id": 1743,
+     "zone_name": "Kaoraid",
+     "areas": null
+    },
+    {
+     "zone_id": 865,
+     "zone_name": "Kapashiya",
+     "areas": null
+    },
+    {
+     "zone_id": 1181,
+     "zone_name": "Kapasia",
+     "areas": null
+    },
+    {
+     "zone_id": 1048,
+     "zone_name": "Kashimpur",
+     "areas": null
+    },
+    {
+     "zone_id": 1737,
+     "zone_name": "Kawran Bazar Mawna",
+     "areas": null
+    },
+    {
+     "zone_id": 1068,
+     "zone_name": "Konabari",
+     "areas": null
+    },
+    {
+     "zone_id": 1547,
+     "zone_name": "Majukhan",
+     "areas": null
+    },
+    {
+     "zone_id": 1752,
+     "zone_name": "Maleker Bari",
+     "areas": null
+    },
+    {
+     "zone_id": 867,
+     "zone_name": "Mawna",
+     "areas": null
+    },
+    {
+     "zone_id": 1735,
+     "zone_name": "Mawna Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1734,
+     "zone_name": "Mawna Chowrasta",
+     "areas": null
+    },
+    {
+     "zone_id": 1738,
+     "zone_name": "Mawna Gazipur Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1739,
+     "zone_name": "MC Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1549,
+     "zone_name": "Mirer Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1725,
+     "zone_name": "Monipur Mawna",
+     "areas": null
+    },
+    {
+     "zone_id": 1047,
+     "zone_name": "Mowchak",
+     "areas": null
+    },
+    {
+     "zone_id": 1740,
+     "zone_name": "Nayonpur",
+     "areas": null
+    },
+    {
+     "zone_id": 1728,
+     "zone_name": "Notun Bazar Mawna",
+     "areas": null
+    },
+    {
+     "zone_id": 1726,
+     "zone_name": "Pach Pirer Mazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1724,
+     "zone_name": "Pirozali",
+     "areas": null
+    },
+    {
+     "zone_id": 1711,
+     "zone_name": "Pollibiddut",
+     "areas": null
+    },
+    {
+     "zone_id": 1177,
+     "zone_name": "Porabari",
+     "areas": null
+    },
+    {
+     "zone_id": 1717,
+     "zone_name": "PRAN RFL Gate",
+     "areas": null
+    },
+    {
+     "zone_id": 1546,
+     "zone_name": "Pubail",
+     "areas": null
+    },
+    {
+     "zone_id": 1729,
+     "zone_name": "Puran Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1716,
+     "zone_name": "Raja Bari Sreepur",
+     "areas": null
+    },
+    {
+     "zone_id": 1179,
+     "zone_name": "Rajendrapur Bangla Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 1180,
+     "zone_name": "Rajendrapur Cantonment",
+     "areas": null
+    },
+    {
+     "zone_id": 1715,
+     "zone_name": "Raniganj",
+     "areas": null
+    },
+    {
+     "zone_id": 1753,
+     "zone_name": "Salna",
+     "areas": null
+    },
+    {
+     "zone_id": 1712,
+     "zone_name": "Shafipur",
+     "areas": null
+    },
+    {
+     "zone_id": 1544,
+     "zone_name": "Shimultoli",
+     "areas": null
+    },
+    {
+     "zone_id": 529,
+     "zone_name": "Sreepur",
+     "areas": null
+    },
+    {
+     "zone_id": 1721,
+     "zone_name": "Station Road Tongi",
+     "areas": null
+    },
+    {
+     "zone_id": 1185,
+     "zone_name": "Toke",
+     "areas": null
+    },
+    {
+     "zone_id": 517,
+     "zone_name": "Tongi",
+     "areas": null
+    },
+    {
+     "zone_id": 858,
+     "zone_name": "Tongi Cherag Ali",
+     "areas": null
+    },
+    {
+     "zone_id": 1548,
+     "zone_name": "Ulukhola",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 56,
+   "city_name": "Gopalgonj ",
+   "zones": [
+    {
+     "zone_id": 160,
+     "zone_name": "Gopalganj Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 918,
+     "zone_name": "Kashiani",
+     "areas": null
+    },
+    {
+     "zone_id": 919,
+     "zone_name": "Kotalipara",
+     "areas": null
+    },
+    {
+     "zone_id": 920,
+     "zone_name": "Muksudpur",
+     "areas": null
+    },
+    {
+     "zone_id": 921,
+     "zone_name": "Tungipara",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 30,
+   "city_name": "Habiganj",
+   "zones": [
+    {
+     "zone_id": 684,
+     "zone_name": "Azmireeganj",
+     "areas": null
+    },
+    {
+     "zone_id": 725,
+     "zone_name": "Bahubal",
+     "areas": null
+    },
+    {
+     "zone_id": 842,
+     "zone_name": "Baniachong",
+     "areas": null
+    },
+    {
+     "zone_id": 843,
+     "zone_name": "Chunarughat",
+     "areas": null
+    },
+    {
+     "zone_id": 131,
+     "zone_name": "Habiganj Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 844,
+     "zone_name": "Lakhai",
+     "areas": null
+    },
+    {
+     "zone_id": 726,
+     "zone_name": "Madhabpur",
+     "areas": null
+    },
+    {
+     "zone_id": 727,
+     "zone_name": "Nabiganj",
+     "areas": null
+    },
+    {
+     "zone_id": 1490,
+     "zone_name": "Shaistaganj",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 41,
+   "city_name": "Jamalpur",
+   "zones": [
+    {
+     "zone_id": 871,
+     "zone_name": "Bakshiganj",
+     "areas": null
+    },
+    {
+     "zone_id": 519,
+     "zone_name": "Dewangonj",
+     "areas": null
+    },
+    {
+     "zone_id": 649,
+     "zone_name": "Islampur (Jamalpur)",
+     "areas": null
+    },
+    {
+     "zone_id": 143,
+     "zone_name": "Jamalpur Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 532,
+     "zone_name": "Madarganj",
+     "areas": null
+    },
+    {
+     "zone_id": 531,
+     "zone_name": "Melandaha",
+     "areas": null
+    },
+    {
+     "zone_id": 533,
+     "zone_name": "Sarishabari",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 19,
+   "city_name": "Jashore",
+   "zones": [
+    {
+     "zone_id": 600,
+     "zone_name": "Bagharpara",
+     "areas": null
+    },
+    {
+     "zone_id": 116,
+     "zone_name": "Benapole",
+     "areas": null
+    },
+    {
+     "zone_id": 601,
+     "zone_name": "Chaugachha",
+     "areas": null
+    },
+    {
+     "zone_id": 115,
+     "zone_name": "Jessore Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 602,
+     "zone_name": "Jhikargachha",
+     "areas": null
+    },
+    {
+     "zone_id": 603,
+     "zone_name": "Keshabpur",
+     "areas": null
+    },
+    {
+     "zone_id": 604,
+     "zone_name": "Monirampur",
+     "areas": null
+    },
+    {
+     "zone_id": 605,
+     "zone_name": "Obhoynagar",
+     "areas": null
+    },
+    {
+     "zone_id": 606,
+     "zone_name": "Sarsa",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 27,
+   "city_name": "Jhalokathi",
+   "zones": [
+    {
+     "zone_id": 128,
+     "zone_name": "Jhalokathi Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 583,
+     "zone_name": "Kathalia",
+     "areas": null
+    },
+    {
+     "zone_id": 609,
+     "zone_name": "Nalchity",
+     "areas": null
+    },
+    {
+     "zone_id": 608,
+     "zone_name": "Rajapur",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 49,
+   "city_name": "Jhenidah",
+   "zones": [
+    {
+     "zone_id": 465,
+     "zone_name": "Harinakundu",
+     "areas": null
+    },
+    {
+     "zone_id": 153,
+     "zone_name": "Jhenaidah sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 466,
+     "zone_name": "Kaligonj-Jhenidah",
+     "areas": null
+    },
+    {
+     "zone_id": 467,
+     "zone_name": "Kotchandpur",
+     "areas": null
+    },
+    {
+     "zone_id": 468,
+     "zone_name": "Maheshpur",
+     "areas": null
+    },
+    {
+     "zone_id": 469,
+     "zone_name": "Shailakupa",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 48,
+   "city_name": "Joypurhat",
+   "zones": [
+    {
+     "zone_id": 787,
+     "zone_name": "Akkelpur",
+     "areas": null
+    },
+    {
+     "zone_id": 152,
+     "zone_name": "Joypurhat Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 785,
+     "zone_name": "Kalai",
+     "areas": null
+    },
+    {
+     "zone_id": 786,
+     "zone_name": "Khetlal",
+     "areas": null
+    },
+    {
+     "zone_id": 687,
+     "zone_name": "Panchbibi",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 63,
+   "city_name": "Khagrachari",
+   "zones": [
+    {
+     "zone_id": 2715,
+     "zone_name": "Andhar Manik",
+     "areas": null
+    },
+    {
+     "zone_id": 1142,
+     "zone_name": "Bagaichari",
+     "areas": null
+    },
+    {
+     "zone_id": 2720,
+     "zone_name": "Bagan bazar Borobill",
+     "areas": null
+    },
+    {
+     "zone_id": 2723,
+     "zone_name": "Baghaichari",
+     "areas": null
+    },
+    {
+     "zone_id": 2737,
+     "zone_name": "Baghaichari-Arojpur bonobihar",
+     "areas": null
+    },
+    {
+     "zone_id": 2725,
+     "zone_name": "Baghaichari-Babupara",
+     "areas": null
+    },
+    {
+     "zone_id": 2731,
+     "zone_name": "Baghaichari-Bongoltoli",
+     "areas": null
+    },
+    {
+     "zone_id": 2733,
+     "zone_name": "Baghaichari-Boradhom",
+     "areas": null
+    },
+    {
+     "zone_id": 2724,
+     "zone_name": "Baghaichari-Chomohouni",
+     "areas": null
+    },
+    {
+     "zone_id": 2732,
+     "zone_name": "Baghaichari-collagePara",
+     "areas": null
+    },
+    {
+     "zone_id": 2740,
+     "zone_name": "Baghaichari-Durchori bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 2734,
+     "zone_name": "Baghaichari-Hazipara",
+     "areas": null
+    },
+    {
+     "zone_id": 2736,
+     "zone_name": "Baghaichari-Jiptoli",
+     "areas": null
+    },
+    {
+     "zone_id": 2730,
+     "zone_name": "Baghaichari-KorengaToli Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 2726,
+     "zone_name": "Baghaichari-Masterpara",
+     "areas": null
+    },
+    {
+     "zone_id": 2727,
+     "zone_name": "Baghaichari-Muslimblock",
+     "areas": null
+    },
+    {
+     "zone_id": 2738,
+     "zone_name": "Baghaichari-Ogolchari Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 2729,
+     "zone_name": "Baghaichari-Rupokari",
+     "areas": null
+    },
+    {
+     "zone_id": 2739,
+     "zone_name": "Baghaichari-Sijokh Collage",
+     "areas": null
+    },
+    {
+     "zone_id": 2735,
+     "zone_name": "Baghaichari-Talukder para",
+     "areas": null
+    },
+    {
+     "zone_id": 2728,
+     "zone_name": "Baghaichari-Tulaban",
+     "areas": null
+    },
+    {
+     "zone_id": 2716,
+     "zone_name": "Baghmara",
+     "areas": null
+    },
+    {
+     "zone_id": 2717,
+     "zone_name": "Chikonchora",
+     "areas": null
+    },
+    {
+     "zone_id": 709,
+     "zone_name": "Dighinala",
+     "areas": null
+    },
+    {
+     "zone_id": 2718,
+     "zone_name": "Guarder Dokan",
+     "areas": null
+    },
+    {
+     "zone_id": 888,
+     "zone_name": "Guimara",
+     "areas": null
+    },
+    {
+     "zone_id": 2719,
+     "zone_name": "Holudia Soinik Para",
+     "areas": null
+    },
+    {
+     "zone_id": 167,
+     "zone_name": "Khagrachari Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 890,
+     "zone_name": "Lakkhichhari",
+     "areas": null
+    },
+    {
+     "zone_id": 1143,
+     "zone_name": "Langodu",
+     "areas": null
+    },
+    {
+     "zone_id": 2750,
+     "zone_name": "Logadu-Boiraghi Bazar",
+     "areas": null
+    },
+    {
+     "zone_id": 2751,
+     "zone_name": "Logadu-Hosenpur",
+     "areas": null
+    },
+    {
+     "zone_id": 2749,
+     "zone_name": "Logadu-Rajanagar",
+     "areas": null
+    },
+    {
+     "zone_id": 2742,
+     "zone_name": "Longadu",
+     "areas": null
+    },
+    {
+     "zone_id": 2744,
+     "zone_name": "Longadu-AdhorokChora",
+     "areas": null
+    },
+    {
+     "zone_id": 2745,
+     "zone_name": "Longadu-Baittapara",
+     "areas": null
+    },
+    {
+     "zone_id": 2747,
+     "zone_name": "Longadu-Gulshakhali",
+     "areas": null
+    },
+    {
+     "zone_id": 2748,
+     "zone_name": "Longadu-Kalapakuijja",
+     "areas": null
+    },
+    {
+     "zone_id": 2743,
+     "zone_name": "Longadu-Korolachori",
+     "areas": null
+    },
+    {
+     "zone_id": 2746,
+     "zone_name": "Longadu-Mainimukhbazar",
+     "areas": null
+    },
+    {
+     "zone_id": 997,
+     "zone_name": "Mahalchhari",
+     "areas": null
+    },
+    {
+     "zone_id": 893,
+     "zone_name": "Maischori",
+     "areas": null
+    },
+    {
+     "zone_id": 891,
+     "zone_name": "Manikchori",
+     "areas": null
+    },
+    {
+     "zone_id": 2741,
+     "zone_name": "Marissha-Baghaichari",
+     "areas": null
+    },
+    {
+     "zone_id": 892,
+     "zone_name": "Matiranga",
+     "areas": null
+    },
+    {
+     "zone_id": 894,
+     "zone_name": "Mohalchori",
+     "areas": null
+    },
+    {
+     "zone_id": 895,
+     "zone_name": "Panchhari",
+     "areas": null
+    },
+    {
+     "zone_id": 889,
+     "zone_name": "Ramgar",
+     "areas": null
+    },
+    {
+     "zone_id": 2722,
+     "zone_name": "Ramghor Master Para",
+     "areas": null
+    },
+    {
+     "zone_id": 1947,
+     "zone_name": "Tabalcchari",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 20,
+   "city_name": "Khulna",
+   "zones": [
+    {
+     "zone_id": 515,
+     "zone_name": "Batiaghata",
+     "areas": null
+    },
+    {
+     "zone_id": 824,
+     "zone_name": "Boyra",
+     "areas": null
+    },
+    {
+     "zone_id": 1028,
+     "zone_name": "Chandkhali",
+     "areas": null
+    },
+    {
+     "zone_id": 2922,
+     "zone_name": "Dacope ",
+     "areas": null
+    },
+    {
+     "zone_id": 827,
+     "zone_name": "Daulatpur-Khulna ",
+     "areas": null
+    },
+    {
+     "zone_id": 514,
+     "zone_name": "Digholia",
+     "areas": null
+    },
+    {
+     "zone_id": 516,
+     "zone_name": "Dumuria",
+     "areas": null
+    },
+    {
+     "zone_id": 2888,
+     "zone_name": "Fulbarigate",
+     "areas": null
+    },
+    {
+     "zone_id": 826,
+     "zone_name": "Fultola",
+     "areas": null
+    },
+    {
+     "zone_id": 2886,
+     "zone_name": "Horintana",
+     "areas": null
+    },
+    {
+     "zone_id": 825,
+     "zone_name": "Khalishpur",
+     "areas": null
+    },
+    {
+     "zone_id": 117,
+     "zone_name": "Khulna Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 1006,
+     "zone_name": "Kopilmuni",
+     "areas": null
+    },
+    {
+     "zone_id": 1005,
+     "zone_name": "Koyra",
+     "areas": null
+    },
+    {
+     "zone_id": 3079,
+     "zone_name": "Lobonchora",
+     "areas": null
+    },
+    {
+     "zone_id": 970,
+     "zone_name": "Paikgachha Upozila",
+     "areas": null
+    },
+    {
+     "zone_id": 822,
+     "zone_name": "Rupsha",
+     "areas": null
+    },
+    {
+     "zone_id": 1545,
+     "zone_name": "Shiromoni",
+     "areas": null
+    },
+    {
+     "zone_id": 823,
+     "zone_name": "Sonadanga",
+     "areas": null
+    },
+    {
+     "zone_id": 969,
+     "zone_name": "Tala Upozilla",
+     "areas": null
+    },
+    {
+     "zone_id": 992,
+     "zone_name": "Terokhada",
+     "areas": null
+    },
+    {
+     "zone_id": 2885,
+     "zone_name": "Tootpara",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 42,
+   "city_name": "Kishoreganj",
+   "zones": [
+    {
+     "zone_id": 996,
+     "zone_name": "Astagram",
+     "areas": null
+    },
+    {
+     "zone_id": 881,
+     "zone_name": "Bajitpur",
+     "areas": null
+    },
+    {
+     "zone_id": 720,
+     "zone_name": "Bhairab",
+     "areas": null
+    },
+    {
+     "zone_id": 882,
+     "zone_name": "Hossainpur",
+     "areas": null
+    },
+    {
+     "zone_id": 995,
+     "zone_name": "Itna",
+     "areas": null
+    },
+    {
+     "zone_id": 883,
+     "zone_name": "Karimganj",
+     "areas": null
+    },
+    {
+     "zone_id": 1144,
+     "zone_name": "Katiadi Upozila",
+     "areas": null
+    },
+    {
+     "zone_id": 144,
+     "zone_name": "Kishoreganj Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 884,
+     "zone_name": "Kuliarchar",
+     "areas": null
+    },
+    {
+     "zone_id": 994,
+     "zone_name": "Mithamoin",
+     "areas": null
+    },
+    {
+     "zone_id": 887,
+     "zone_name": "Nikli",
+     "areas": null
+    },
+    {
+     "zone_id": 885,
+     "zone_name": "Pakundia",
+     "areas": null
+    },
+    {
+     "zone_id": 886,
+     "zone_name": "Tarial",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 55,
+   "city_name": "Kurigram ",
+   "zones": [
+    {
+     "zone_id": 788,
+     "zone_name": "Bhurungamari",
+     "areas": null
+    },
+    {
+     "zone_id": 795,
+     "zone_name": "Char Rajibpur",
+     "areas": null
+    },
+    {
+     "zone_id": 792,
+     "zone_name": "Chilmari",
+     "areas": null
+    },
+    {
+     "zone_id": 159,
+     "zone_name": "Kurigram Sadar",
+     "areas": null
+    },
+    {
+     "zone_id": 793,
+     "zone_name": "Nagesshari",
+     "areas": null
+    },
+    {
+     "zone_id": 789,
+     "zone_name": "Phulbari",
+     "areas": null
+    },
+    {
+     "zone_id": 790,
+     "zone_name": "Rajarhat",
+     "areas": null
+    },
+    {
+     "zone_id": 794,
+     "zone_name": "Rawmari",
+     "areas": null
+    },
+    {
+     "zone_id": 791,
+     "zone_name": "Ulipur",
+     "areas": null
+    }
+   ]
+  },
+  {
+   "city_id": 28,
+   "city_name": "Kushtia",
+   "zones": null
+  },
+  {
+   "city_id": 40,
+   "city_name": "Lakshmipur",
+   "zones": null
+  },
+  {
+   "city_id": 57,
+   "city_name": "Lalmonirhat ",
+   "zones": null
+  },
+  {
+   "city_id": 43,
+   "city_name": "Madaripur",
+   "zones": null
+  },
+  {
+   "city_id": 60,
+   "city_name": "Magura ",
+   "zones": null
+  },
+  {
+   "city_id": 16,
+   "city_name": "Manikganj",
+   "zones": null
+  },
+  {
+   "city_id": 50,
+   "city_name": "Meherpur",
+   "zones": null
+  },
+  {
+   "city_id": 12,
+   "city_name": "Moulvibazar",
+   "zones": null
+  },
+  {
+   "city_id": 23,
+   "city_name": "Munsiganj",
+   "zones": null
+  },
+  {
+   "city_id": 26,
+   "city_name": "Mymensingh",
+   "zones": null
+  },
+  {
+   "city_id": 46,
+   "city_name": "Naogaon",
+   "zones": null
+  },
+  {
+   "city_id": 54,
+   "city_name": "Narail ",
+   "zones": null
+  },
+  {
+   "city_id": 21,
+   "city_name": "Narayanganj",
+   "zones": null
+  },
+  {
+   "city_id": 47,
+   "city_name": "Narshingdi",
+   "zones": null
+  },
+  {
+   "city_id": 14,
+   "city_name": "Natore",
+   "zones": null
+  },
+  {
+   "city_id": 44,
+   "city_name": "Netrakona",
+   "zones": null
+  },
+  {
+   "city_id": 39,
+   "city_name": "Nilphamari",
+   "zones": null
+  },
+  {
+   "city_id": 7,
+   "city_name": "Noakhali",
+   "zones": null
+  },
+  {
+   "city_id": 24,
+   "city_name": "Pabna",
+   "zones": null
+  },
+  {
+   "city_id": 37,
+   "city_name": "Panchagarh",
+   "zones": null
+  },
+  {
+   "city_id": 29,
+   "city_name": "Patuakhali",
+   "zones": null
+  },
+  {
+   "city_id": 31,
+   "city_name": "Pirojpur",
+   "zones": null
+  },
+  {
+   "city_id": 58,
+   "city_name": "Rajbari ",
+   "zones": null
+  },
+  {
+   "city_id": 4,
+   "city_name": "Rajshahi",
+   "zones": null
+  },
+  {
+   "city_id": 59,
+   "city_name": "Rangamati ",
+   "zones": null
+  },
+  {
+   "city_id": 25,
+   "city_name": "Rangpur",
+   "zones": null
+  },
+  {
+   "city_id": 51,
+   "city_name": "Satkhira",
+   "zones": null
+  },
+  {
+   "city_id": 64,
+   "city_name": "Shariatpur ",
+   "zones": null
+  },
+  {
+   "city_id": 33,
+   "city_name": "Sherpur",
+   "zones": null
+  },
+  {
+   "city_id": 10,
+   "city_name": "Sirajganj",
+   "zones": null
+  },
+  {
+   "city_id": 45,
+   "city_name": "Sunamganj",
+   "zones": null
+  },
+  {
+   "city_id": 3,
+   "city_name": "Sylhet",
+   "zones": null
+  },
+  {
+   "city_id": 13,
+   "city_name": "Tangail",
+   "zones": null
+  },
+  {
+   "city_id": 36,
+   "city_name": "Thakurgaon ",
+   "zones": null
+  }
+ ]
+}

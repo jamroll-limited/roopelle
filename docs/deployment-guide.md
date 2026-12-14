@@ -29,7 +29,7 @@ With `STORAGE_DRIVER=local`, API and worker must share the upload directory (a v
 6. Import products, create the pages `about-us`, `shipping-delivery`, `refund-returns`, `privacy-policy`, `terms-and-conditions`.
 
 ## Editing products on the storefront
-Staff with `product.write` see an **Edit mode** switch and edit buttons on product pages (title, price, brand, variations, images, description, returns). Everyone else gets the normal page with none of it, and the editor's code is never sent to them. Every change goes through the admin API (`PATCH /api/v1/admin/products/:id`, image uploads, settings), which checks permissions again; returns text for every product also needs `settings.write`, stock changes `inventory.write`.
+Staff with `product.edit` see an **Edit mode** switch and edit buttons on product pages (title, price, brand, variations, images, description, returns). Everyone else gets the normal page with none of it, and the editor's code is never sent to them. Every change goes through the admin API (`PATCH /api/v1/admin/products/:id`, image uploads, settings), which checks permissions again; returns text for every product also needs `settings.write`, stock changes `inventory.write`.
 
 - **Sign-in.** The session cookie belongs to the host that set it. On localhost both apps share it, so signing in to the admin is enough. In production (`admin.roopelle.com` and `roopelle.com`) set `COOKIE_DOMAIN=roopelle.com` on the API so one sign-in covers both; otherwise staff sign in on the storefront's My account page. Both sites must be in `ALLOWED_ORIGINS`.
 - **Returns text.** A product's own returns text overrides the store's (`store.returnWindow`, `store.returnRules`); clearing it brings the store's back.

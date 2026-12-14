@@ -15,7 +15,7 @@ export class CartController {
   @Delete('cart/items/:id') remove(@Param('id') id: string, @Req() req: AppRequest) { return this.cart.update(req, id, 0); }
   @RateLimit(20, 60) @HttpCode(200) @Post('cart/coupon') coupon(@ZBody(applyCouponSchema) b: { code: string }, @Req() req: AppRequest) { return this.cart.setCoupon(req, b.code); }
   @Delete('cart/coupon') removeCoupon(@Req() req: AppRequest) { return this.cart.setCoupon(req, null); }
-  @Put('cart/shipping') shipping(@ZBody(cartShippingSchema) b: { district?: string; shippingMethodId?: string; packagingOptionId?: string }, @Req() req: AppRequest) { return this.cart.setShipping(req, b); }
+  @Put('cart/shipping') shipping(@ZBody(cartShippingSchema) b: { district?: string; policeStationId?: string; packagingOptionId?: string }, @Req() req: AppRequest) { return this.cart.setShipping(req, b); }
   @Get('wishlist') wl(@Req() req: AppRequest) { return this.wishlist.get(req); }
   @RateLimit(60, 60) @Post('wishlist/items') wlAdd(@ZBody(wishlistItemSchema) b: { productId: string }, @Req() req: AppRequest, @Res({ passthrough: true }) res: Response) { return this.wishlist.add(req, res, b.productId); }
   @Delete('wishlist/items/:productId') wlRemove(@Param('productId') id: string, @Req() req: AppRequest) { return this.wishlist.remove(req, id); }

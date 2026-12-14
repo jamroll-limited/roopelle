@@ -6,7 +6,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
 import { RedisService } from '../../infra/redis.service.js';
 import { AggregateService } from '../catalog/aggregate.service.js';
-import { OrdersService } from '../orders/orders.service.js';
+import { OPENING_SUPPLIER_ID, StockService } from '../stock/stock.service.js';
 
 export const cleanHtml = (h: string | null | undefined) => (h ? sanitizeHtml(h, { allowedTags: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'a', 'blockquote', 'table', 'thead', 'tbody', 'tr', 'td', 'th'], allowedAttributes: { a: ['href', 'title', 'rel'] }, allowedSchemes: ['http', 'https', 'mailto', 'tel'] }) : h);
 
@@ -22,7 +22,7 @@ const given = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).f
 
 /** A saved variation as the editor would send it. Cost price is left out, so it never changes; stock only seeds new rows. */
 function variantToInput(v: AdminVariant, simple: boolean): RawVariant {
-  return { id: v.id, sku: v.sku, name: v.name ?? undefined, regularPrice: v.regularPrice.toFixed(2), salePrice: v.salePrice?.toFixed(2) ?? null, saleStartsAt: v.saleStartsAt, saleEndsAt: v.saleEndsAt, stockQuantity: 0, trackInventory: v.inventory?.trackInventory ?? true, allowBackorder: v.inventory?.allowBackorder ?? false, lowStockThreshold: v.inventory?.lowStockThreshold ?? null, weightGrams: v.weightGrams, imageId: v.imageId, isActive: v.isActive, attributes: simple ? {} : attrsOf(v) };
+  return { id: v.id, sku: v.sku, name: v.name ?? undefined, barcode: v.barcode, regularPrice: v.regularPrice.toFixed(2), salePrice: v.salePrice?.toFixed(2) ?? null, saleStartsAt: v.saleStartsAt, saleEndsAt: v.saleEndsAt, stockQuantity: 0, trackInventory: v.inventory?.trackInventory ?? true, allowBackorder: v.inventory?.allowBackorder ?? false, lowStockThreshold: v.inventory?.lowStockThreshold ?? null, weightGrams: v.weightGrams, imageId: v.imageId, isActive: v.isActive, attributes: simple ? {} : attrsOf(v) };
 }
 /** The saved product as a full save request, matching what the admin editor sends for it. */
 export function productToInput(p: AdminProduct): RawInput {
@@ -40,7 +40,7 @@ export function productToInput(p: AdminProduct): RawInput {
 
 @Injectable()
 export class ProductsService {
-  constructor(private readonly db: PrismaService, private readonly aggregates: AggregateService, private readonly redis: RedisService, private readonly orders: OrdersService) {}
+  constructor(private readonly db: PrismaService, private readonly aggregates: AggregateService, private readonly redis: RedisService, private readonly stock: StockService) {}
 
   async uniqueSlug(tx: Tx, base: string, exceptId?: string) {
     const root = slugify(base) || 'product';
@@ -98,14 +98,14 @@ export class ProductsService {
       const match = existing?.variants.find((x) => (v.id ? x.id === v.id : !!v.sku && x.sku?.toLowerCase() === v.sku.toLowerCase()));
       if (v.id && !match) throw new BadRequestException(`Unknown variant ${v.id}`);
       if (v.imageId && !(await tx.productImage.findFirst({ where: { id: v.imageId, productId: p.id } }))) throw new BadRequestException('Variant image does not belong to this product');
-      const vd = { sku: v.sku ?? null, name: v.name ?? null, regularPrice: v.regularPrice, salePrice: v.salePrice ?? null, saleStartsAt: v.saleStartsAt ?? null, saleEndsAt: v.saleEndsAt ?? null, ...(v.costPrice !== undefined ? { costPrice: v.costPrice } : {}), weightGrams: v.weightGrams ?? null, imageId: v.imageId ?? null, isActive: v.isActive, position, isDefault: position === 0 };
+      const vd = { sku: v.sku ?? null, name: v.name ?? null, regularPrice: v.regularPrice, salePrice: v.salePrice ?? null, saleStartsAt: v.saleStartsAt ?? null, saleEndsAt: v.saleEndsAt ?? null, ...(v.costPrice !== undefined ? { costPrice: v.costPrice } : {}), ...(v.mrp !== undefined ? { mrp: v.mrp } : {}), ...(v.barcode !== undefined ? { barcode: v.barcode || null } : {}), weightGrams: v.weightGrams ?? null, imageId: v.imageId ?? null, isActive: v.isActive, position, isDefault: position === 0 };
       const row = match ? await tx.productVariant.update({ where: { id: match.id }, data: vd }) : await tx.productVariant.create({ data: { ...vd, productId: p.id } });
       kept.push(row.id);
       const inv = { trackInventory: v.trackInventory, allowBackorder: v.allowBackorder, lowStockThreshold: v.lowStockThreshold ?? null };
       const before = await tx.inventory.findUnique({ where: { variantId: row.id } });
       await tx.inventory.upsert({ where: { variantId: row.id }, create: { variantId: row.id, ...inv, stockStatus: v.trackInventory ? 'OUT_OF_STOCK' : 'IN_STOCK' }, update: inv });
-      // Stock is only seeded here. Later changes go through inventory adjustments, so saving a stale form cannot overwrite sales.
-      if (!before && v.stockQuantity) await this.orders.moveStock(tx, row.id, v.stockQuantity, 'INITIAL', undefined, actorId ?? undefined);
+      // Stock is only seeded here, as an opening Batch. It changes later only through the stock ledger, so saving a stale form cannot overwrite sales.
+      if (!before && v.stockQuantity) await this.stock.receive(tx, { variantId: row.id, quantity: v.stockQuantity, kind: 'OPENING', code: 'OPENING', supplierId: OPENING_SUPPLIER_ID, actorId });
       await tx.productVariantAttribute.deleteMany({ where: { variantId: row.id } });
       for (const [attr, value] of Object.entries(v.attributes)) {
         const av = await valueOf(attr, value);

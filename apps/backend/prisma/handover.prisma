@@ -1,0 +1,52 @@
+/**
+ * ===================================================== handover
+ * Store hands Packed orders to one in-house Delivery man: a Handover is opened for him and a Delivery date, each parcel is scanned in
+ * (the label barcode is the invoice number), and he accepts it on his phone. Acceptance moves the accepted orders to Handed over through
+ * OrdersService; a parcel he flags stays Packed. Written only by HandoversService (src/modules/delivery/handovers.service.ts).
+ */
+
+enum HandoverStatus {
+  OPEN
+  ACCEPTED
+}
+
+model Handover {
+  id           String         @id @default(cuid())
+  partnerId    String
+  /// The day the Delivery man takes these parcels out, a calendar date in Bangladesh.
+  deliveryDate DateTime       @db.Date
+  status       HandoverStatus @default(OPEN)
+  createdById  String?
+  createdAt    DateTime       @default(now()) @db.Timestamptz(3)
+  acceptedAt   DateTime?      @db.Timestamptz(3)
+  acceptedById String?
+
+  partner    DeliveryPartner @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  createdBy  User?           @relation("HandoverCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  acceptedBy User?           @relation("HandoverAcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+  items      HandoverItem[]
+
+  @@index([status, createdAt])
+  @@index([partnerId, status, createdAt])
+}
+
+/// One scanned parcel. A flagged parcel (the Delivery man did not receive it) stays on the Handover as a record but is not handed over.
+model HandoverItem {
+  id          String    @id @default(cuid())
+  handoverId  String
+  orderId     String
+  /// Copy of the parcel being in an OPEN Handover and not flagged. The database allows one such row per order (partial unique index `HandoverItem_one_open`, see the migration), so two Handovers can never hold the same order.
+  open        Boolean   @default(true)
+  scannedAt   DateTime  @default(now()) @db.Timestamptz(3)
+  scannedById String?
+  flagged     Boolean   @default(false)
+  flagReason  String?
+  flaggedAt   DateTime? @db.Timestamptz(3)
+
+  handover  Handover @relation(fields: [handoverId], references: [id], onDelete: Cascade)
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  scannedBy User?    @relation("HandoverItemScannedBy", fields: [scannedById], references: [id], onDelete: SetNull)
+
+  @@unique([handoverId, orderId])
+  @@index([orderId])
+}

@@ -1,5 +1,5 @@
-import { BadRequestException, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { bannerInputSchema, couponInputSchema, emailSchema, homepageSectionInputSchema, orderStatusUpdateSchema, packagingInputSchema, passwordSchema, PERMISSIONS as P, shipmentInputSchema, shippingMethodInputSchema, shippingZoneInputSchema, slugSchema } from "@roopelle/shared";
+import { BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { ALL_PERMISSIONS, bannerInputSchema, checkOrderSmsTemplate, couponInputSchema, discountInputSchema, emailSchema, homepageSectionInputSchema, manualOrderSchema, moneySchema, needsConfirmPermission, orderCancelSchema, orderConfirmSchema, orderRejectSchema, orderStatusUpdateSchema, packagingInputSchema, passwordSchema, PERMISSIONS as P, shipmentInputSchema, slugSchema } from "@roopelle/shared";
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
 import { RequirePermission, type AppRequest } from '../../common/auth.js';
@@ -11,7 +11,11 @@ import { StorageService } from '../../infra/storage.service.js';
 import { hashPassword } from '../auth/auth.service.js';
 import { AggregateService } from '../catalog/aggregate.service.js';
 import { imageUpload } from '../content/content.controller.js';
+import { AdvancesService } from '../orders/advances.service.js';
 import { orderInclude, OrdersService, orderNumber } from '../orders/orders.service.js';
+import { rates } from '../customers/customers.controller.js';
+import { CustomersService } from '../customers/customers.service.js';
+import { DashboardService } from '../dashboard/dashboard.service.js';
 import { dup, pageQuery, type PageQuery } from './admin-catalog.controller.js';
 import { cleanHtml } from './products.service.js';
 
@@ -20,39 +24,90 @@ const pageSchema = z.object({ slug: slugSchema, title: z.string().trim().min(1).
 const settingSchema = z.object({ value: z.json() });
 const staffSchema = z.object({ name: z.string().trim().min(2).max(120), email: emailSchema, password: passwordSchema, roles: z.array(z.string()).min(1) });
 const rolesSchema = z.object({ roles: z.array(z.string()).min(1), status: z.enum(['ACTIVE', 'DISABLED']).optional() });
-const statusSchema = z.object({ status: z.enum(['ACTIVE', 'DISABLED']) });
-const requestStatus = z.object({ status: z.enum(['NEW', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']), staffNote: z.string().max(2000).optional() });
+const permissionSetSchema = z.object({ permissions: z.array(z.enum(ALL_PERMISSIONS)).max(ALL_PERMISSIONS.length) });
+const roleSchema = permissionSetSchema.extend({ name: z.string().trim().min(2).max(80).regex(/^[A-Z][A-Z0-9_]*$/, 'Use uppercase letters, numbers and underscores'), description: z.string().trim().max(500).optional() });
+const requestStatus = z.object({ status: z.enum(['NEW', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']) });
+const productRequestStatus = requestStatus.extend({ note: z.string().trim().min(1).max(2000) });
 const reviewStatus = z.object({ status: z.enum(['APPROVED', 'REJECTED']) });
 const orderSchema = z.object({ ids: z.array(z.string()).min(1).max(100) });
+const lookupQuery = z.object({ phone: z.string().trim().min(1).max(30) });
+const variantQuery = z.object({ q: z.string().trim().max(100).optional() });
+const chargeQuery = z.object({ policeStationId: z.string().min(1).max(64), subtotal: moneySchema.default('0') });
 const promotionSchema = z.object({ name: z.string().trim().min(1).max(120), slug: slugSchema, description: z.string().max(500).nullish(), startsAt: z.coerce.date().nullish(), endsAt: z.coerce.date().nullish(), isActive: z.boolean().default(true), productIds: z.array(z.string()).max(500).default([]) });
 
 @Controller('admin')
 export class AdminStoreController {
-  constructor(private readonly db: PrismaService, private readonly orders: OrdersService, private readonly audit: AuditService, private readonly redis: RedisService, private readonly storage: StorageService, private readonly aggregates: AggregateService) {}
+  constructor(private readonly db: PrismaService, private readonly orders: OrdersService, private readonly audit: AuditService, private readonly redis: RedisService, private readonly storage: StorageService, private readonly aggregates: AggregateService, private readonly customers: CustomersService, private readonly advances: AdvancesService) {}
   private log(req: AppRequest, action: string, type: string, id: string | null, after?: unknown) { return this.audit.log(req.user!.id, action, type, id, undefined, after, req.ip); }
   private list<T>(total: number, items: T[], q: PageQuery) { return { items, total, page: q.page, perPage: q.perPage, totalPages: Math.ceil(total / q.perPage) }; }
 
   /* ---------- dashboard ---------- */
-  @RequirePermission(P.ORDER_READ) @Get('dashboard') async dashboard() {
+  @RequirePermission(P.ORDER_VIEW) @Get('dashboard') async dashboard() {
     const recent = await this.db.order.findMany({ orderBy: { placedAt: 'desc' }, take: 8, select: { id: true, number: true, status: true, grandTotal: true, placedAt: true } });
     return { recentOrders: recent.map((o) => ({ ...o, orderNumber: orderNumber(o.number) })) };
   }
 
   /* ---------- orders ---------- */
-  @RequirePermission(P.ORDER_READ) @Get('orders/:id') async order(@Param('id') id: string) {
-    const o = await this.db.order.findUnique({ where: { id }, omit: { accessTokenHash: true, ip: true, userAgent: true }, include: { ...orderInclude, statusHistory: { orderBy: { createdAt: 'asc' } }, notes: { orderBy: { createdAt: 'desc' } } } });
-    if (!o) throw new NotFoundException();
-    return { ...o, orderNumber: orderNumber(o.number) };
+  /* Manual orders: declared before `orders/:id`, so these words are never read as an id. All need Create orders. */
+  @RequirePermission(P.ORDER_CREATE) @Get('orders/customer-lookup') customerLookup(@ZQuery(lookupQuery) q: z.infer<typeof lookupQuery>) { return this.customers.lookup(q.phone); }
+  @RequirePermission(P.ORDER_CREATE) @Get('orders/variants') variants(@ZQuery(variantQuery) q: z.infer<typeof variantQuery>) { return this.orders.variants(q.q); }
+  @RequirePermission(P.ORDER_CREATE) @Get('orders/delivery-charge') deliveryCharge(@ZQuery(chargeQuery) q: z.infer<typeof chargeQuery>) { return this.orders.deliveryCharge(q.policeStationId, q.subtotal); }
+  /** Saves a phone or Facebook order as Pending. With `confirm`, Confirm runs right after (Confirm orders needed); short stock leaves the saved order Pending and lists the short lines. */
+  @RequirePermission(P.ORDER_CREATE) @Post('orders/manual') async createManual(@ZBody(manualOrderSchema) b: z.infer<typeof manualOrderSchema>, @Req() req: AppRequest) {
+    if (b.confirm && !req.user!.permissions.includes(P.ORDER_CONFIRM)) throw new ForbiddenException('You do not have permission to confirm orders');
+    const o = await this.orders.createManual(req.user!.id, b);
+    await this.log(req, 'order.create', 'Order', o.id, { source: b.source, orderNumber: o.orderNumber, grandTotal: o.grandTotal });
+    if (!b.confirm) return { ...o, status: 'PENDING' };
+    try {
+      const c = await this.orders.confirm(o.id, req.user!.id);
+      await this.log(req, 'order.confirm', 'Order', o.id, { status: c.status, invoiceNumber: c.invoiceNumber, deliveryDate: c.deliveryDate, grandTotal: c.grandTotal, edited: false });
+      return { ...o, status: c.status, invoiceNumber: c.invoiceNumber };
+    } catch (e) {
+      if (!(e instanceof ConflictException)) throw e;
+      const body = e.getResponse() as { message: string };
+      throw new ConflictException({ ...body, message: `${o.orderNumber} is saved as Pending. ${body.message}`, saved: { id: o.id, orderNumber: o.orderNumber } });
+    }
   }
-  @RequirePermission(P.ORDER_WRITE) @Patch('orders/:id/status') async status(@Param('id') id: string, @ZBody(orderStatusUpdateSchema) b: z.infer<typeof orderStatusUpdateSchema>, @Req() req: AppRequest) {
-    if (b.status === 'REFUNDED' && !req.user!.permissions.includes(P.ORDER_REFUND)) throw new ForbiddenException('You do not have permission to refund orders');
+  /** The reasons a Reject can give (the `order.rejectReasons` setting), for the Reject dialog. Declared before `orders/:id`. */
+  @RequirePermission(P.ORDER_CONFIRM) @Get('orders/reject-reasons') async rejectReasons() { return { reasons: await this.orders.rejectReasons() }; }
+  /** The reasons a Cancel can give (the `order.cancelReasons` setting), for the Cancel dialog. */
+  @RequirePermission(P.ORDER_CANCEL) @Get('orders/cancel-reasons') async cancelReasons() { return { reasons: await this.orders.cancelReasons() }; }
+  @RequirePermission(P.ORDER_VIEW) @Get('orders/:id') async order(@Param('id') id: string) {
+    const o = await this.db.order.findUnique({ where: { id }, omit: { accessTokenHash: true, ip: true, userAgent: true }, include: { ...orderInclude, advances: false, addresses: { include: { policeStation: { select: { name: true } } } }, statusHistory: { orderBy: { createdAt: 'asc' } }, notes: { orderBy: { createdAt: 'desc' } }, logs: { orderBy: { createdAt: 'asc' }, include: { actor: { select: { name: true } } } }, smsLogs: { orderBy: { createdAt: 'desc' } }, createdBy: { select: { id: true, name: true } }, targetCredit: { select: { id: true, name: true } }, consignment: true } });
+    if (!o) throw new NotFoundException();
+    // The customer's record, so staff can see how reliable they are before confirming.
+    const u = o.userId ? await this.db.user.findUnique({ where: { id: o.userId }, select: { id: true, ordersCount: true, deliveredCount: true, returnedCount: true, rejectedCount: true, tag: true } }) : null;
+    const t = await this.customers.thresholds();
+    const customer = u ? { ...u, successRate: rates(u).successRate, risky: u.tag === 'RISKY' || (u.deliveredCount + u.returnedCount >= t.riskyMinOrders && (rates(u).successRate ?? 100) < t.riskyRate), riskyRate: t.riskyRate } : null;
+    return { ...o, orderNumber: orderNumber(o.number), customer, money: await this.advances.money(id) };
+  }
+  @RequirePermission(P.ORDER_EDIT) @Patch('orders/:id/status') async status(@Param('id') id: string, @ZBody(orderStatusUpdateSchema) b: z.infer<typeof orderStatusUpdateSchema>, @Req() req: AppRequest) {
+    if (b.status === 'CANCELLED') throw new BadRequestException('Cancelling needs a reason: use Cancel order');
+    if (needsConfirmPermission(b.status) && !req.user!.permissions.includes(P.ORDER_CONFIRM)) throw new ForbiddenException('You do not have permission to confirm or reject orders');
     const before = await this.db.order.findUnique({ where: { id }, select: { status: true } });
     const o = await this.orders.transition(id, b.status, req.user!.id, b.note, b.notifyCustomer);
     await this.audit.log(req.user!.id, 'order.status', 'Order', id, before, { status: o.status }, req.ip);
     return { id: o.id, status: o.status, paymentStatus: o.paymentStatus };
   }
-  @RequirePermission(P.ORDER_WRITE) @Post('orders/:id/notes') note(@Param('id') id: string, @ZBody(noteSchema) b: { body: string }, @Req() req: AppRequest) { return this.db.orderNote.create({ data: { orderId: id, body: b.body, authorId: req.user!.id } }).catch((e) => { throw dup(e); }); }
-  @RequirePermission(P.ORDER_WRITE) @Post('orders/:id/shipments') async shipment(@Param('id') id: string, @ZBody(shipmentInputSchema) b: z.infer<typeof shipmentInputSchema>, @Req() req: AppRequest) {
+  /** Confirm a Pending order: edits, stock, invoice number and delivery date in one go. Short stock is a 409 listing the lines. */
+  @RequirePermission(P.ORDER_CONFIRM) @HttpCode(200) @Post('orders/:id/confirm') async confirm(@Param('id') id: string, @ZBody(orderConfirmSchema) b: z.infer<typeof orderConfirmSchema>, @Req() req: AppRequest) {
+    const o = await this.orders.confirm(id, req.user!.id, b);
+    await this.log(req, 'order.confirm', 'Order', id, { status: o.status, invoiceNumber: o.invoiceNumber, deliveryDate: o.deliveryDate, grandTotal: o.grandTotal, edited: !!(b.items?.length || b.discount !== undefined || b.deliveryCharge !== undefined) });
+    return { id: o.id, status: o.status, invoiceNumber: o.invoiceNumber, deliveryDate: o.deliveryDate, grandTotal: o.grandTotal, targetCreditId: o.targetCreditId };
+  }
+  @RequirePermission(P.ORDER_CONFIRM) @HttpCode(200) @Post('orders/:id/reject') async reject(@Param('id') id: string, @ZBody(orderRejectSchema) b: z.infer<typeof orderRejectSchema>, @Req() req: AppRequest) {
+    const o = await this.orders.reject(id, req.user!.id, b);
+    await this.log(req, 'order.reject', 'Order', id, { status: o.status, reason: b.reason });
+    return { id: o.id, status: o.status, rejectReason: o.rejectReason };
+  }
+  /** Confirmed or Packed only; the reason comes from `order.cancelReasons`. Stock goes back to the Batches it came from. */
+  @RequirePermission(P.ORDER_CANCEL) @HttpCode(200) @Post('orders/:id/cancel') async cancel(@Param('id') id: string, @ZBody(orderCancelSchema) b: z.infer<typeof orderCancelSchema>, @Req() req: AppRequest) {
+    const o = await this.orders.cancel(id, req.user!.id, b);
+    await this.log(req, 'order.cancel', 'Order', id, { status: o.status, reason: b.reason });
+    return { id: o.id, status: o.status };
+  }
+  @RequirePermission(P.ORDER_EDIT) @Post('orders/:id/notes') note(@Param('id') id: string, @ZBody(noteSchema) b: { body: string }, @Req() req: AppRequest) { return this.db.orderNote.create({ data: { orderId: id, body: b.body, authorId: req.user!.id } }).catch((e) => { throw dup(e); }); }
+  @RequirePermission(P.ORDER_EDIT) @Post('orders/:id/shipments') async shipment(@Param('id') id: string, @ZBody(shipmentInputSchema) b: z.infer<typeof shipmentInputSchema>, @Req() req: AppRequest) {
     const { notifyCustomer, ...d } = b;
     const s = await this.db.shipment.create({ data: { orderId: id, ...d, status: 'IN_TRANSIT', shippedAt: new Date(), events: { create: { status: 'IN_TRANSIT', description: `Handed to ${b.carrier}` } } } }).catch((e) => { throw dup(e); });
     await this.log(req, 'order.shipment', 'Order', id, s);
@@ -60,37 +115,23 @@ export class AdminStoreController {
     return s;
   }
 
-  /* ---------- customers ---------- */
-  @RequirePermission(P.CUSTOMER_READ) @Get('customers') async customers(@ZQuery(pageQuery) q: PageQuery) {
-    const where: Prisma.UserWhereInput = { isStaff: false, ...(q.q ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { email: { contains: q.q, mode: 'insensitive' } }, { phone: { contains: q.q } }] } : {}) };
-    const [total, items] = await Promise.all([this.db.user.count({ where }), this.db.user.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * q.perPage, take: q.perPage, select: { id: true, name: true, email: true, phone: true, status: true, createdAt: true, _count: { select: { orders: true } } } })]);
-    return this.list(total, items, q);
-  }
-  @RequirePermission(P.CUSTOMER_READ) @Get('customers/:id') async customer(@Param('id') id: string) {
-    const u = await this.db.user.findFirst({ where: { id, isStaff: false }, select: { id: true, name: true, email: true, phone: true, status: true, createdAt: true, lastLoginAt: true, addresses: true, orders: { orderBy: { placedAt: 'desc' }, take: 50, select: { id: true, number: true, status: true, grandTotal: true, placedAt: true } } } });
-    if (!u) throw new NotFoundException();
-    return u;
-  }
-  @RequirePermission(P.CUSTOMER_WRITE) @Patch('customers/:id') async customerStatus(@Param('id') id: string, @ZBody(statusSchema) b: { status: 'ACTIVE' | 'DISABLED' }, @Req() req: AppRequest) {
-    const r = await this.db.user.updateMany({ where: { id, isStaff: false }, data: b });
-    if (!r.count) throw new NotFoundException();
-    if (b.status === 'DISABLED') await this.db.session.deleteMany({ where: { userId: id } });
-    await this.log(req, 'customer.status', 'User', id, b);
-    return b;
-  }
-
   /* ---------- coupons & promotions ---------- */
-  @RequirePermission(P.PROMOTION_WRITE) @Get('coupons') coupons() { return this.db.coupon.findMany({ orderBy: { createdAt: 'desc' } }); }
-  @RequirePermission(P.PROMOTION_WRITE) @Post('coupons') async createCoupon(@ZBody(couponInputSchema) b: z.infer<typeof couponInputSchema>, @Req() req: AppRequest) { const c = await this.db.coupon.create({ data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'coupon.create', 'Coupon', c.id, c); return c; }
-  @RequirePermission(P.PROMOTION_WRITE) @Put('coupons/:id') async updateCoupon(@Param('id') id: string, @ZBody(couponInputSchema) b: z.infer<typeof couponInputSchema>, @Req() req: AppRequest) { const c = await this.db.coupon.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'coupon.update', 'Coupon', id, c); return c; }
-  @RequirePermission(P.PROMOTION_WRITE) @HttpCode(204) @Delete('coupons/:id') async deleteCoupon(@Param('id') id: string, @Req() req: AppRequest) {
+  @RequirePermission(P.PROMOTION_EDIT) @Get('coupons') coupons() { return this.db.coupon.findMany({ orderBy: { createdAt: 'desc' } }); }
+  @RequirePermission(P.PROMOTION_EDIT) @Post('coupons') async createCoupon(@ZBody(couponInputSchema) b: z.infer<typeof couponInputSchema>, @Req() req: AppRequest) { const c = await this.db.coupon.create({ data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'coupon.create', 'Coupon', c.id, c); return c; }
+  @RequirePermission(P.PROMOTION_EDIT) @Put('coupons/:id') async updateCoupon(@Param('id') id: string, @ZBody(couponInputSchema) b: z.infer<typeof couponInputSchema>, @Req() req: AppRequest) { const c = await this.db.coupon.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'coupon.update', 'Coupon', id, c); return c; }
+  @RequirePermission(P.PROMOTION_EDIT) @HttpCode(204) @Delete('coupons/:id') async deleteCoupon(@Param('id') id: string, @Req() req: AppRequest) {
     if (await this.db.couponUsage.count({ where: { couponId: id } })) await this.db.coupon.update({ where: { id }, data: { isActive: false } });
     else await this.db.coupon.deleteMany({ where: { id } });
     await this.log(req, 'coupon.delete', 'Coupon', id);
   }
-  @RequirePermission(P.PROMOTION_WRITE) @Get('promotions') promotions() { return this.db.promotion.findMany({ orderBy: { createdAt: 'desc' }, include: { products: { orderBy: { position: 'asc' }, include: { product: { select: { id: true, name: true } } } } } }); }
-  @RequirePermission(P.PROMOTION_WRITE) @Post('promotions') createPromotion(@ZBody(promotionSchema) b: z.infer<typeof promotionSchema>, @Req() req: AppRequest) { return this.savePromotion(null, b, req); }
-  @RequirePermission(P.PROMOTION_WRITE) @Put('promotions/:id') updatePromotion(@Param('id') id: string, @ZBody(promotionSchema) b: z.infer<typeof promotionSchema>, @Req() req: AppRequest) { return this.savePromotion(id, b, req); }
+  /** Automatic Discounts by items total. An order keeps the name and amount it got, so a Discount is simply deleted. */
+  @RequirePermission(P.PROMOTION_EDIT) @Get('discounts') discounts() { return this.db.orderDiscount.findMany({ orderBy: [{ minSubtotal: 'asc' }, { name: 'asc' }] }); }
+  @RequirePermission(P.PROMOTION_EDIT) @Post('discounts') async createDiscount(@ZBody(discountInputSchema) b: z.infer<typeof discountInputSchema>, @Req() req: AppRequest) { const d = await this.db.orderDiscount.create({ data: b }); await this.log(req, 'discount.create', 'OrderDiscount', d.id, d); return d; }
+  @RequirePermission(P.PROMOTION_EDIT) @Put('discounts/:id') async updateDiscount(@Param('id') id: string, @ZBody(discountInputSchema) b: z.infer<typeof discountInputSchema>, @Req() req: AppRequest) { const d = await this.db.orderDiscount.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'discount.update', 'OrderDiscount', id, d); return d; }
+  @RequirePermission(P.PROMOTION_EDIT) @HttpCode(204) @Delete('discounts/:id') async deleteDiscount(@Param('id') id: string, @Req() req: AppRequest) { await this.db.orderDiscount.deleteMany({ where: { id } }); await this.log(req, 'discount.delete', 'OrderDiscount', id); }
+  @RequirePermission(P.PROMOTION_EDIT) @Get('promotions') promotions() { return this.db.promotion.findMany({ orderBy: { createdAt: 'desc' }, include: { products: { orderBy: { position: 'asc' }, include: { product: { select: { id: true, name: true } } } } } }); }
+  @RequirePermission(P.PROMOTION_EDIT) @Post('promotions') createPromotion(@ZBody(promotionSchema) b: z.infer<typeof promotionSchema>, @Req() req: AppRequest) { return this.savePromotion(null, b, req); }
+  @RequirePermission(P.PROMOTION_EDIT) @Put('promotions/:id') updatePromotion(@Param('id') id: string, @ZBody(promotionSchema) b: z.infer<typeof promotionSchema>, @Req() req: AppRequest) { return this.savePromotion(id, b, req); }
   private async savePromotion(id: string | null, { productIds, ...d }: z.infer<typeof promotionSchema>, req: AppRequest) {
     const p = await this.db.$transaction(async (tx) => {
       const x = id ? await tx.promotion.update({ where: { id }, data: d }) : await tx.promotion.create({ data: d });
@@ -102,70 +143,123 @@ export class AdminStoreController {
     return p;
   }
 
-  /* ---------- shipping ---------- */
-  @RequirePermission(P.SETTINGS_WRITE) @Get('shipping/zones') zones() { return this.db.shippingZone.findMany({ orderBy: { sortOrder: 'asc' }, include: { methods: { orderBy: { sortOrder: 'asc' } } } }); }
-  @RequirePermission(P.SETTINGS_WRITE) @Post('shipping/zones') async createZone(@ZBody(shippingZoneInputSchema) b: z.infer<typeof shippingZoneInputSchema>, @Req() req: AppRequest) { const z1 = await this.db.shippingZone.create({ data: b }); await this.log(req, 'shipping.zone.create', 'ShippingZone', z1.id, z1); return z1; }
-  @RequirePermission(P.SETTINGS_WRITE) @Put('shipping/zones/:id') async updateZone(@Param('id') id: string, @ZBody(shippingZoneInputSchema) b: z.infer<typeof shippingZoneInputSchema>, @Req() req: AppRequest) { const z1 = await this.db.shippingZone.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'shipping.zone.update', 'ShippingZone', id, z1); return z1; }
-  @RequirePermission(P.SETTINGS_WRITE) @Post('shipping/methods') async createMethod(@ZBody(shippingMethodInputSchema) b: z.infer<typeof shippingMethodInputSchema>, @Req() req: AppRequest) { const m = await this.db.shippingMethod.create({ data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'shipping.method.create', 'ShippingMethod', m.id, m); return m; }
-  @RequirePermission(P.SETTINGS_WRITE) @Put('shipping/methods/:id') async updateMethod(@Param('id') id: string, @ZBody(shippingMethodInputSchema) b: z.infer<typeof shippingMethodInputSchema>, @Req() req: AppRequest) { const m = await this.db.shippingMethod.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'shipping.method.update', 'ShippingMethod', id, m); return m; }
-
-  @RequirePermission(P.SETTINGS_WRITE) @Get('packaging') packaging() { return this.db.packagingOption.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }); }
-  @RequirePermission(P.SETTINGS_WRITE) @Post('packaging') async createPackaging(@ZBody(packagingInputSchema) b: z.infer<typeof packagingInputSchema>, @Req() req: AppRequest) { const x = await this.db.packagingOption.create({ data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'packaging.create', 'PackagingOption', x.id, x); return x; }
-  @RequirePermission(P.SETTINGS_WRITE) @Put('packaging/:id') async updatePackaging(@Param('id') id: string, @ZBody(packagingInputSchema) b: z.infer<typeof packagingInputSchema>, @Req() req: AppRequest) { const x = await this.db.packagingOption.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'packaging.update', 'PackagingOption', id, x); return x; }
-  @RequirePermission(P.SETTINGS_WRITE) @HttpCode(204) @Delete('packaging/:id') async deletePackaging(@Param('id') id: string, @Req() req: AppRequest) { await this.db.packagingOption.deleteMany({ where: { id } }); await this.log(req, 'packaging.delete', 'PackagingOption', id); }
+  @RequirePermission(P.SETTINGS_EDIT) @Get('packaging') packaging() { return this.db.packagingOption.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }); }
+  @RequirePermission(P.SETTINGS_EDIT) @Post('packaging') async createPackaging(@ZBody(packagingInputSchema) b: z.infer<typeof packagingInputSchema>, @Req() req: AppRequest) { const x = await this.db.packagingOption.create({ data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'packaging.create', 'PackagingOption', x.id, x); return x; }
+  @RequirePermission(P.SETTINGS_EDIT) @Put('packaging/:id') async updatePackaging(@Param('id') id: string, @ZBody(packagingInputSchema) b: z.infer<typeof packagingInputSchema>, @Req() req: AppRequest) { const x = await this.db.packagingOption.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.log(req, 'packaging.update', 'PackagingOption', id, x); return x; }
+  @RequirePermission(P.SETTINGS_EDIT) @HttpCode(204) @Delete('packaging/:id') async deletePackaging(@Param('id') id: string, @Req() req: AppRequest) { await this.db.packagingOption.deleteMany({ where: { id } }); await this.log(req, 'packaging.delete', 'PackagingOption', id); }
 
   /* ---------- content ---------- */
-  @RequirePermission(P.CONTENT_WRITE) @Get('homepage') sections() { return this.db.homepageSection.findMany({ orderBy: { position: 'asc' } }); }
-  @RequirePermission(P.CONTENT_WRITE) @Post('homepage') async createSection(@ZBody(homepageSectionInputSchema) b: z.infer<typeof homepageSectionInputSchema>, @Req() req: AppRequest) { const s = await this.db.homepageSection.create({ data: b }).catch((e) => { throw dup(e); }); await this.contentChanged(req, 'homepage.create', s.id); return s; }
-  @RequirePermission(P.CONTENT_WRITE) @Put('homepage/:id') async updateSection(@Param('id') id: string, @ZBody(homepageSectionInputSchema) b: z.infer<typeof homepageSectionInputSchema>, @Req() req: AppRequest) { const s = await this.db.homepageSection.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.contentChanged(req, 'homepage.update', id); return s; }
-  @RequirePermission(P.CONTENT_WRITE) @HttpCode(204) @Delete('homepage/:id') async deleteSection(@Param('id') id: string, @Req() req: AppRequest) { await this.db.homepageSection.deleteMany({ where: { id } }); await this.contentChanged(req, 'homepage.delete', id); }
-  @RequirePermission(P.CONTENT_WRITE) @HttpCode(204) @Post('homepage/reorder') async reorder(@ZBody(orderSchema) b: { ids: string[] }, @Req() req: AppRequest) { await this.db.$transaction(b.ids.map((id, position) => this.db.homepageSection.updateMany({ where: { id }, data: { position } }))); await this.contentChanged(req, 'homepage.reorder', null); }
-  @RequirePermission(P.CONTENT_WRITE) @Get('banners') banners() { return this.db.banner.findMany({ orderBy: [{ placement: 'asc' }, { position: 'asc' }] }); }
-  @RequirePermission(P.CONTENT_WRITE) @Post('banners') async createBanner(@ZBody(bannerInputSchema) b: z.infer<typeof bannerInputSchema>, @Req() req: AppRequest) { const x = await this.db.banner.create({ data: b }); await this.contentChanged(req, 'banner.create', x.id); return x; }
-  @RequirePermission(P.CONTENT_WRITE) @Put('banners/:id') async updateBanner(@Param('id') id: string, @ZBody(bannerInputSchema) b: z.infer<typeof bannerInputSchema>, @Req() req: AppRequest) { const x = await this.db.banner.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.contentChanged(req, 'banner.update', id); return x; }
-  @RequirePermission(P.CONTENT_WRITE) @HttpCode(204) @Delete('banners/:id') async deleteBanner(@Param('id') id: string, @Req() req: AppRequest) { await this.db.banner.deleteMany({ where: { id } }); await this.contentChanged(req, 'banner.delete', id); }
-  @RequirePermission(P.CONTENT_WRITE) @Post('media') @UseInterceptors(imageUpload()) async media(@Req() req: AppRequest, @UploadedFile() f?: Express.Multer.File) {
+  @RequirePermission(P.CONTENT_EDIT) @Get('homepage') sections() { return this.db.homepageSection.findMany({ orderBy: { position: 'asc' } }); }
+  @RequirePermission(P.CONTENT_EDIT) @Post('homepage') async createSection(@ZBody(homepageSectionInputSchema) b: z.infer<typeof homepageSectionInputSchema>, @Req() req: AppRequest) { const s = await this.db.homepageSection.create({ data: b }).catch((e) => { throw dup(e); }); await this.contentChanged(req, 'homepage.create', s.id); return s; }
+  @RequirePermission(P.CONTENT_EDIT) @Put('homepage/:id') async updateSection(@Param('id') id: string, @ZBody(homepageSectionInputSchema) b: z.infer<typeof homepageSectionInputSchema>, @Req() req: AppRequest) { const s = await this.db.homepageSection.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.contentChanged(req, 'homepage.update', id); return s; }
+  @RequirePermission(P.CONTENT_EDIT) @HttpCode(204) @Delete('homepage/:id') async deleteSection(@Param('id') id: string, @Req() req: AppRequest) { await this.db.homepageSection.deleteMany({ where: { id } }); await this.contentChanged(req, 'homepage.delete', id); }
+  @RequirePermission(P.CONTENT_EDIT) @HttpCode(204) @Post('homepage/reorder') async reorder(@ZBody(orderSchema) b: { ids: string[] }, @Req() req: AppRequest) { await this.db.$transaction(b.ids.map((id, position) => this.db.homepageSection.updateMany({ where: { id }, data: { position } }))); await this.contentChanged(req, 'homepage.reorder', null); }
+  @RequirePermission(P.BANNER_MANAGE) @Get('banners') banners() { return this.db.banner.findMany({ orderBy: [{ placement: 'asc' }, { position: 'asc' }] }); }
+  @RequirePermission(P.BANNER_MANAGE) @Post('banners') async createBanner(@ZBody(bannerInputSchema) b: z.infer<typeof bannerInputSchema>, @Req() req: AppRequest) { const x = await this.db.banner.create({ data: b }); await this.contentChanged(req, 'banner.create', x.id); return x; }
+  @RequirePermission(P.BANNER_MANAGE) @Put('banners/:id') async updateBanner(@Param('id') id: string, @ZBody(bannerInputSchema) b: z.infer<typeof bannerInputSchema>, @Req() req: AppRequest) { const x = await this.db.banner.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.contentChanged(req, 'banner.update', id); return x; }
+  @RequirePermission(P.BANNER_MANAGE) @HttpCode(204) @Delete('banners/:id') async deleteBanner(@Param('id') id: string, @Req() req: AppRequest) { await this.db.banner.deleteMany({ where: { id } }); await this.contentChanged(req, 'banner.delete', id); }
+  @RequirePermission(P.CONTENT_EDIT) @Post('media') @UseInterceptors(imageUpload()) async media(@Req() req: AppRequest, @UploadedFile() f?: Express.Multer.File) {
     if (!f) throw new BadRequestException('No image uploaded');
     const s = await this.storage.putImage(f.buffer, 'content', 2560);
     return this.db.mediaAsset.create({ data: { ...s, folder: 'content', createdById: req.user!.id } });
   }
-  @RequirePermission(P.CONTENT_WRITE) @Get('pages') pages() { return this.db.page.findMany({ orderBy: { slug: 'asc' } }); }
-  @RequirePermission(P.CONTENT_WRITE) @Post('pages') async createPage(@ZBody(pageSchema) b: z.infer<typeof pageSchema>, @Req() req: AppRequest) { const p = await this.db.page.create({ data: { ...b, content: cleanHtml(b.content) ?? '' } }).catch((e) => { throw dup(e); }); await this.contentChanged(req, 'page.create', p.id); return p; }
-  @RequirePermission(P.CONTENT_WRITE) @Put('pages/:id') async updatePage(@Param('id') id: string, @ZBody(pageSchema) b: z.infer<typeof pageSchema>, @Req() req: AppRequest) { const p = await this.db.page.update({ where: { id }, data: { ...b, content: cleanHtml(b.content) ?? '' } }).catch((e) => { throw dup(e); }); await this.contentChanged(req, 'page.update', id); return p; }
+  @RequirePermission(P.CONTENT_EDIT) @Get('pages') pages() { return this.db.page.findMany({ orderBy: { slug: 'asc' } }); }
+  @RequirePermission(P.CONTENT_EDIT) @Post('pages') async createPage(@ZBody(pageSchema) b: z.infer<typeof pageSchema>, @Req() req: AppRequest) { const p = await this.db.page.create({ data: { ...b, content: cleanHtml(b.content) ?? '' } }).catch((e) => { throw dup(e); }); await this.contentChanged(req, 'page.create', p.id); return p; }
+  @RequirePermission(P.CONTENT_EDIT) @Put('pages/:id') async updatePage(@Param('id') id: string, @ZBody(pageSchema) b: z.infer<typeof pageSchema>, @Req() req: AppRequest) { const p = await this.db.page.update({ where: { id }, data: { ...b, content: cleanHtml(b.content) ?? '' } }).catch((e) => { throw dup(e); }); await this.contentChanged(req, 'page.update', id); return p; }
   private async contentChanged(req: AppRequest, action: string, id: string | null) { await this.log(req, action, 'Content', id); await this.redis.invalidate('content'); }
 
   /* ---------- requests & reviews ---------- */
   @RequirePermission(P.REQUEST_MANAGE) @Get('requests/contact') contacts() { return this.db.contactRequest.findMany({ orderBy: { createdAt: 'desc' }, take: 200 }); }
   @RequirePermission(P.REQUEST_MANAGE) @Patch('requests/contact/:id') contactStatus(@Param('id') id: string, @ZBody(requestStatus) b: z.infer<typeof requestStatus>) { return this.db.contactRequest.update({ where: { id }, data: { status: b.status } }).catch((e) => { throw dup(e); }); }
-  @RequirePermission(P.REQUEST_MANAGE) @Get('requests/products') productRequests() { return this.db.productRequest.findMany({ orderBy: { createdAt: 'desc' }, take: 200 }); }
-  @RequirePermission(P.REQUEST_MANAGE) @Patch('requests/products/:id') productRequestStatus(@Param('id') id: string, @ZBody(requestStatus) b: z.infer<typeof requestStatus>) { return this.db.productRequest.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); }
+  @RequirePermission(P.REQUEST_MANAGE) @Get('requests/products') productRequests() { return this.db.productRequest.findMany({ orderBy: { createdAt: 'desc' }, take: 200, include: { statusChanges: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], include: { actor: { select: { name: true } } } } } }); }
+  /** The header bell: how many product requests are still New. */
+  @RequirePermission(P.REQUEST_MANAGE) @Get('requests/products/new-count') async newProductRequests() { return { count: await this.db.productRequest.count({ where: { status: 'NEW' } }) }; }
+  @RequirePermission(P.REQUEST_MANAGE) @Patch('requests/products/:id') async productRequestStatus(@Param('id') id: string, @ZBody(productRequestStatus) b: z.infer<typeof productRequestStatus>, @Req() req: AppRequest) {
+    const r = await this.db.$transaction(async (tx) => {
+      const before = await tx.productRequest.findUnique({ where: { id }, select: { status: true } });
+      if (!before) throw new NotFoundException();
+      if (before.status === b.status) throw new BadRequestException('The request already has that status');
+      // The status guard makes a second Employee's stale change fail instead of overwriting the first.
+      if (!(await tx.productRequest.updateMany({ where: { id, status: before.status }, data: { status: b.status } })).count) throw new ConflictException('The request was changed by someone else. Reload and try again.');
+      await tx.productRequestStatusChange.create({ data: { requestId: id, fromStatus: before.status, toStatus: b.status, note: b.note, actorId: req.user!.id } });
+      return { id, from: before.status, status: b.status };
+    });
+    await this.log(req, 'request.status', 'ProductRequest', id, { from: r.from, to: r.status, note: b.note });
+    return { id, status: r.status };
+  }
   @RequirePermission(P.REQUEST_MANAGE) @Get('reviews') reviews() { return this.db.productReview.findMany({ orderBy: [{ status: 'asc' }, { createdAt: 'desc' }], take: 200, include: { product: { select: { name: true, slug: true } } } }); }
   @RequirePermission(P.REQUEST_MANAGE) @Patch('reviews/:id') async moderate(@Param('id') id: string, @ZBody(reviewStatus) b: { status: 'APPROVED' | 'REJECTED' }, @Req() req: AppRequest) { const r = await this.db.productReview.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.aggregates.refreshReviews(r.productId); await this.redis.invalidate('products'); await this.log(req, 'review.moderate', 'ProductReview', id, b); return r; }
 
   /* ---------- settings, staff, audit ---------- */
-  @RequirePermission(P.SETTINGS_WRITE) @Get('settings') settings() { return this.db.setting.findMany(); }
-  @RequirePermission(P.SETTINGS_WRITE) @Put('settings/:key') async saveSetting(@Param('key') key: string, @ZBody(settingSchema) b: { value: Prisma.InputJsonValue }, @Req() req: AppRequest) {
+  @RequirePermission(P.SETTINGS_EDIT) @Get('settings') settings() { return this.db.setting.findMany(); }
+  @RequirePermission(P.SETTINGS_EDIT) @Put('settings/:key') async saveSetting(@Param('key') key: string, @ZBody(settingSchema) b: { value: Prisma.InputJsonValue }, @Req() req: AppRequest) {
     if (!/^[a-z]+(\.[a-zA-Z]+)+$/.test(key)) throw new BadRequestException('Invalid setting key');
+    if (key.startsWith('customers.')) this.customers.checkThreshold(key, b.value);
+    if (key.startsWith('dashboard.')) DashboardService.checkThreshold(key, b.value);
+    if (key.startsWith('sms.template.')) { const bad = checkOrderSmsTemplate(key, b.value); if (bad) throw new BadRequestException({ message: 'Validation failed', errors: [{ path: key, message: bad }] }); }
     const before = await this.db.setting.findUnique({ where: { key } });
     const s = await this.db.setting.upsert({ where: { key }, create: { key, value: b.value }, update: { value: b.value } });
-    await this.audit.log(req.user!.id, 'setting.update', 'Setting', key, before, s, req.ip); await this.redis.invalidate('content');
+    await this.audit.log(req.user!.id, 'setting.update', 'Setting', key, before, s, req.ip); await this.redis.invalidate('content', 'dashboard');
+    if (key.startsWith('customers.')) await this.customers.retagAll();
     return s;
   }
-  @RequirePermission(P.STAFF_MANAGE) @Get('staff') staff() { return this.db.user.findMany({ where: { isStaff: true }, select: { id: true, name: true, email: true, status: true, lastLoginAt: true, roles: { select: { role: { select: { name: true } } } } } }); }
-  @RequirePermission(P.STAFF_MANAGE) @Get('roles') roles() { return this.db.role.findMany({ include: { permissions: { include: { permission: true } } } }); }
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Get('staff') staff() { return this.db.user.findMany({ where: { isStaff: true }, select: { id: true, name: true, email: true, status: true, lastLoginAt: true, roles: { select: { role: { select: { name: true } } } } } }); }
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Get('roles') roles() { return this.db.role.findMany({ orderBy: [{ createdAt: 'asc' }, { name: 'asc' }], include: { permissions: { include: { permission: true } } } }); }
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Post('roles') async createRole(@ZBody(roleSchema) b: z.infer<typeof roleSchema>, @Req() req: AppRequest) {
+    const permissions = await this.db.permission.findMany({ where: { key: { in: b.permissions } } });
+    const role = await this.db.role.create({ data: { name: b.name, description: b.description, permissions: { create: permissions.map((p) => ({ permissionId: p.id })) } } }).catch((e) => { throw dup(e); });
+    await this.log(req, 'role.create', 'Role', role.id, b);
+    return role;
+  }
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Put('roles/:id/permissions') async setPermissions(@Param('id') id: string, @ZBody(permissionSetSchema) b: z.infer<typeof permissionSetSchema>, @Req() req: AppRequest) {
+    const role = await this.db.role.findUnique({ where: { id } });
+    if (!role) throw new NotFoundException();
+    if (role.name === 'ADMIN' && ALL_PERMISSIONS.some((p) => !b.permissions.includes(p))) throw new BadRequestException('Admin must hold every Permission');
+    const permissions = await this.db.permission.findMany({ where: { key: { in: b.permissions } } });
+    await this.db.$transaction([this.db.rolePermission.deleteMany({ where: { roleId: id } }), this.db.rolePermission.createMany({ data: permissions.map((p) => ({ roleId: id, permissionId: p.id })) })]);
+    await this.log(req, 'role.permissions', 'Role', id, b);
+    return { ok: true };
+  }
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Get('staff/:id') async employee(@Param('id') id: string) {
+    const user = await this.db.user.findFirst({ where: { id, isStaff: true }, select: { id: true, name: true, email: true, status: true, lastLoginAt: true, roles: { select: { role: { select: { name: true } } } } } });
+    if (!user) throw new NotFoundException();
+    return user;
+  }
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Get('staff/:id/login-history') async loginHistory(@Param('id') id: string, @ZQuery(pageQuery) q: PageQuery) {
+    await this.employee(id);
+    const where = { userId: id };
+    const [total, items] = await Promise.all([this.db.loginHistory.count({ where }), this.db.loginHistory.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * q.perPage, take: q.perPage })]);
+    return this.list(total, items, q);
+  }
+  @RequirePermission(P.AUDIT_VIEW) @Get('staff/:id/audit') async employeeActions(@Param('id') id: string, @ZQuery(pageQuery) q: PageQuery) {
+    await this.employee(id);
+    const where = { actorId: id };
+    const [total, items] = await Promise.all([this.db.auditLog.count({ where }), this.db.auditLog.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * q.perPage, take: q.perPage })]);
+    return this.list(total, items, q);
+  }
   private async roleIds(names: string[]) { const r = await this.db.role.findMany({ where: { name: { in: names } } }); if (r.length !== new Set(names).size) throw new BadRequestException('Unknown role'); return r.map((x) => ({ roleId: x.id })); }
-  @RequirePermission(P.STAFF_MANAGE) @Post('staff') async createStaff(@ZBody(staffSchema) b: z.infer<typeof staffSchema>, @Req() req: AppRequest) {
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Post('staff') async createStaff(@ZBody(staffSchema) b: z.infer<typeof staffSchema>, @Req() req: AppRequest) {
     const roles = await this.roleIds(b.roles);
     const u = await this.db.user.create({ data: { name: b.name, email: b.email, passwordHash: await hashPassword(b.password), isStaff: true, roles: { create: roles } }, select: { id: true, email: true } }).catch((e) => { throw dup(e); });
     await this.log(req, 'staff.create', 'User', u.id, { email: u.email, roles: b.roles });
     return u;
   }
-  @RequirePermission(P.STAFF_MANAGE) @Put('staff/:id') async updateStaff(@Param('id') id: string, @ZBody(rolesSchema) b: z.infer<typeof rolesSchema>, @Req() req: AppRequest) {
+  @RequirePermission(P.EMPLOYEE_MANAGE) @Put('staff/:id') async updateStaff(@Param('id') id: string, @ZBody(rolesSchema) b: z.infer<typeof rolesSchema>, @Req() req: AppRequest) {
     if (id === req.user!.id) throw new BadRequestException('You cannot change your own access');
     const roles = await this.roleIds(b.roles);
-    const u = await this.db.user.findFirst({ where: { id, isStaff: true } });
-    if (!u) throw new NotFoundException();
-    await this.db.$transaction([this.db.userRole.deleteMany({ where: { userId: id } }), this.db.user.update({ where: { id }, data: { status: b.status, roles: { create: roles } } }), ...(b.status === 'DISABLED' ? [this.db.session.deleteMany({ where: { userId: id } })] : [])]);
+    await this.db.$transaction(async (tx) => {
+      // Serialize access changes so two concurrent demotions cannot remove the final active Admin.
+      await tx.$queryRaw`SELECT id FROM "Role" WHERE name = 'ADMIN' FOR UPDATE`;
+      const u = await tx.user.findFirst({ where: { id, isStaff: true }, include: { roles: { include: { role: true } } } });
+      if (!u) throw new NotFoundException();
+      if (u.status === 'ACTIVE' && u.roles.some((r) => r.role.name === 'ADMIN') && (b.status === 'DISABLED' || !b.roles.includes('ADMIN'))) {
+        const others = await tx.user.count({ where: { id: { not: id }, isStaff: true, status: 'ACTIVE', roles: { some: { role: { name: 'ADMIN' } } } } });
+        if (!others) throw new BadRequestException('Cannot remove the last active Admin');
+      }
+      await tx.userRole.deleteMany({ where: { userId: id } });
+      await tx.user.update({ where: { id }, data: { status: b.status, roles: { create: roles } } });
+      if (b.status === 'DISABLED') await tx.session.deleteMany({ where: { userId: id } });
+    });
     await this.log(req, 'staff.update', 'User', id, b);
     return { ok: true };
   }

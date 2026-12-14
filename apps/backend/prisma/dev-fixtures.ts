@@ -41,6 +41,9 @@ for (let i = 0; i < COUNT; i++) {
     variants: { create: variable ? size.values.map((v, n) => ({ sku: `FX-${i + 1}-${v.slug}`, name: v.value, ...price(n ? Math.round(base * 1.6) : base), isDefault: n === 0, position: n, inventory: stock(out ? 0 : n ? 5 : 8), attributes: { create: { attributeId: size.id, valueId: v.id } } })) : [{ sku: `FX-${i + 1}-S`, ...price(base), isDefault: true, inventory: stock(out ? 0 : 20) }] },
   } });
 }
+// Stock lives in Batches: give every fixture variant one opening Batch and its OPENING movement, as the migration does.
+await db.$executeRawUnsafe(`INSERT INTO "StockBatch" ("id", "variantId", "code", "quantity", "supplierId") SELECT 'opening_' || i."variantId", i."variantId", 'OPENING', i."quantity", (SELECT id FROM "Supplier" WHERE id = 'supplier_opening_stock') FROM "Inventory" i JOIN "ProductVariant" v ON v.id = i."variantId" JOIN "Product" p ON p.id = v."productId" WHERE p.slug LIKE 'fixture-%'`);
+await db.$executeRawUnsafe(`INSERT INTO "StockMovement" ("id", "variantId", "batchId", "kind", "quantity", "note") SELECT 'opening_' || b."variantId", b."variantId", b.id, 'OPENING', b."quantity", 'Fixture stock' FROM "StockBatch" b WHERE b.id LIKE 'opening_%' AND b."quantity" > 0 AND NOT EXISTS (SELECT 1 FROM "StockMovement" m WHERE m."batchId" = b.id)`);
 await db.$executeRawUnsafe(`UPDATE "Category" c SET "productCount" = (SELECT count(DISTINCT pc."productId") FROM "Category" d JOIN "ProductCategory" pc ON pc."categoryId" = d.id WHERE d.path = c.path OR d.path LIKE c.path || '/%')`);
 await db.$executeRawUnsafe(`UPDATE "Brand" b SET "productCount" = (SELECT count(*) FROM "Product" p WHERE p."brandId" = b.id)`);
 await db.$disconnect();
