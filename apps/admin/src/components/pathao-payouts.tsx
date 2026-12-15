@@ -29,7 +29,7 @@ export function PathaoPayouts() {
       </Form>
     </section>}
     {result && <section className="mb-6" aria-label="Upload result">
-      <h2 className="mb-3 text-lg">Result</h2>
+      <h2 className="sec-h">Result</h2>
       <dl className="mb-4 grid gap-3 sm:grid-cols-4">{counts.map(([k, n]) => <div key={k} className="panel"><dt className="text-sm">{k}</dt><dd className="mt-1 text-2xl font-semibold text-ink">{n}</dd></div>)}</dl>
       <Table heads={['Row', 'Invoice', 'Consignment', 'Order', 'Collected', 'Delivery charge', 'COD fee', 'Paid', 'Result']} empty="The file had no rows.">{result.rows.map((r) => <tr key={r.row}>
         <td>{r.row}</td><td className="whitespace-nowrap">{r.invoiceId}</td><td className="whitespace-nowrap">{r.consignmentId}</td><td className="whitespace-nowrap">{r.orderNumber ?? '—'}</td>
@@ -38,7 +38,7 @@ export function PathaoPayouts() {
       </tr>)}</Table>
     </section>}
     <section aria-label="Needs a person">
-      <h2 className="mb-1 text-lg">Needs a person</h2>
+      <h2 className="sec-h">Needs a person</h2>
       <p className="mb-3">Payouts that were not posted: an invoice with no matching consignment, a payout that differs from what was collected, or a webhook that arrived without its amounts. Fix the cause (or settle it by hand), then mark it resolved.</p>
       <State {...issues}>{issues.data && <Table heads={['Since', 'From', 'Order', 'Consignment', 'Invoice', 'What happened', ...(receive ? [''] : [])]} empty="Nothing needs a person.">{issues.data.map((x) => <tr key={x.id}>
         <td className="whitespace-nowrap">{date(x.createdAt)}</td><td>{label(x.source)}</td><td className="whitespace-nowrap">{x.orderNumber ?? '—'}</td><td className="whitespace-nowrap">{x.consignmentId ?? '—'}</td><td className="whitespace-nowrap">{x.invoiceId ?? '—'}</td><td className="min-w-64 text-ink">{x.reason}</td>

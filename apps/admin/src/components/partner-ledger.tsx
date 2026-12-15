@@ -11,7 +11,7 @@ import { Field, Form } from './form';
 import { Logo } from './logo';
 import { useAdmin } from './shell';
 import { Denied, download } from './supplier-payments';
-import { A, date, day, Dialog, Head, State, Table, useData } from './ui';
+import { A, date, day, Dialog, Empty, Head, State, Table, useData } from './ui';
 
 /** Above zero the Delivery man holds that much of Roopelle's cash; below zero he has paid ahead and it is his credit. */
 export const holds = (balance: string) => (balance.startsWith('-') ? `${formatBDT(balance.slice(1))} credit` : formatBDT(balance));
@@ -65,9 +65,9 @@ export function CashReceiptScreen() {
           </Form>
         </>}
       </section>
-      <section aria-label="Unpaid orders">{!p ? <p className="panel py-10 text-center">Choose a Delivery partner to see what he still holds.</p> : !can(P.LEDGER_VIEW) ? null : <State {...report}>{report.data && (row
+      <section aria-label="Unpaid orders">{!p ? <Empty>Choose a Delivery partner to see what he still holds.</Empty> : !can(P.LEDGER_VIEW) ? null : <State {...report}>{report.data && (row
         ? <Table heads={['Oldest first', 'Reported', 'Charged', 'Paid', 'Still to pay']} empty="">{row.orders.map((o) => <tr key={o.orderId}><td className="whitespace-nowrap"><A href={`/orders/${o.orderId}`}>{o.orderNumber}</A></td><td className="whitespace-nowrap">{day(o.outcomeAt)}<span className="block text-sm">{o.ageDays} {o.ageDays === 1 ? 'day' : 'days'}</span></td><td className="whitespace-nowrap">{formatBDT(o.charged)}</td><td className="whitespace-nowrap">{formatBDT(o.paid)}</td><td className="whitespace-nowrap font-semibold text-ink">{formatBDT(o.remaining)}</td></tr>)}</Table>
-        : <p className="panel py-10 text-center">{p.name} holds no unpaid orders.</p>)}</State>}</section>
+        : <Empty>{p.name} holds no unpaid orders.</Empty>)}</State>}</section>
     </div>}</State></>;
 }
 

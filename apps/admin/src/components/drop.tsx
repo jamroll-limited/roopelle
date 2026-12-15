@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { api } from '@/lib/client';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
-import { A, Badge, date, day, Dialog, Filters, Head, label, Pager, State, Table, useData, useListState } from './ui';
+import { A, Badge, date, day, Dialog, Empty, Filters, Head, label, Pager, Pick, State, Table, useData, useListState } from './ui';
 
 interface Totals { contacts: number; contacted: number; contactedPct: number; calls: number; newOrders: number; amountRecovered: string }
 interface CallerRow { callerId: string; callerName: string; assigned: number; contacted: number; contactedPct: number; calls: number; newOrders: number; amountRecovered: string }
@@ -64,7 +64,7 @@ function NewBatch({ open, onClose }: { open: boolean; onClose: () => void }) {
     </div>
     <Field name="tag" label="Customer tag" as="select" optional defaultValue=""><option value="">Any tag</option>{CUSTOMER_TAGS.map((t) => <option key={t} value={t}>{label(t)}</option>)}</Field>
     <fieldset><legend className="label">Callers</legend>
-      {callers.data.length ? <ul className="grid gap-1 sm:grid-cols-2">{callers.data.map((c) => <li key={c.id}><label className="flex min-h-10 items-center gap-3"><input type="checkbox" name="callerIds" value={c.id} className="size-5" />{c.name}</label></li>)}</ul> : <p>No staff can make Drop calls yet. Give a Role the Drop calls permission first.</p>}
+      {callers.data.length ? <ul className="grid gap-1 sm:grid-cols-2">{callers.data.map((c) => <li key={c.id}><label className="flex min-h-10 items-center gap-3"><input type="checkbox" name="callerIds" value={c.id} className="check" />{c.name}</label></li>)}</ul> : <p>No staff can make Drop calls yet. Give a Role the Drop calls permission first.</p>}
       <p className="mt-1 text-sm">Customers are shared out evenly, the ones who ordered longest ago first.</p></fieldset>
   </Form>}</State>}</State>}</Dialog>;
 }
@@ -74,7 +74,7 @@ export function DropBatches() {
   const r = useData<Paginated<Batch>>(allowed ? `/admin/drop/batches?${s.query}` : null);
   if (!allowed) return <Denied title="Drop batches" what="build Drop batches" />;
   return <><Head title="Drop batches"><button type="button" className="btn" onClick={() => setBuilding(true)}>New batch</button></Head>
-    <div className="panel mb-4 max-w-xs"><label className="label" htmlFor="batch-status">Status</label><select id="batch-status" className="field" value={s.status} onChange={(e) => s.set({ status: e.target.value })}><option value="">All</option><option value="OPEN">Open</option><option value="CLOSED">Closed</option></select></div><NewBatch open={building} onClose={() => setBuilding(false)} />
+    <div className="filterbar"><Pick id="batch-status" label="Status" on={!!s.status}><select id="batch-status" value={s.status} onChange={(e) => s.set({ status: e.target.value })}><option value="">All</option><option value="OPEN">Open</option><option value="CLOSED">Closed</option></select></Pick></div><NewBatch open={building} onClose={() => setBuilding(false)} />
     <State {...r}>{r.data && <><Table heads={['Built', 'No order in', 'Customers from', 'Customers', 'Contacted', 'New orders', 'Amount recovered', 'Status']} empty="No batches yet. Build one to start calling.">{r.data.items.map((b) => <tr key={b.id}>
       <td className="whitespace-nowrap"><A href={`/drop-batches/${b.id}`}>{date(b.createdAt)}</A><span className="block text-sm">{b.createdByName ?? '—'}</span></td>
       <td>{b.days} days</td><td className="max-w-[28ch]">{filterText(b.filter)}</td><td>{b.totals.contacts}</td><td>{pct(b.totals.contactedPct)}<span className="block text-sm">{b.totals.contacted} of {b.totals.contacts}</span></td>
@@ -98,16 +98,16 @@ export function DropBatch({ id }: { id: string }) {
     <State {...b}>{b.data && <>
       <p className="mb-4">No order in {b.data.days} days. {filterText(b.data.filter)}. Built by {b.data.createdByName ?? '—'}. <Badge value={b.data.status} />{b.data.closedAt && <> Closed {date(b.data.closedAt)}{b.data.closedByName ? ` by ${b.data.closedByName}` : ''}.</>}</p>
       <Stats t={b.data.totals} />
-      <h2 className="mb-2 text-lg">Callers</h2>
+      <h2 className="sec-h">Callers</h2>
       <Table heads={['Caller', 'Customers now', 'Contacted', 'Calls', 'New orders', 'Amount recovered']} empty="No callers.">{b.data.perCaller.map((c) => <tr key={c.callerId}><td>{c.callerName}</td><td>{c.assigned}</td><td>{pct(c.contactedPct)}<span className="block text-sm">{c.contacted} of {c.assigned}</span></td><td>{c.calls}</td><td>{c.newOrders}</td><td className="whitespace-nowrap">{formatBDT(c.amountRecovered)}</td></tr>)}</Table>
-      <h2 className="mb-2 mt-6 text-lg">Customers</h2>
+      <h2 className="sec-h mt-6">Customers</h2>
       <Filters placeholder="Name or phone" more={[['callerId', 'Caller', b.data.perCaller.map((c): [string, string] => [c.callerId, c.callerName])], ['called', 'Called', [['yes', 'Called'], ['no', 'Not called yet']]]]} />
-      {open && picked.length > 0 && <div className="panel mb-4 flex flex-wrap items-end gap-3" role="group" aria-label="Move selected Customers">
-        <p className="self-center font-semibold text-ink">{picked.length} selected</p>
-        <div><label className="label" htmlFor="move-to">Move to caller</label><select id="move-to" className="field" value={target} onChange={(e) => setTarget(e.target.value)}><option value="">Choose a caller</option>{callers.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+      {open && picked.length > 0 && <div className="filterbar animate-pop" role="group" aria-label="Move selected Customers">
+        <p className="px-2 font-semibold text-ink">{picked.length} selected</p>
+        <Pick id="move-to" label="Move to caller"><select id="move-to" value={target} onChange={(e) => setTarget(e.target.value)}><option value="">Choose a caller</option>{callers.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Pick>
         <button type="button" className="btn" disabled={!target} onClick={() => void move()}>Move</button><button type="button" className="btn btn-outline" onClick={() => setPicked([])}>Clear</button></div>}
-      <State {...r}>{r.data && <><Table heads={[...(open ? [<input key="all" type="checkbox" className="size-5" aria-label="Select all on this page" checked={all} onChange={() => setPicked(all ? picked.filter((x) => !ids.includes(x)) : [...new Set([...picked, ...ids])])} />] : []), 'Customer', 'Last order', 'Orders', 'Caller', 'Calls', 'Recovered']} empty="No Customers match.">{rows.map((c) => <tr key={c.id}>
-        {open && <td><input type="checkbox" className="size-5" aria-label={`Select ${c.customerName}`} checked={picked.includes(c.id)} onChange={() => setPicked(picked.includes(c.id) ? picked.filter((x) => x !== c.id) : [...picked, c.id])} /></td>}
+      <State {...r}>{r.data && <><Table heads={[...(open ? [<input key="all" type="checkbox" className="check" aria-label="Select all on this page" checked={all} onChange={() => setPicked(all ? picked.filter((x) => !ids.includes(x)) : [...new Set([...picked, ...ids])])} />] : []), 'Customer', 'Last order', 'Orders', 'Caller', 'Calls', 'Recovered']} empty="No Customers match.">{rows.map((c) => <tr key={c.id}>
+        {open && <td><input type="checkbox" className="check" aria-label={`Select ${c.customerName}`} checked={picked.includes(c.id)} onChange={() => setPicked(picked.includes(c.id) ? picked.filter((x) => x !== c.id) : [...picked, c.id])} /></td>}
         <td><A href={`/customers/${c.customerId}`}>{c.customerName}</A> <Badge value={c.tag} /><span className="block text-sm">{c.phone ?? '—'}</span></td>
         <td className="whitespace-nowrap">{day(c.lastOrderAt)}</td><td>{c.ordersCount}<span className="block text-sm">{formatBDT(c.totalSpent)}</span></td><td>{c.callerName}</td>
         <td className="max-w-[44ch]"><Calls calls={c.calls} who="" /></td><td><RecoveredCell r={c.recovered} /></td></tr>)}</Table><Pager {...r.data} /></>}</State></>}</State></>;
@@ -121,7 +121,7 @@ export function MyCalls() {
     {r.data && <Stats t={r.data.summary} />}
     <Filters placeholder="Name or phone" more={[['status', 'Show', [['todo', 'Not called yet'], ['done', 'Called']]]]} />
     <State {...r}>{r.data && <>
-      {!r.data.items.length ? <p className="panel py-10 text-center">No Customers to call here. When a Manager gives you a batch, they show up on this page.</p> : <ul className="grid gap-3">{r.data.items.map((c) => <li key={c.id} className="panel">
+      {!r.data.items.length ? <Empty>No Customers to call here. When a Manager gives you a batch, they show up on this page.</Empty> : <ul className="grid gap-3">{r.data.items.map((c) => <li key={c.id} className="panel">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0"><h2 className="break-words text-lg text-ink">{c.customerName} <Badge value={c.tag} /></h2>
             {c.phone ? <a href={`tel:${c.phone}`} className="inline-flex min-h-10 items-center font-semibold text-brand underline underline-offset-2">{c.phone}</a> : <p>No phone number</p>}

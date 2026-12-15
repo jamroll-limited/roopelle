@@ -3,11 +3,12 @@ import { PERMISSIONS as P, SUPPLIER_PAYMENT_METHODS } from '@roopelle/shared/enu
 import { formatBDT, fromMinor, toMinor } from '@roopelle/shared/money';
 import type { Paginated } from '@roopelle/shared';
 import { Download, Plus } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
-import { A, day, Dialog, Head, label, Pager, State, SyncInput, Table, useData, useListState } from './ui';
+import { A, day, Dialog, Find, Head, label, Pager, Pick, State, SyncInput, Table, useData, useListState } from './ui';
 
 interface SupplierRow { id: string; name: string; isSystem: boolean; isActive: boolean }
 interface Taxon { id: string; name: string; depth?: number }
@@ -40,12 +41,12 @@ async function download(url: string, name: string) {
 function Range({ search, by }: { search?: boolean; by?: boolean }) {
   const s = useListState(); const sup = useData<SupplierRow[]>('/admin/suppliers');
   const filtered = ['q', 'supplierId', 'from', 'to'].some((k) => s.get(k));
-  return <form role="search" className="panel no-print mb-4 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); s.set(Object.fromEntries(['q', 'from', 'to'].filter((k) => f.has(k)).map((k) => [k, String(f.get(k) ?? '').trim()]))); }}>
-    {search && <div className="min-w-56 flex-1"><label className="label" htmlFor="p-q">Search</label><SyncInput id="p-q" name="q" value={s.q} placeholder="Purchase number, invoice or supplier" className="field" /></div>}
-    {by && <label className="w-40"><span className="label">Report by</span><select className="field" value={s.get('by') || 'supplier'} onChange={(e) => s.set({ by: e.target.value })}><option value="supplier">Supplier</option><option value="product">Product</option></select></label>}
-    <label className="w-52"><span className="label">Supplier</span><select className="field" value={s.get('supplierId')} onChange={(e) => s.set({ supplierId: e.target.value })}><option value="">All suppliers</option>{(sup.data ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-    <div className="w-40"><label className="label" htmlFor="p-from">From</label><SyncInput id="p-from" type="date" name="from" value={s.get('from')} className="field" /></div>
-    <div className="w-40"><label className="label" htmlFor="p-to">To</label><SyncInput id="p-to" type="date" name="to" value={s.get('to')} className="field" /></div>
+  return <form role="search" className="filterbar no-print" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); s.set(Object.fromEntries(['q', 'from', 'to'].filter((k) => f.has(k)).map((k) => [k, String(f.get(k) ?? '').trim()]))); }}>
+    {search && <Find id="p-q" name="q" value={s.q} placeholder="Purchase number, invoice or supplier" />}
+    {by && <Pick id="p-by" label="Report by"><select id="p-by" value={s.get('by') || 'supplier'} onChange={(e) => s.set({ by: e.target.value })}><option value="supplier">Supplier</option><option value="product">Product</option></select></Pick>}
+    <Pick id="p-supplier" label="Supplier" on={!!s.get('supplierId')}><select id="p-supplier" value={s.get('supplierId')} onChange={(e) => s.set({ supplierId: e.target.value })}><option value="">All suppliers</option>{(sup.data ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Pick>
+    <Pick id="p-from" label="From" on={!!s.get('from')}><SyncInput id="p-from" type="date" name="from" value={s.get('from')} /></Pick>
+    <Pick id="p-to" label="To" on={!!s.get('to')}><SyncInput id="p-to" type="date" name="to" value={s.get('to')} /></Pick>
     <button className="btn">Apply</button>
     {filtered && <button type="button" className="btn btn-outline" onClick={() => s.set({ q: '', supplierId: '', from: '', to: '' })}>Clear</button>}
   </form>;
@@ -55,7 +56,7 @@ export function PurchaseList() {
   const { can } = useAdmin(); const allowed = can(P.PURCHASE_VIEW); const s = useListState();
   const r = useData<Paginated<PurchaseRow>>(allowed ? `/admin/purchases?${s.query}` : null);
   if (!allowed) return <Denied title="Purchases" what="see purchases" />;
-  return <><Head title="Purchases"><A href="/purchase-issues">Purchase issues</A>{can(P.PURCHASE_MANAGE) && <A href="/purchases/new">New purchase</A>}</Head>
+  return <><Head title="Purchases"><Link className="btn btn-outline" href="/purchase-issues">Purchase issues</Link>{can(P.PURCHASE_MANAGE) && <Link className="btn" href="/purchases/new">New purchase</Link>}</Head>
     <Range search />
     <State {...r}>{r.data && <>
       <Table heads={['Purchase', 'Date', 'Supplier', 'Invoice', 'Units', 'Total', 'Paid', 'To pay']} empty="No purchases match.">{r.data.items.map((x) => <tr key={x.id}><td className="whitespace-nowrap"><A href={`/purchases/${x.id}`}>{x.purchaseNumber}</A></td><td className="whitespace-nowrap">{day(x.purchasedAt)}</td><td>{x.supplier.name}</td><td>{x.invoiceNo ?? '—'}</td><td>{x.units}</td><td className="whitespace-nowrap">{formatBDT(x.total)}</td><td className="whitespace-nowrap">{formatBDT(x.paid)}</td><td className="whitespace-nowrap">{x.supplier.isSystem ? '—' : formatBDT(fromMinor(toMinor(x.total) - toMinor(x.paid)))}</td></tr>)}</Table>
@@ -69,13 +70,13 @@ export function PurchaseDetail({ id }: { id: string }) {
   const p = r.data;
   const cards: [string, string][] = p ? [['Total', formatBDT(p.total)], ['Paid', formatBDT(p.paid)], ['Still to pay', p.supplier.isSystem ? '—' : formatBDT(p.balance)]] : [];
   return <State {...r}>{p && <>
-    <Head title={p.purchaseNumber}>{p.issueId && <A href={`/purchase-issues?purchaseId=${p.id}`}>View purchase issue</A>}<A href="/purchases">All purchases</A></Head>
+    <Head title={p.purchaseNumber}>{p.issueId && <Link className="btn btn-outline" href={`/purchase-issues?purchaseId=${p.id}`}>View purchase issue</Link>}<Link className="btn btn-outline" href="/purchases">All purchases</Link></Head>
     <p className="mb-4">{can(P.LEDGER_VIEW) ? <A href={`/suppliers/${p.supplier.id}`}>{p.supplier.name}</A> : p.supplier.name} · {day(p.purchasedAt)}{p.invoiceNo && ` · invoice ${p.invoiceNo}`}{p.createdByName && ` · entered by ${p.createdByName}`}</p>
     <dl className="mb-6 grid gap-3 sm:grid-cols-3">{cards.map(([k, v]) => <div key={k} className="panel"><dt className="text-sm">{k}</dt><dd className="mt-1 text-2xl font-semibold text-ink">{v}</dd></div>)}</dl>
     {p.note && <p className="panel mb-6 whitespace-pre-wrap">{p.note}</p>}
-    <h2 className="mb-3 text-lg">Products</h2>
+    <h2 className="sec-h">Products</h2>
     <Table heads={['Product', 'SKU', 'Batch number', 'Expiry', 'Quantity', 'Unit cost', 'Line total']} empty="">{p.lines.map((l) => <tr key={l.id}><td>{l.variantName ? `${l.productName} – ${l.variantName}` : l.productName}</td><td>{l.sku ?? '—'}</td><td>{can(P.PRODUCT_VIEW) ? <A href={`/stock/${l.variantId}`}>{l.batchCode}</A> : l.batchCode}</td><td>{l.expiresAt ? day(l.expiresAt) : '—'}</td><td>{l.quantity}</td><td className="whitespace-nowrap">{formatBDT(l.unitCost)}</td><td className="whitespace-nowrap">{formatBDT(l.lineTotal)}</td></tr>)}</Table>
-    {p.payments.length > 0 && <><h2 className="mt-6 mb-3 text-lg">Payments</h2><Table heads={['Paid on', 'Method', 'Reference', 'Amount']} empty="">{p.payments.map((x) => <tr key={x.id}><td>{day(x.paidAt)}</td><td>{label(x.method)}</td><td>{x.reference ?? '—'}</td><td>{formatBDT(x.amount)}</td></tr>)}</Table></>}
+    {p.payments.length > 0 && <><h2 className="sec-h mt-6">Payments</h2><Table heads={['Paid on', 'Method', 'Reference', 'Amount']} empty="">{p.payments.map((x) => <tr key={x.id}><td>{day(x.paidAt)}</td><td>{label(x.method)}</td><td>{x.reference ?? '—'}</td><td>{formatBDT(x.amount)}</td></tr>)}</Table></>}
     <p className="mt-6 text-sm">A saved purchase cannot be edited. To correct it, make an Adjustment or a Supplier return.</p>
   </>}</State>;
 }
@@ -143,12 +144,12 @@ export function VariantPicker({ line, onPick, onAdd }: { line: Pick<DraftLine, '
   const [term, setTerm] = useState(''); const [ask, setAsk] = useState(''); const [open, setOpen] = useState(false); const [changing, setChanging] = useState(false); const id = useId();
   useEffect(() => { const t = setTimeout(() => setAsk(term.trim()), 250); return () => clearTimeout(t); }, [term]);
   const r = useData<VariantHit[]>(open ? `/admin/purchases/variants?q=${encodeURIComponent(ask)}` : null);
-  if (line.variantId && !changing) return <div><p className="label">Product</p><div className="flex min-h-10.5 items-center justify-between gap-3 rounded-xl bg-tint px-3 py-1.5"><span className="min-w-0"><span className="block break-words font-semibold text-ink">{line.label}</span><span className="block text-sm">{[line.sku && `SKU ${line.sku}`, `${line.onHand} in stock`].filter(Boolean).join(' · ')}</span></span><button type="button" className="shrink-0 font-semibold text-brand underline" onClick={() => setChanging(true)}>Change</button></div></div>;
+  if (line.variantId && !changing) return <div><p className="label">Product</p><div className="flex min-h-10.5 items-center justify-between gap-3 rounded-xl bg-tint px-3 py-1.5"><span className="min-w-0"><span className="block break-words font-semibold text-ink">{line.label}</span><span className="block text-sm">{[line.sku && `SKU ${line.sku}`, `${line.onHand} in stock`].filter(Boolean).join(' · ')}</span></span><button type="button" className="shrink-0 font-semibold text-brand hover:underline" onClick={() => setChanging(true)}>Change</button></div></div>;
   const pick = (v: VariantHit) => { onPick(v); setChanging(false); setOpen(false); setTerm(''); };
   return <div className="relative" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
     <label className="label" htmlFor={id}>Product</label>
     <input id={id} className="field" autoComplete="off" placeholder="Search by product name or SKU" value={term} onChange={(e) => { setTerm(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); } else if (e.key === 'Enter') e.preventDefault(); /* Enter must not save the invoice */ }} />
-    {line.variantId && <button type="button" className="mt-1 text-sm font-semibold text-brand underline" onClick={() => { setChanging(false); setOpen(false); setTerm(''); }}>Keep {line.label}</button>}
+    {line.variantId && <button type="button" className="mt-1 text-sm font-semibold text-brand hover:underline" onClick={() => { setChanging(false); setOpen(false); setTerm(''); }}>Keep {line.label}</button>}
     {open && <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-line bg-white shadow-lg" onMouseDown={(e) => e.preventDefault()}>
       <p role="status" className="sr-only">{r.data ? `${r.data.length} products found` : 'Searching'}</p>
       {r.error && <p role="alert" className="px-3 py-2">{r.error}</p>}
@@ -193,14 +194,14 @@ export function PurchaseForm() {
   };
 
   return <>
-    <Head title="New purchase"><A href="/purchases">All purchases</A>{restored && <button type="button" className="btn btn-outline btn-sm" onClick={startOver}>Start over</button>}</Head>
+    <Head title="New purchase"><Link className="btn btn-outline" href="/purchases">All purchases</Link>{restored && <button type="button" className="btn btn-outline btn-sm" onClick={startOver}>Start over</button>}</Head>
     {saved && <p role="status" className="panel mb-4">Saved purchase <A href={`/purchases/${saved.id}`}>{saved.purchaseNumber}</A>. The form is empty for the next one.</p>}
     {d.offer ? <p role="status" className="panel mb-4">From <A href="/purchase-issues">Purchase issues</A>. The supplier offered up to {d.offer.availableQuantity} units at {formatBDT(money(d.offer.quotedUnitPrice), { isMinor: true })} each. Your maximum was {formatBDT(money(d.offer.maxUnitPrice), { isMinor: true })}. Check the actual quantity and cost before saving. Saving closes this offer, even if you buy fewer units.</p> : restored && <p role="status" className="panel mb-4">Your unsaved draft was restored. It is kept in this browser until you save it.</p>}
     {d.lines.some((l) => l.planLineId) && <p role="status" className="panel mb-4">Some lines come from the Purchase plan. Saving this purchase marks them done and moves their product requests on. Nothing is saved until you press Save purchase.</p>}
     <Form onSubmit={save} className="grid gap-4">{({ busy, error }) => <fieldset className="grid min-w-0 gap-4">
       <legend className="sr-only">Purchase</legend>
       <section className="panel grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {d.offer ? <div><span className="label">Supplier</span><p className="py-2 font-semibold text-ink">{d.offer.supplierName}</p></div> : <div><Field name="supplierId" label="Supplier" as="select" value={d.supplierId} onChange={(e) => set({ supplierId: e.target.value })}><option value="" disabled>Choose a supplier</option>{(suppliers.data ?? []).filter((x) => x.isActive || x.id === d.supplierId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Field>{can(P.SUPPLIER_EDIT) && <button type="button" className="mt-1 text-sm font-semibold text-brand underline" onClick={() => setDlg('supplier')}>New supplier</button>}</div>}
+        {d.offer ? <div><span className="label">Supplier</span><p className="py-2 font-semibold text-ink">{d.offer.supplierName}</p></div> : <div><Field name="supplierId" label="Supplier" as="select" value={d.supplierId} onChange={(e) => set({ supplierId: e.target.value })}><option value="" disabled>Choose a supplier</option>{(suppliers.data ?? []).filter((x) => x.isActive || x.id === d.supplierId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Field>{can(P.SUPPLIER_EDIT) && <button type="button" className="mt-1 text-sm font-semibold text-brand hover:underline" onClick={() => setDlg('supplier')}>New supplier</button>}</div>}
         <Field name="invoiceNo" label="Invoice number" optional value={d.invoiceNo} onChange={(e) => set({ invoiceNo: e.target.value })} />
         <Field name="purchasedAt" label="Invoice date" type="date" max={today()} value={d.purchasedAt} onChange={(e) => set({ purchasedAt: e.target.value })} />
         <Field name="note" label="Note" optional value={d.note} onChange={(e) => set({ note: e.target.value })} />
@@ -240,8 +241,8 @@ export function PurchaseForm() {
         setLine(product.key, { variantId: first.id, label: p.name, sku: first.sku ?? '', onHand: 0 }); setProduct(null); notify('Product added as a draft');
       }}>
         <Field name="name" label="Product name" defaultValue={product.name} minLength={2} />
-        <div><Field name="brandId" label="Brand" as="select" optional value={brandId} onChange={(e) => setBrandId(e.target.value)}><option value="">No brand</option>{(brands.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Field>{can(P.CATALOG_EDIT) && <button type="button" className="mt-1 text-sm font-semibold text-brand underline" onClick={() => setDlg('brand')}>New brand</button>}</div>
-        <div><Field name="categoryId" label="Category" as="select" optional value={categoryId} onChange={(e) => setCategoryId(e.target.value)}><option value="">No category</option>{(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{'– '.repeat(c.depth ?? 0)}{c.name}</option>)}</Field>{can(P.CATALOG_EDIT) && <button type="button" className="mt-1 text-sm font-semibold text-brand underline" onClick={() => setDlg('category')}>New category</button>}</div>
+        <div><Field name="brandId" label="Brand" as="select" optional value={brandId} onChange={(e) => setBrandId(e.target.value)}><option value="">No brand</option>{(brands.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Field>{can(P.CATALOG_EDIT) && <button type="button" className="mt-1 text-sm font-semibold text-brand hover:underline" onClick={() => setDlg('brand')}>New brand</button>}</div>
+        <div><Field name="categoryId" label="Category" as="select" optional value={categoryId} onChange={(e) => setCategoryId(e.target.value)}><option value="">No category</option>{(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{'– '.repeat(c.depth ?? 0)}{c.name}</option>)}</Field>{can(P.CATALOG_EDIT) && <button type="button" className="mt-1 text-sm font-semibold text-brand hover:underline" onClick={() => setDlg('category')}>New category</button>}</div>
         <Field name="sku" label="SKU" optional hint="Leave empty to add it later." /><Field name="regularPrice" label="Selling price" inputMode="decimal" hint="Saved as a draft, so it stays off the store until you publish it from Products." />
       </Form>}
     </Dialog>

@@ -1,6 +1,7 @@
 'use client';
 import { ORDER_SOURCES, PERMISSIONS as P } from '@roopelle/shared/enums';
 import { formatBDT, fromMinor, toMinor } from '@roopelle/shared/money';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
@@ -74,7 +75,7 @@ export function ManualOrderForm() {
   const station = districts.find((d) => d.id === districtId)?.stations ?? [];
 
   return <>
-    <Head title="New order"><A href="/orders">All orders</A></Head>
+    <Head title="New order"><Link className="btn btn-outline" href="/orders">All orders</Link></Head>
     {saved && <div role="status" className="panel mb-4 border border-brand"><p className="font-semibold text-ink">{saved.orderNumber} is saved as Pending, but it could not be confirmed.</p><p className="mt-2"><A href={`/orders/${saved.id}`}>Open {saved.orderNumber}</A> to confirm it once the stock is in.</p></div>}
     <Form onSubmit={save} className="grid gap-4">{({ busy, error }) => <fieldset disabled={!!saved} className="grid min-w-0 gap-4">
       <legend className="sr-only">New order</legend>
@@ -104,7 +105,7 @@ export function ManualOrderForm() {
       <section className="panel grid gap-4 sm:grid-cols-2">
         <Field name="discount" label="Discount" optional inputMode="decimal" placeholder="0.00" value={discount} onChange={(e) => { setDiscount(e.target.value); setEdited(false); }} />
         <div><Field name="deliveryCharge" label="Delivery charge" inputMode="decimal" placeholder="0.00" value={charge} onChange={(e) => { setCharge(e.target.value); setEdited(true); }} />
-          <p className="mt-1 text-sm">{!stationId ? 'Choose a Police station to fill this in.' : rate.data?.deliveryCharge ? `The station’s charge is ${formatBDT(rate.data.deliveryCharge)}${rate.data.zoneName ? ` (${rate.data.zoneName})` : ''}. Change it if you agreed another price.` : rate.data ? 'No delivery zone covers this station. Enter the charge.' : 'Looking up…'}{edited && rate.data?.deliveryCharge && <> <button type="button" className="font-semibold text-brand underline" onClick={() => { setEdited(false); setCharge(rate.data?.deliveryCharge ?? ''); }}>Use the station’s charge</button></>}</p></div>
+          <p className="mt-1 text-sm">{!stationId ? 'Choose a Police station to fill this in.' : rate.data?.deliveryCharge ? `The station’s charge is ${formatBDT(rate.data.deliveryCharge)}${rate.data.zoneName ? ` (${rate.data.zoneName})` : ''}. Change it if you agreed another price.` : rate.data ? 'No delivery zone covers this station. Enter the charge.' : 'Looking up…'}{edited && rate.data?.deliveryCharge && <> <button type="button" className="font-semibold text-brand hover:underline" onClick={() => { setEdited(false); setCharge(rate.data?.deliveryCharge ?? ''); }}>Use the station’s charge</button></>}</p></div>
       </section>
       <section className="panel flex flex-wrap items-end justify-between gap-4">
         <dl className="flex flex-wrap gap-x-8 gap-y-2">{([['Items', formatBDT(sub, { isMinor: true })], ['Discount', formatBDT(off, { isMinor: true })], ['Delivery', formatBDT(money(charge), { isMinor: true })], ['Total, cash on delivery', formatBDT(after + money(charge), { isMinor: true })]] as const).map(([k, v]) => <div key={k}><dt className="text-sm">{k}</dt><dd className="text-xl font-semibold text-ink">{v}</dd></div>)}</dl>

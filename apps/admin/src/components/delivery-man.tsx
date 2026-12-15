@@ -7,7 +7,7 @@ import { api, RequestError } from '@/lib/client';
 import { useAdmin } from './shell';
 import { cash, waited } from './handovers';
 import { holds, LedgerTable } from './partner-ledger';
-import { Badge, day, Head, Pager, State, useData, useListState } from './ui';
+import { Badge, day, Empty, Head, Pager, Pick, State, useData, useListState } from './ui';
 
 const NO_PARTNER = 'Your Employee account is not set up as a Delivery partner yet. Ask an Admin to add you under Delivery partners.';
 
@@ -68,8 +68,8 @@ export function MyOrders() {
   const r = useData<DeliveryManPageDTO<DeliveryOrderDTO>>(allowed ? `/admin/me/orders?page=${s.page}&perPage=25${s.status ? `&status=${s.status}` : ''}` : null);
   if (!allowed) return <><Head title="My orders" /><p role="alert" className="panel">You do not have permission to see your orders.</p></>;
   return <><Head title="My orders" /><p className="mb-4">Orders you accepted. Report each one when you reach the Customer.</p>
-    <div className="panel mb-4"><label className="label" htmlFor="mo-status">Show</label><select id="mo-status" className="field" value={s.status} onChange={(e) => s.set({ status: e.target.value })}>{SHOW.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></div>
-    <State {...r}>{r.data && (!r.data.partner ? <p className="panel py-10 text-center">{NO_PARTNER}</p> : r.data.items.length ? <>{r.data.items.map((o) => <OutcomeCard key={o.id} o={o} done={r.reload} />)}<Pager page={r.data.page} totalPages={r.data.totalPages} total={r.data.total} /></> : <p className="panel py-10 text-center">{s.status ? 'No orders match.' : 'No orders waiting for you to report.'}</p>)}</State></>;
+    <div className="filterbar"><Pick id="mo-status" label="Show" on={!!s.status}><select id="mo-status" value={s.status} onChange={(e) => s.set({ status: e.target.value })}>{SHOW.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></Pick></div>
+    <State {...r}>{r.data && (!r.data.partner ? <Empty>{NO_PARTNER}</Empty> : r.data.items.length ? <>{r.data.items.map((o) => <OutcomeCard key={o.id} o={o} done={r.reload} />)}<Pager page={r.data.page} totalPages={r.data.totalPages} total={r.data.total} /></> : <Empty>{s.status ? 'No orders match.' : 'No orders waiting for you to report.'}</Empty>)}</State></>;
 }
 
 /** One waiting Handover. He ticks the parcels he did not receive (with an optional reason) and accepts the rest; accepting is final. */
@@ -99,7 +99,7 @@ export function MyHandovers() {
   const { can } = useAdmin(); const allowed = can(P.HANDOVER_ACCEPT); const r = useData<DeliveryManPageDTO<HandoverDTO>>(allowed ? '/admin/me/handovers?perPage=50' : null);
   if (!allowed) return <><Head title="My handovers" /><p role="alert" className="panel">You do not have permission to see handovers.</p></>;
   return <><Head title="My handovers" /><p className="mb-4">Parcels the office hands to you. Accept each one when you receive it.</p>
-    <State {...r}>{r.data && (!r.data.partner ? <p className="panel py-10 text-center">{NO_PARTNER}</p> : r.data.items.length ? r.data.items.map((h) => <HandoverCard key={h.id} h={h} done={r.reload} />) : <p className="panel py-10 text-center">No handovers waiting for you.</p>)}</State></>;
+    <State {...r}>{r.data && (!r.data.partner ? <Empty>{NO_PARTNER}</Empty> : r.data.items.length ? r.data.items.map((h) => <HandoverCard key={h.id} h={h} done={r.reload} />) : <Empty>No handovers waiting for you.</Empty>)}</State></>;
 }
 
 export function MyLedger() {
@@ -110,5 +110,5 @@ export function MyLedger() {
     <State {...r}>{l && (l.partner ? <>
       <dl className="panel mb-4"><dt className="text-sm">Balance to hand over</dt><dd className="mt-1 text-2xl font-semibold text-ink">{holds(l.balance)}</dd></dl>
       <LedgerTable lines={l.lines} />
-    </> : <p className="panel py-10 text-center">{NO_PARTNER}</p>)}</State></>;
+    </> : <Empty>{NO_PARTNER}</Empty>)}</State></>;
 }

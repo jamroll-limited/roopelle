@@ -7,7 +7,7 @@ import { useRef, useState } from 'react';
 import { api } from '@/lib/client';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
-import { A, Badge, date, day, Dialog, Head, Pager, State, Table, useData, useListState } from './ui';
+import { A, Badge, date, day, Dialog, Head, Pager, Pick, State, Table, useData, useListState } from './ui';
 
 interface PartnerOption { id: string; name: string; phone: string | null }
 
@@ -27,8 +27,8 @@ export function HandoverList() {
   return <>
     <Head title="Handovers"><button type="button" className="btn" onClick={() => setOpen(true)}>Open a Handover</button></Head>
     <p className="mb-4">Scan Packed parcels into a Handover for one Delivery man. He accepts it on his phone; until then it waits here.</p>
-    <div className="panel mb-4 flex flex-wrap items-end gap-3">
-      <div><label className="label" htmlFor="ho-status">Show</label><select id="ho-status" className="field" value={s.status} onChange={(e) => s.set({ status: e.target.value })}><option value="">Not accepted yet</option><option value="ACCEPTED">Accepted</option><option value="all">All</option></select></div>
+    <div className="filterbar">
+      <Pick id="ho-status" label="Show" on={!!s.status}><select id="ho-status" value={s.status} onChange={(e) => s.set({ status: e.target.value })}><option value="">Not accepted yet</option><option value="ACCEPTED">Accepted</option><option value="all">All</option></select></Pick>
     </div>
     <State {...r}>{r.data && <>
       <Table heads={['Delivery man', 'Delivery date', 'Parcels', 'Cash to collect', 'Waiting', 'Status']} empty={s.status ? 'No Handovers match.' : 'Every Handover has been accepted.'}>

@@ -2,13 +2,14 @@
 import type { MerchandiseReportDTO } from '@roopelle/shared';
 import { BANNER_LINK_TYPES, BANNER_PLACEMENTS, PERMISSIONS as P } from '@roopelle/shared/enums';
 import { formatBDT } from '@roopelle/shared/money';
+import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
 import { Field, Form } from './form';
 import { ListPicker, ProductPicker } from './picker';
 import { useAdmin } from './shell';
-import { A, Badge, day, dhakaIso, Dialog, Head, label, localDate, State, Table, useData } from './ui';
+import { A, Act, Badge, day, dhakaIso, Dialog, Head, label, localDate, State, Table, useData } from './ui';
 
 type Row = Record<string, unknown> & { id: string };
 export interface FieldDef { name: string; label: string; kind?: 'text' | 'textarea' | 'number' | 'money' | 'check' | 'date' | 'select' | 'image' | 'lines' | 'products' | 'categories' | 'link' | 'part'; options?: [string, string][] | 'categories'; ordered?: boolean; optional?: boolean; hint?: string; initial?: unknown }
@@ -16,7 +17,7 @@ export interface Resource { title: string; noun: string; path: string; perm: str
 
 function ImageField({ d, value }: { d: FieldDef; value: string }) {
   const [url, setUrl] = useState(value); const [err, setErr] = useState('');
-  return <div><Field name={d.name} label={d.label} optional={d.optional} value={url} onChange={(e) => setUrl(e.target.value)} hint={d.hint} /><label className="mt-2 block text-sm"><span className="underline">Upload an image</span><input type="file" accept="image/jpeg,image/png,image/webp,image/avif" className="mt-1 block" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const fd = new FormData(); fd.append('image', f); try { setUrl((await api<{ url: string }>('/admin/media', 'POST', fd)).url); setErr(''); } catch (x) { setErr((x as Error).message); } }} /></label>{err && <p role="alert" className="mt-1 text-sm text-brand">{err}</p>}</div>;
+  return <div><Field name={d.name} label={d.label} optional={d.optional} value={url} onChange={(e) => setUrl(e.target.value)} hint={d.hint} /><label className="mt-2 block text-sm"><span className="font-semibold text-ink">Upload an image</span><input type="file" accept="image/jpeg,image/png,image/webp,image/avif" className="mt-1 block" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const fd = new FormData(); fd.append('image', f); try { setUrl((await api<{ url: string }>('/admin/media', 'POST', fd)).url); setErr(''); } catch (x) { setErr((x as Error).message); } }} /></label>{err && <p role="alert" className="mt-1 text-sm text-brand">{err}</p>}</div>;
 }
 const LINK_LABELS: Record<string, string> = { PRODUCT: 'Product', CATEGORY: 'Category', BRAND: 'Brand', OFFER_PAGE: 'Offer page', URL: 'Web address' };
 const LINK_HINTS: Record<string, string> = { OFFER_PAGE: 'A page of this store, for example /shop?onSale=true', URL: 'A full web address (https://…) or a page of this store starting with /' };
@@ -37,7 +38,7 @@ function LinkField({ d, type: saved, value }: { d: FieldDef; type: string; value
 }
 /** Fields whose form value is one entry per line. */
 const isList = (f: FieldDef) => f.kind === 'lines' || f.kind === 'products' || f.kind === 'categories';
-export function Crud({ r }: { r: Resource }) {
+export function Crud({ r, extra }: { r: Resource; extra?: React.ReactNode }) {
   const q = useData<Row[]>(`/admin/${r.path}`); const { can, notify } = useAdmin(); const [edit, setEdit] = useState<Row | 'new' | null>(null); const needCats = r.fields.some((f) => f.options === 'categories' || f.kind === 'categories'); const cats = useData<{ id: string; name: string; path: string; isActive: boolean }[]>(needCats && edit ? '/admin/categories' : null);
   const wantsNew = useSearchParams().has('new'); const router = useRouter(); const path = usePathname();
   useEffect(() => { if (wantsNew) { setEdit('new'); router.replace(path); } }, [wantsNew, router, path]);
@@ -49,8 +50,8 @@ export function Crud({ r }: { r: Resource }) {
     await api(isNew ? `/admin/${r.path}` : `/admin/${r.path}/${(edit as Row).id}`, isNew ? 'POST' : 'PUT', b);
     setEdit(null); notify(`${r.noun} saved`); await Promise.all([q.reload(), cats.reload()]);
   };
-  return <><Head title={r.title}>{write && <button type="button" className="btn" onClick={() => setEdit('new')}>Add {r.noun.toLowerCase()}</button>}</Head>
-    <State {...q}>{q.data && <Table heads={[...r.columns.map((c) => c[0]), ...(write ? [''] : [])]} empty={`No ${r.title.toLowerCase()} yet.`}>{q.data.map((x) => <tr key={x.id}>{r.columns.map(([h, f]) => <td key={h}>{f(x)}</td>)}{write && <td className="whitespace-nowrap">{r.locked?.(x) ? <span className="text-sm">Built in</span> : <><button type="button" className="mr-4 underline" aria-label={`Edit ${String(x.name ?? x.title ?? x.code ?? x.slug ?? r.noun)}`} onClick={() => setEdit(x)}>Edit</button>{r.canDelete && <button type="button" className="underline" aria-label={`Delete ${String(x.name ?? x.title ?? x.code ?? r.noun)}`} onClick={async () => { if (!confirm(`Delete ${String(x.name ?? x.title ?? x.code ?? `this ${r.noun.toLowerCase()}`)}? ${r.deleteNote ?? 'This cannot be undone.'}`)) return; try { await api(`/admin/${r.path}/${x.id}`, 'DELETE'); notify(r.path === 'coupons' ? 'Coupon removed from use' : `${r.noun} deleted`); await q.reload(); } catch (e) { notify((e as Error).message); } }}>Delete</button>}</>}</td>}</tr>)}</Table>}</State>
+  return <><Head title={r.title}>{extra}{write && <button type="button" className="btn" onClick={() => setEdit('new')}>Add {r.noun.toLowerCase()}</button>}</Head>
+    <State {...q}>{q.data && <Table heads={[...r.columns.map((c) => c[0]), ...(write ? [''] : [])]} empty={`No ${r.title.toLowerCase()} yet.`}>{q.data.map((x) => <tr key={x.id}>{r.columns.map(([h, f]) => <td key={h}>{f(x)}</td>)}{write && <td className="whitespace-nowrap">{r.locked?.(x) ? <Badge value="Built in" tone="muted" /> : <span className="acts"><Act aria-label={`Edit ${String(x.name ?? x.title ?? x.code ?? x.slug ?? r.noun)}`} onClick={() => setEdit(x)}>Edit</Act>{r.canDelete && <Act danger aria-label={`Delete ${String(x.name ?? x.title ?? x.code ?? r.noun)}`} onClick={async () => { if (!confirm(`Delete ${String(x.name ?? x.title ?? x.code ?? `this ${r.noun.toLowerCase()}`)}? ${r.deleteNote ?? 'This cannot be undone.'}`)) return; try { await api(`/admin/${r.path}/${x.id}`, 'DELETE'); notify(r.path === 'coupons' ? 'Coupon removed from use' : `${r.noun} deleted`); await q.reload(); } catch (e) { notify((e as Error).message); } }}>Delete</Act>}</span>}</td>}</tr>)}</Table>}</State>
     <Dialog open={!!edit} onClose={() => setEdit(null)} title={isNew ? `Add ${r.noun.toLowerCase()}` : `Edit ${r.noun.toLowerCase()}`}>{needCats && !cats.data ? <p role={cats.error ? 'alert' : 'status'}>{cats.error || 'Loading categories…'}</p> : <Form submit={`Save ${r.noun.toLowerCase()}`} onSubmit={submit}>{r.fields.map((f) => { const cur = row[f.name] ?? f.initial; const opts = f.options === 'categories' ? (cats.data ?? []).filter((c) => c.id !== row.id).map((c): [string, string] => [c.id, c.path]) : f.options;
       if (f.kind === 'check') return <label key={f.name} className="flex min-h-10 items-center gap-2"><input type="checkbox" className="check" name={f.name} defaultChecked={cur === undefined ? false : !!cur} />{f.label}</label>;
       if (f.kind === 'image') return <ImageField key={f.name} d={f} value={String(cur ?? '')} />;
@@ -85,7 +86,7 @@ export const RESOURCES = {
   discounts: { title: 'Discounts', noun: 'Discount', path: 'discounts', perm: P.PROMOTION_EDIT, canDelete: true, deleteNote: 'Past orders keep the discount they got.', columns: [['Name', (r) => <b className="text-ink">{S(r.name)}</b>], ['Orders from', (r) => formatBDT(String(r.minSubtotal))], ['Discount', (r) => (r.type === 'PERCENT' ? `${Number(r.value)}%${r.maxDiscount ? `, up to ${formatBDT(String(r.maxDiscount))}` : ''}` : formatBDT(String(r.value)))], ['Status', (r) => live(r.isActive)]], fields: [{ name: 'name', label: 'Name', hint: 'Shown to the customer, for example "Spend ৳2,000, save 5%".' }, { name: 'minSubtotal', label: 'Orders from', kind: 'money', initial: '0', hint: 'The items total (before delivery) at which it applies. An order of exactly this amount gets it.' }, { name: 'type', label: 'Type', kind: 'select', options: [['PERCENT', 'Percentage'], ['FIXED', 'Fixed amount']], initial: 'PERCENT' }, { name: 'value', label: 'Value', kind: 'money', hint: 'A percentage (1 to 100) or an amount in ৳.' }, { name: 'maxDiscount', label: 'Maximum discount', kind: 'money', optional: true, hint: 'Caps a percentage discount. When several discounts apply, the customer gets the one worth most.' }, ACTIVE] },
   promotions: { title: 'Promotions', noun: 'Promotion', path: 'promotions', perm: P.PROMOTION_EDIT, columns: [['Name', (r) => S(r.name)], ['Products', (r) => (r.products as unknown[]).length], ['Starts', (r) => when(r.startsAt)], ['Ends', (r) => when(r.endsAt)], ['Status', (r) => live(r.isActive)]], fields: [{ name: 'name', label: 'Name' }, { name: 'slug', label: 'URL slug' }, { name: 'description', label: 'Description', kind: 'textarea', optional: true }, ...DATES, ACTIVE, { name: 'productIds', label: 'Products', kind: 'products', ordered: true, hint: 'Show the promotion on the homepage with a product collection. Set prices on each product.' }], fromRow: (r) => ({ ...r, productIds: (r.products as { productId: string }[]).map((p) => p.productId) }) },
   packaging: { title: 'Packaging', noun: 'Packaging option', path: 'packaging', perm: P.SETTINGS_EDIT, canDelete: true, deleteNote: 'Past orders keep it.', columns: [['Name', (r) => S(r.name)], ['Price', (r) => (Number(r.price) ? formatBDT(String(r.price)) : 'Free')], ['Free over', (r) => (r.freeOverAmount ? formatBDT(String(r.freeOverAmount)) : '—')], ['Status', (r) => live(r.isActive)]], fields: [{ name: 'name', label: 'Name' }, { name: 'imageUrl', label: 'Image', kind: 'image', optional: true }, { name: 'price', label: 'Price', kind: 'money', initial: '0' }, { name: 'freeOverAmount', label: 'Free for orders over', kind: 'money', optional: true }, { name: 'features', label: 'Points, one per line', kind: 'lines', optional: true }, { ...SORT, hint: 'The first option is selected by default.' }, ACTIVE] },
-  banners: { title: 'Banners', noun: 'Banner', path: 'banners', perm: P.BANNER_MANAGE, canDelete: true, columns: [['Title', (r) => S(r.title)], ['Placement', (r) => S(r.placement)], ['Link', (r) => (r.linkType ? LINK_LABELS[String(r.linkType)] : '—')], ['Clicks', (r) => String(r.clickCount ?? 0)], ['Ends', (r) => when(r.endsAt)], ['Status', (r) => live(r.isActive)]], fields: [{ name: 'imageUrl', label: 'Image', kind: 'image' }, { name: 'mobileImageUrl', label: 'Mobile image', kind: 'image', optional: true, hint: 'Shown below 768 px. Leave blank to use the main image.' }, { name: 'title', label: 'Title', optional: true, hint: 'Used as the image description.' }, { name: 'placement', label: 'Placement', kind: 'select', hint: 'Hero, offer, strip and promo banners are picked in the homepage sections. Category banners show at the top of category pages. A popup shows once per visit on any page.', options: BANNER_PLACEMENTS.map((x) => [x, label(x)]), initial: 'OFFER' }, { name: 'linkType', label: 'Link to', kind: 'link', optional: true }, { name: 'linkValue', label: 'Link target', kind: 'part', optional: true }, { name: 'position', label: 'Sort order', kind: 'number', initial: 0 }, ...DATES, ACTIVE] },
+  banners: { title: 'Banners', noun: 'Banner', path: 'banners', perm: P.BANNER_MANAGE, canDelete: true, columns: [['Title', (r) => S(r.title)], ['Placement', (r) => label(S(r.placement))], ['Link', (r) => (r.linkType ? LINK_LABELS[String(r.linkType)] : '—')], ['Clicks', (r) => String(r.clickCount ?? 0)], ['Ends', (r) => when(r.endsAt)], ['Status', (r) => live(r.isActive)]], fields: [{ name: 'imageUrl', label: 'Image', kind: 'image' }, { name: 'mobileImageUrl', label: 'Mobile image', kind: 'image', optional: true, hint: 'Shown below 768 px. Leave blank to use the main image.' }, { name: 'title', label: 'Title', optional: true, hint: 'Used as the image description.' }, { name: 'placement', label: 'Placement', kind: 'select', hint: 'Hero, offer, strip and promo banners are picked in the homepage sections. Category banners show at the top of category pages. A popup shows once per visit on any page.', options: BANNER_PLACEMENTS.map((x) => [x, label(x)]), initial: 'OFFER' }, { name: 'linkType', label: 'Link to', kind: 'link', optional: true }, { name: 'linkValue', label: 'Link target', kind: 'part', optional: true }, { name: 'position', label: 'Sort order', kind: 'number', initial: 0 }, ...DATES, ACTIVE] },
   pages: { title: 'Pages', noun: 'Page', path: 'pages', perm: P.CONTENT_EDIT, columns: [['Title', (r) => S(r.title)], ['URL', (r) => `/${S(r.slug)}`], ['Published', (r) => yes(r.isPublished)]], fields: [{ name: 'title', label: 'Title' }, { name: 'slug', label: 'URL slug', hint: 'For example about-us, shipping-delivery, refund-returns, privacy-policy or terms-and-conditions.' }, { name: 'content', label: 'Content (HTML)', kind: 'textarea' }, { name: 'isPublished', label: 'Published', kind: 'check', initial: true }, ...SEO] },
 } satisfies Record<string, Resource>;
 
@@ -93,18 +94,18 @@ function Brands() {
   const { can } = useAdmin(); const allowed = can(P.REPORT_VIEW);
   const r = useData<MerchandiseReportDTO>(allowed ? '/admin/reports/merchandise' : null);
   if (!allowed) return <Crud r={RESOURCES.brands} />;
-  if (!can(P.PRODUCT_VIEW)) return <><Head title="Brands" /><State {...r}>{r.data &&
+  if (!can(P.PRODUCT_VIEW)) return <><Head title="Brands"><Link href="/reports/merchandise" className="btn btn-outline">Sales report</Link></Head><State {...r}>{r.data &&
     <Table heads={['Brand', 'Units kept', 'Sales this month']} empty="No sales this month.">
-      {r.data.brands.map((b) => <tr key={b.id ?? 'none'}><td>{b.name}</td><td>{b.units}</td><td><A href="/reports/merchandise">{formatBDT(b.value)}</A></td></tr>)}
+      {r.data.brands.map((b) => <tr key={b.id ?? 'none'}><td>{b.name}</td><td>{b.units}</td><td>{formatBDT(b.value)}</td></tr>)}
     </Table>}
   </State></>;
   const sales = new Map(r.data?.brands.map((b) => [b.id, b]));
   const column: Resource['columns'][number] = ['Sales this month', ({ id }) => {
     const b = sales.get(id);
-    return r.data ? <A href="/reports/merchandise">{formatBDT(b?.value ?? '0.00')} · {b?.units ?? 0} units</A> : '—';
+    return r.data ? `${formatBDT(b?.value ?? '0.00')} · ${b?.units ?? 0} units` : '—';
   }];
-  return <>{r.error && <p role="alert" className="panel mb-4">Sales: {r.error} <button type="button" className="underline" onClick={r.reload}>Try again</button></p>}
-    <Crud r={{ ...RESOURCES.brands, columns: [...RESOURCES.brands.columns, column] }} /></>;
+  return <>{r.error && <p role="alert" className="panel mb-4">Sales: {r.error} <Act className="ml-2" onClick={r.reload}>Try again</Act></p>}
+    <Crud r={{ ...RESOURCES.brands, columns: [...RESOURCES.brands.columns, column] }} extra={<Link href="/reports/merchandise" className="btn btn-outline">Sales report</Link>} /></>;
 }
 
 export function ResourcePage({ name }: { name: keyof typeof RESOURCES }) { return name === 'brands' ? <Brands /> : <Crud r={RESOURCES[name]} />; }

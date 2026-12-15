@@ -5,7 +5,7 @@ import { formatBDT } from '@roopelle/shared/money';
 import { Days, Export } from './reports';
 import { useAdmin } from './shell';
 import { Denied } from './supplier-payments';
-import { A, date, day, Head, label, State, Table, useData, useListState } from './ui';
+import { A, date, day, Head, label, Pick, State, Table, useData, useListState } from './ui';
 
 export function MerchandiseReport() {
   const { can } = useAdmin(); const allowed = can(P.REPORT_VIEW); const s = useListState();
@@ -14,7 +14,7 @@ export function MerchandiseReport() {
   return <><Head title="Category and brand sales" /><Days />
     <State {...r}>{d && <>
       <p className="mb-2 text-sm">Delivered {d.from} to {d.to}, Bangladesh time. Sales exclude returns, discounts, delivery, packaging and tax. Partial deliveries count only recorded kept quantities.</p>
-      <p className="mb-5 font-semibold text-ink">Total: {d.totals.units} units · {formatBDT(d.totals.value)}</p>
+      <p className="mb-5 text-ink">Total: <b className="text-lg tabular-nums">{d.totals.units} units · {formatBDT(d.totals.value)}</b></p>
       <div className="grid gap-6 xl:grid-cols-2">{(['categories', 'brands'] as const).map((key) => <section key={key} className="min-w-0">
         <Table heads={[key === 'categories' ? 'Category' : 'Brand', 'Units kept', 'Sales']} empty="No sales in these days.">{d[key].map((x) => <tr key={x.id ?? 'none'}><td>{x.name}</td><td>{x.units}</td><td>{formatBDT(x.value)}</td></tr>)}</Table>
         {key === 'categories' && !!d.categories.length && <p className="mt-2 text-sm">Each primary category also counts towards its parents. The total counts each sale once.</p>}
@@ -36,7 +36,7 @@ export function HandoverReport() {
         <td>{partner ? x.name : <A href={link(x.partnerId)}>{x.name}</A>}</td><td>{x.customers}</td><td>{x.invoices}</td><td>{formatBDT(x.discount)}</td><td>{formatBDT(x.deliveryCharge)}</td><td>{formatBDT(x.delivered)}</td><td>{formatBDT(x.returned)}</td>
       </tr>)}</Table>
       {partner && <section className="mt-6">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold text-ink">Handovers</h2><A href={link('')}>All Delivery men</A></div>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h2 className="sec-h mb-0">Handovers</h2><A href={link('')}>All Delivery men</A></div>
         <p className="mb-3 text-sm">Expected COD covers all scans. Accepted COD excludes parcels the Delivery man did not receive. The difference is unaccepted COD, not cash owed.</p>
         <Table heads={['Delivery date', 'Status', 'Accepted at', 'Scanned', 'Flagged', 'Expected COD', 'Accepted COD', 'Difference']} empty="No handovers for this Delivery man.">{d.handovers.map((x) => <tr key={x.id}>
           <td>{can(P.HANDOVER_MANAGE) ? <A href={`/handovers/${x.id}`}>{day(x.deliveryDate)}</A> : day(x.deliveryDate)}</td><td>{label(x.status)}</td><td className="whitespace-nowrap">{date(x.acceptedAt)}</td><td>{x.scanned}</td><td>{x.flagged}</td>
@@ -56,10 +56,10 @@ export function ShipmentReport() {
   const r = useData<ShipmentReportDTO>(allowed ? `/admin/reports/pathao?${s.query}` : null); const d = r.data;
   if (!allowed) return <Denied title="Pathao shipments" what="see reports" />;
   const link = (value: string) => { const q = new URLSearchParams(s.query); if (value) q.set('day', value); else q.delete('day'); return `/reports/pathao?${q}`; };
-  const filter = <div><label className="label" htmlFor="shipment-status">Status</label><select id="shipment-status" className="field" value={s.status} onChange={(e) => s.set({ status: e.target.value })}>
-    <option value="">All</option>{SHIPMENT_STATUSES.map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></div>;
+  const filter = <Pick id="shipment-status" label="Status" on={!!s.status}><select id="shipment-status" value={s.status} onChange={(e) => s.set({ status: e.target.value })}>
+    <option value="">All</option>{SHIPMENT_STATUSES.map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></Pick>;
   return <><Head title="Pathao shipments"><Export url={`/api/v1/admin/reports/pathao/export.csv?${s.query}`} name={`pathao-shipments${selected ? `-${selected}` : ''}.csv`} /></Head>
-    {selected ? <div className="panel mb-4 flex flex-wrap items-end gap-4"><A href={link('')}>All delivery dates</A><h2 className="font-semibold text-ink">Consignments for {day(selected)}</h2>{filter}</div> : <Days>{filter}</Days>}
+    {selected ? <div className="filterbar gap-x-4"><A href={link('')}>All delivery dates</A><h2 className="font-semibold text-ink">Consignments for {day(selected)}</h2>{filter}</div> : <Days>{filter}</Days>}
     <State {...r}>{d && <>
       {!selected && <p className="mb-2 text-sm">Delivery dates {d.from} to {d.to}. Open a day to see its consignments. Daily totals include all known collections, returns and fees. Expected net, payout and difference total only reconciled consignments.</p>}
       <p className="mb-4 text-sm">Fees come from the posted payout, or from Pathao’s reported total until then. Expected net is the amount due for the delivered portion minus fees. Difference is payout minus expected net. A negative difference means underpayment. A dash means unknown. Incomplete invoices lack payment or delivery details.</p>

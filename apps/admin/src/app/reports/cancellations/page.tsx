@@ -21,7 +21,7 @@ function Report() {
     <Days />
     <State {...r}>{d && <>
       <p className="mb-3">Cancelled from {day(d.from)} to {day(d.to)} · {d.rows.length} orders · {formatBDT(d.total)}</p>
-      {!!d.groups.length && <div className="mb-5"><Table heads={['Source', 'Orders', 'Order value']} empty="No cancellations.">{d.groups.map((g) => <tr key={g.source}><td>{g.source}</td><td>{g.count}</td><td>{formatBDT(g.value)}</td></tr>)}</Table></div>}
+      {!!d.groups.length && <div className="mb-5 max-w-3xl"><Table heads={['Source', 'Orders', 'Order value']} empty="No cancellations.">{d.groups.map((g) => <tr key={g.source}><td>{g.source}</td><td>{g.count}</td><td>{formatBDT(g.value)}</td></tr>)}</Table></div>}
       <Table heads={['Cancelled on', 'Order', 'Source', 'Cancelled by', 'Reason', 'Order value']} empty="No orders were cancelled during these days.">{d.rows.map((x) => <tr key={x.id}>
         <td>{day(x.day)}</td><td>{can(P.ORDER_VIEW) ? <A href={`/orders/${x.id}`}>{x.orderNumber}</A> : x.orderNumber}</td><td>{x.source}</td><td>{x.who}</td><td>{x.reason}</td><td>{formatBDT(x.value)}</td>
       </tr>)}</Table>

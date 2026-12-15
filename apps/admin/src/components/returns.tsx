@@ -7,7 +7,7 @@ import { api } from '@/lib/client';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
 import { Download } from 'lucide-react';
-import { A, Badge, date, day, Dialog, Head, Pager, State, SyncInput, Table, useData, useListState } from './ui';
+import { A, Badge, date, day, Dialog, Empty, Find, Head, Pager, Pick, State, SyncInput, Table, useData, useListState } from './ui';
 import { ProductPicker } from './picker';
 import { download } from './supplier-payments';
 
@@ -59,16 +59,16 @@ export function Returns() {
   if (!allowed) return <><Head title="Returns" /><p className="panel">You do not have permission to check returns.</p></>;
   const exportQuery = new URLSearchParams(query); exportQuery.delete('page'); exportQuery.delete('perPage'); const product = s.get('productId');
   return <><Head title="Returns"><button type="button" className="btn btn-outline" disabled={exporting} onClick={async () => { setExporting(true); try { await download(`/api/v1/admin/returns/export.csv?${exportQuery}`, 'returns.csv'); } catch (e) { notify((e as Error).message); } finally { setExporting(false); } }}><Download size={16} aria-hidden />Download CSV</button></Head>
-    <form role="search" className="panel mb-4 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); s.set(Object.fromEntries(['q', 'status', 'partnerId', 'late', 'from', 'to', 'productId'].map((k) => [k, String(f.get(k) ?? '').trim()]))); }}>
-      <div className="min-w-56 flex-1"><label className="label" htmlFor="ret-q">Search</label><SyncInput id="ret-q" name="q" value={s.q} placeholder="Order number, phone or customer name" className="field" /></div>
-      <div><label className="label" htmlFor="ret-status">Status</label><select id="ret-status" name="status" className="field" key={s.status} defaultValue={s.status}><option value="">Waiting for check</option><option value="CHECKED">Checked</option><option value="ALL">All</option></select></div>
-      <div><label className="label" htmlFor="ret-partner">Delivery partner</label><select id="ret-partner" name="partnerId" className="field" key={s.get('partnerId')} defaultValue={s.get('partnerId')}><option value="">All</option>{(partners.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
-      <div><label className="label" htmlFor="ret-late">Late return</label><select id="ret-late" name="late" className="field" key={s.get('late')} defaultValue={s.get('late')}><option value="">All</option><option value="true">Late only</option><option value="false">Not late</option></select></div>
-      <div><label className="label" htmlFor="ret-from">Received from</label><SyncInput id="ret-from" name="from" type="date" value={s.get('from')} className="field" /></div>
-      <div><label className="label" htmlFor="ret-to">Received to</label><SyncInput id="ret-to" name="to" type="date" value={s.get('to')} className="field" /></div>
-      <div className="min-w-56 flex-1"><ProductPicker key={product} name="productId" label="Product" noun="product" plural="products" single initial={product ? [product] : []} hint="Leave empty for every product." /></div>
+    <form role="search" className="filterbar" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); s.set(Object.fromEntries(['q', 'status', 'partnerId', 'late', 'from', 'to', 'productId'].map((k) => [k, String(f.get(k) ?? '').trim()]))); }}>
+      <Find id="ret-q" name="q" value={s.q} placeholder="Order number, phone or customer name" />
+      <Pick id="ret-status" label="Status" on={!!s.status}><select id="ret-status" name="status" key={s.status} defaultValue={s.status}><option value="">Waiting for check</option><option value="CHECKED">Checked</option><option value="ALL">All</option></select></Pick>
+      <Pick id="ret-partner" label="Delivery partner" on={!!s.get('partnerId')}><select id="ret-partner" name="partnerId" key={s.get('partnerId')} defaultValue={s.get('partnerId')}><option value="">All</option>{(partners.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Pick>
+      <Pick id="ret-late" label="Late return" on={!!s.get('late')}><select id="ret-late" name="late" key={s.get('late')} defaultValue={s.get('late')}><option value="">All</option><option value="true">Late only</option><option value="false">Not late</option></select></Pick>
+      <Pick id="ret-from" label="Received from" on={!!s.get('from')}><SyncInput id="ret-from" name="from" type="date" value={s.get('from')} /></Pick>
+      <Pick id="ret-to" label="Received to" on={!!s.get('to')}><SyncInput id="ret-to" name="to" type="date" value={s.get('to')} /></Pick>
+      <div className="min-w-56 flex-1"><ProductPicker key={product} name="productId" label="Product" noun="product" plural="products" single initial={product ? [product] : []} /></div>
       <button className="btn">Filter</button></form>
-    <State {...r}>{r.data && <><div className="grid gap-4">{r.data.items.length ? r.data.items.map((x) => <ReturnCard key={x.id} r={x} onDone={r.reload} />) : <p className="panel py-10 text-center">No Return matches.</p>}</div><Pager {...r.data} /></>}</State></>;
+    <State {...r}>{r.data && <><div className="grid gap-4">{r.data.items.length ? r.data.items.map((x) => <ReturnCard key={x.id} r={x} onDone={r.reload} />) : <Empty>No Return matches.</Empty>}</div><Pager {...r.data} /></>}</State></>;
 }
 
 type Act = { u: UnfitItemDTO; to: 'write-off' | 'supplier-return' };

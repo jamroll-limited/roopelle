@@ -1,12 +1,13 @@
 'use client';
 import { PERMISSIONS as P } from '@roopelle/shared/enums';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api } from '@/lib/client';
 import { VariantPicker, writePlanDraft } from './purchases';
 import type { VariantHit } from './purchases';
 import { useAdmin } from './shell';
-import { A, Badge, Head, State, Table, useData } from './ui';
+import { Badge, Head, State, Table, useData } from './ui';
 
 interface PlanLine {
   id: string; source: 'AUTO' | 'MANUAL'; quantity: number; note: string | null; label: string | null; title: string;
@@ -35,7 +36,7 @@ export function PurchasePlan() {
   const add = (body: object) => run(async () => { if (!amountOk) throw new Error('Quantity must be a whole number, 1 or more'); await api('/admin/purchase-plan/lines', 'POST', { quantity: amount, ...body }); setName(''); });
   const move = () => { if (writePlanDraft(chosen.flatMap((l) => (l.variant ? [{ planLineId: l.id, variantId: l.variant.id, label: l.variant.name ?? l.title, sku: l.variant.sku ?? '', onHand: l.variant.onHand, quantity: l.quantity }] : [])))) router.push('/purchases/new'); };
   return <>
-    <Head title="Purchase plan"><A href="/purchases">All purchases</A></Head>
+    <Head title="Purchase plan"><Link className="btn btn-outline" href="/purchases">All purchases</Link></Head>
     <p className="mb-4">What to buy next: every product at or below its alert level, and every product request still open. Choose lines and move them into a new purchase; nothing is saved until you save that purchase.</p>
     {manage && <section className="panel no-print mb-4 grid gap-3" aria-label="Add to the plan">
       <div className="grid gap-3 sm:grid-cols-[8rem_1fr] sm:items-start">

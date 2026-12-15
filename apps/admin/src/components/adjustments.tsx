@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
-import { A, Badge, date, day, Dialog, Filters, Head, Pager, State, SyncInput, Table, useData, useListState } from './ui';
+import { A, Act, Badge, date, day, Dialog, Filters, Head, Pager, Pick, State, SyncInput, Table, useData, useListState } from './ui';
 
 interface Item { id: string; quantity: number; reason: string; note: string; photo: string | null; status: string; createdAt: string; decidedAt: string | null; decisionNote: string | null; createdByName: string | null; decidedByName: string | null; productId: string; productName: string; variantName: string | null; sku: string | null; batch: { id: string; code: string; quantity: number } }
 interface Variant { id: string; label: string; onHand: number; batches: { id: string; code: string; expiresAt: string | null; quantity: number }[] }
@@ -46,7 +46,7 @@ export function PendingAdjustments() {
   if (!allowed) return <><Head title="Adjustments waiting for approval" /><p className="panel">You do not have permission to approve adjustments.</p></>;
   const approve = async (x: Item) => { try { await api(`/admin/adjustments/${x.id}/approve`, 'POST'); notify('Adjustment approved and applied'); } catch (e) { notify((e as Error).message); } await r.reload(); };
   return <><Head title="Adjustments waiting for approval"><Link className="btn btn-outline" href="/adjustments">History</Link></Head>
-    <Filters placeholder="Product, SKU, reason or note" /><State {...r}>{r.data && <><Rows items={r.data.items} actions={(x) => <><button type="button" className="mr-4 underline" aria-label={`Approve adjustment of ${x.productName}`} onClick={() => void approve(x)}>Approve</button><button type="button" className="underline" aria-label={`Decline adjustment of ${x.productName}`} onClick={() => setDeciding(x)}>Decline</button></>} /><Pager {...r.data} /></>}</State>
+    <Filters placeholder="Product, SKU, reason or note" /><State {...r}>{r.data && <><Rows items={r.data.items} actions={(x) => <span className="acts"><Act aria-label={`Approve adjustment of ${x.productName}`} onClick={() => void approve(x)}>Approve</Act><Act danger aria-label={`Decline adjustment of ${x.productName}`} onClick={() => setDeciding(x)}>Decline</Act></span>} /><Pager {...r.data} /></>}</State>
     <Dialog open={!!deciding} onClose={() => setDeciding(null)} title={deciding ? `Decline: ${deciding.productName}` : 'Decline'}>{deciding && <Form key={deciding.id} submit="Decline adjustment" onSubmit={async (v) => { await api(`/admin/adjustments/${deciding.id}/decline`, 'POST', { note: v.note }); setDeciding(null); notify('Adjustment declined'); await r.reload(); }}><Field name="note" label="Why is it declined?" as="textarea" maxLength={500} hint="The note stays with the adjustment. Stock does not change." /></Form>}</Dialog></>;
 }
 
@@ -69,7 +69,7 @@ export function NewAdjustment() {
   if (!can(P.ADJUSTMENT_CREATE)) return <><Head title="New adjustment" /><p className="panel">You do not have permission to adjust stock.</p></>;
   return <><Head title="New adjustment"><Link className="btn btn-outline" href="/adjustments">History</Link></Head>
     <section className="panel max-w-2xl">{!variantId ? <VariantSearch onPick={setVariantId} /> : <State {...v}>{v.data && <>
-      <p className="mb-4"><b className="text-ink">{v.data.label}</b>: {v.data.onHand} in stock. <button type="button" className="underline" onClick={() => setVariantId('')}>Choose another</button></p>
+      <p className="mb-4"><b className="text-ink">{v.data.label}</b>: {v.data.onHand} in stock. <button type="button" className="font-semibold text-brand hover:underline" onClick={() => setVariantId('')}>Choose another</button></p>
       <State {...reasons}>{reasons.data && <Form key={v.data.id} submit={direct ? 'Save and apply' : 'Send for approval'} onSubmit={async (_v, f) => {
         const fd = new FormData(f); const photo = fd.get('image'); if (photo instanceof File && !photo.size) fd.delete('image');
         const a = await api<{ status: string }>('/admin/adjustments', 'POST', fd); notify(a.status === 'APPLIED' ? 'Adjustment applied' : 'Adjustment sent for approval'); router.push('/adjustments');
@@ -98,9 +98,9 @@ export function AdjustmentReport() {
     } catch (e) { notify((e as Error).message); } finally { setBusy(false); }
   };
   return <><Head title="Adjustment report"><button type="button" className="btn btn-outline" disabled={busy || !r.data} onClick={() => void download()}><Download size={16} aria-hidden />Export CSV</button></Head>
-    <form role="search" className="panel mb-4 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); s.set({ from: String(f.get('from') ?? ''), to: String(f.get('to') ?? '') }); }}>
-      <div><label className="label" htmlFor="rep-from">From month</label><SyncInput id="rep-from" name="from" type="month" required value={s.get('from') || r.data?.from || ''} className="field" /></div>
-      <div><label className="label" htmlFor="rep-to">To month</label><SyncInput id="rep-to" name="to" type="month" required value={s.get('to') || r.data?.to || ''} className="field" /></div>
+    <form role="search" className="filterbar" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); s.set({ from: String(f.get('from') ?? ''), to: String(f.get('to') ?? '') }); }}>
+      <Pick id="rep-from" label="From month"><SyncInput id="rep-from" name="from" type="month" required value={s.get('from') || r.data?.from || ''} /></Pick>
+      <Pick id="rep-to" label="To month"><SyncInput id="rep-to" name="to" type="month" required value={s.get('to') || r.data?.to || ''} /></Pick>
       <button className="btn">Show report</button></form>
     <State {...r}>{r.data && <><p className="mb-3">Loss value is the quantity taken out times the cost of its Batch, for applied minus adjustments, by the month they were applied (Bangladesh time).</p>
       <Table heads={['Month', 'Reason', 'Quantity lost', 'Loss value']} empty="No stock was taken out by an adjustment in these months.">{r.data.rows.map((x) => <tr key={`${x.month}${x.reason}`}><td>{monthName(x.month)}</td><td>{x.reason}</td><td>{x.quantity}</td><td>{formatBDT(x.value)}</td></tr>)}</Table>

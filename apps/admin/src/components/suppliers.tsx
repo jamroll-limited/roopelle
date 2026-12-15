@@ -5,7 +5,7 @@ import { PERMISSIONS as P } from '@roopelle/shared/enums';
 import { useState } from 'react';
 import { useAdmin } from './shell';
 import { owed, PayDialog, ReverseDialog } from './supplier-payments';
-import { A, date, day, Head, State, Table, useData } from './ui';
+import { A, Act, date, day, Head, State, Table, useData } from './ui';
 
 interface Ledger {
   supplier: { id: string; name: string; ownerName: string | null; phone: string | null; address: string | null; isActive: boolean; isSystem: boolean };
@@ -24,7 +24,7 @@ export function SupplierLedger({ id }: { id: string }) {
     <dl className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{cards.map(([k, v]) => <div key={k} className="panel"><dt className="text-sm">{k}</dt><dd className="mt-1 text-2xl font-semibold text-ink">{formatBDT(v ?? '0')}</dd></div>)}</dl>
     <Table heads={['Date', 'Entry', 'Amount', 'Balance to pay', '']} empty="No entries yet.">{l.lines.map((x, i) => {
       const href = x.supplierReturnId ? `/supplier-returns/${x.supplierReturnId}` : x.paymentId ? `/supplier-payments/${x.paymentId}/receipt` : x.purchaseId && can(P.PURCHASE_VIEW) ? `/purchases/${x.purchaseId}` : null;
-      return <tr key={i} id={x.supplierReturnId ?? undefined}><td>{day(x.date)}</td><td>{href ? <A href={href}>{x.note}</A> : x.note}{x.reversed && <span className="block text-sm">Reversed</span>}</td><td>{x.kind === 'PAYMENT' || x.kind === 'RETURN' ? `− ${formatBDT(x.amount)}` : formatBDT(x.amount)}</td><td>{owed(x.balance)}</td><td>{pay && x.kind === 'PAYMENT' && !x.reversed && x.paymentId && <button type="button" className="btn btn-outline btn-sm" onClick={() => setReversing({ id: x.paymentId!, amount: x.amount })}>Reverse</button>}</td></tr>;
+      return <tr key={i} id={x.supplierReturnId ?? undefined}><td>{day(x.date)}</td><td>{href ? <A href={href}>{x.note}</A> : x.note}{x.reversed && <span className="block text-sm">Reversed</span>}</td><td>{x.kind === 'PAYMENT' || x.kind === 'RETURN' ? `− ${formatBDT(x.amount)}` : formatBDT(x.amount)}</td><td>{owed(x.balance)}</td><td>{pay && x.kind === 'PAYMENT' && !x.reversed && x.paymentId && <span className="acts"><Act danger onClick={() => setReversing({ id: x.paymentId!, amount: x.amount })}>Reverse</Act></span>}</td></tr>;
     })}</Table>
     <PayDialog supplier={s} balance={l.balanceToPay} open={paying} onClose={() => setPaying(false)} /><ReverseDialog payment={reversing} onClose={() => setReversing(null)} onDone={r.reload} />
   </>}</State>;

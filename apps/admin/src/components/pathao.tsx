@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
 import { Form, Field } from './form';
 import { useAdmin } from './shell';
-import { A, Badge, Dialog, Head, State, Table, TONE, date, label, useData } from './ui';
+import { A, Act, Badge, Dialog, Head, State, Table, TONE, date, label, useData } from './ui';
 
 interface View { state: 'STARTED' | 'BOOKED' | 'FAILED' | 'TIMED_OUT'; consignmentId: string | null; trackingUrl: string | null; pathaoStatus: string | null; failureReason: string | null; needsStaffCheck: boolean; staffCheckNote: string | null; deliveryFee: string | null; collectedAmount: string | null; amountToCollect: string; bookedAt: string | null; canClear: boolean }
 interface Ready { id: string; orderNumber: string; invoiceNumber: number | null; customerName: string; phone: string; address: string; policeStation: string | null; mapped: boolean; cashToCollect: string; consignment: View | null }
@@ -54,9 +54,9 @@ export function PathaoQueue() {
       {d.driver === 'fake' && <Notice tone="warn"><b>Test mode.</b> Pathao is not connected: bookings are made on a built-in fake courier and nothing reaches Pathao.</Notice>}
       {d.missingConfig.length > 0 && <Notice tone="warn"><b>Pathao is not set up.</b> Sending is switched off until the server has: {d.missingConfig.join(', ')}.</Notice>}
       {sel.length > MAX && <Notice tone="warn">Select at most {MAX} orders for one run; {plural(sel.length - MAX, 'order')} too many.</Notice>}
-      {booked.length > 0 && <div className="panel mb-4" role="status"><div className="mb-2 flex items-center justify-between gap-3"><h2 className="text-lg">Result of the last send</h2><button type="button" className="underline" onClick={() => setBooked([])}>Dismiss</button></div>
+      {booked.length > 0 && <div className="panel mb-4" role="status"><div className="mb-2 flex items-center justify-between gap-3"><h2 className="text-lg">Result of the last send</h2><Act onClick={() => setBooked([])}>Dismiss</Act></div>
         <ul className="grid gap-1">{booked.map((b) => <li key={b.orderId}><b className="text-ink">{b.orderNumber ?? 'Order'}</b>: {b.ok ? <span className="text-ok">sent to Pathao, consignment {b.consignmentId}</span> : <span className="text-brand-dark">not sent. {b.reason}</span>}</li>)}</ul></div>}
-      {synced && <div className="panel mb-4" role="status"><div className="mb-2 flex items-center justify-between gap-3"><h2 className="text-lg">Result of the resync</h2><button type="button" className="underline" onClick={() => setSynced(null)}>Dismiss</button></div>
+      {synced && <div className="panel mb-4" role="status"><div className="mb-2 flex items-center justify-between gap-3"><h2 className="text-lg">Result of the resync</h2><Act onClick={() => setSynced(null)}>Dismiss</Act></div>
         <p>Checked {plural(synced.checked, 'consignment')}: {synced.changed.length} changed, {synced.unchanged} unchanged{synced.errors.length ? `, ${synced.errors.length} could not be read` : ''}.</p>
         {(synced.changed.length > 0 || synced.errors.length > 0) && <ul className="mt-2 grid gap-1">{synced.changed.map((c) => <li key={c.consignmentId}><b className="text-ink">{c.orderNumber}</b>: {label(c.from)} → {label(c.to)}</li>)}{synced.errors.map((e) => <li key={e.orderNumber} className="text-brand-dark"><b>{e.orderNumber}</b>: {e.reason}</li>)}</ul>}</div>}
 

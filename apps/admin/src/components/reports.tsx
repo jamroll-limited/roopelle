@@ -6,16 +6,16 @@ import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { useAdmin } from './shell';
 import { Denied, download } from './supplier-payments';
-import { A, Head, State, SyncInput, Table, useData, useListState } from './ui';
+import { A, Head, Pick, State, SyncInput, Table, useData, useListState } from './ui';
 
 const RANGE = ['from', 'to'] as const;
 
 /** First and last day, kept in the URL. Empty means this month so far. */
 export function Days({ children }: { children?: React.ReactNode }) {
   const s = useListState(); const filtered = RANGE.some((k) => s.get(k));
-  return <form role="search" className="panel no-print mb-4 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); s.set(Object.fromEntries(RANGE.map((k) => [k, String(f.get(k) ?? '').trim()]))); }}>
-    <div className="w-40"><label className="label" htmlFor="r-from">From</label><SyncInput id="r-from" type="date" name="from" value={s.get('from')} className="field" /></div>
-    <div className="w-40"><label className="label" htmlFor="r-to">To</label><SyncInput id="r-to" type="date" name="to" value={s.get('to')} className="field" /></div>
+  return <form role="search" className="filterbar no-print" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); s.set(Object.fromEntries(RANGE.map((k) => [k, String(f.get(k) ?? '').trim()]))); }}>
+    <Pick id="r-from" label="From" on={!!s.get('from')}><SyncInput id="r-from" type="date" name="from" value={s.get('from')} /></Pick>
+    <Pick id="r-to" label="To" on={!!s.get('to')}><SyncInput id="r-to" type="date" name="to" value={s.get('to')} /></Pick>
     {children}
     <button className="btn">Apply</button>
     {filtered && <button type="button" className="btn btn-outline" onClick={() => s.set({ from: '', to: '' })}>This month</button>}
@@ -73,9 +73,9 @@ export function MonthlySummary() {
     <Days />
     <State {...r}>{d && <>
       <p className="mb-4 text-sm">Figures for {d.from} to {d.to}, Bangladesh time.</p>
-      <div className="grid gap-6">{sections.map((sec) => <section key={sec} aria-labelledby={`sum-${sec}`}>
-        <h2 id={`sum-${sec}`} className="mb-2 text-lg font-semibold text-ink">{sec}</h2>
-        <Table heads={['Figure', 'Quantity', 'Value']} empty="Nothing here.">{d.rows.filter((x) => x.section === sec).map((x) => <tr key={x.label}><td>{x.label}</td><td>{x.quantity ?? '—'}</td><td className="whitespace-nowrap">{x.value === null ? '—' : formatBDT(x.value)}</td></tr>)}</Table>
+      <div className="grid gap-6">{sections.map((sec) => <section key={sec} aria-labelledby={`sum-${sec}`} className="max-w-3xl">
+        <h2 id={`sum-${sec}`} className="sec-h">{sec}</h2>
+        <Table heads={['Figure', 'Quantity', 'Value']} empty="Nothing here.">{d.rows.filter((x) => x.section === sec).map((x) => <tr key={x.label}><td>{x.label}</td><td className="tabular-nums">{x.quantity ?? '—'}</td><td className="whitespace-nowrap">{x.value === null ? '—' : formatBDT(x.value)}</td></tr>)}</Table>
       </section>)}</div>
     </>}</State></>;
 }

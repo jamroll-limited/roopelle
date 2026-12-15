@@ -16,21 +16,21 @@ const KIND = { ORDER_TEAM: 'Order team', DELIVERY_MAN: 'Delivery man' };
 
 /** The bar stops at 100%; the percent beside it does not, so a beaten Target still shows by how much. */
 function Bar({ label, percent }: { label: string; percent: number }) {
-  return <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(percent))} className="h-2.5 overflow-hidden rounded-full bg-page"><div className="h-full rounded-full bg-brand transition-[width] duration-500" style={{ width: `${Math.min(100, percent)}%` }} /></div>;
+  return <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(percent))} className="h-2.5 overflow-hidden rounded-full bg-soft"><div className="h-full rounded-full bg-brand transition-[width] duration-500" style={{ width: `${Math.min(100, percent)}%` }} /></div>;
 }
 
 /** One Target's numbers: sold so far, the goal, the bar, and what is left per remaining day. */
 function Progress({ f, daysLeft }: { f: TargetFiguresDTO; daysLeft: number }) {
   const left = Number(f.left) > 0;
   return <div className="grid gap-2">
-    <p className="flex flex-wrap items-baseline justify-between gap-x-3"><span className="text-[26px] leading-8 font-semibold text-ink tabular-nums">{formatBDT(f.achieved)}</span><span>of {formatBDT(f.salesValue)}</span></p>
+    <p className="flex flex-wrap items-baseline justify-between gap-x-3"><span className="text-[28px] leading-9 font-semibold text-ink tabular-nums">{formatBDT(f.achieved)}</span><span className="text-xl font-semibold text-brand tabular-nums">{pct(f.percent)}</span></p>
     <Bar label="Sales Target" percent={f.percent} />
-    <p className="text-sm">{pct(f.percent)} reached. {left ? `${formatBDT(f.left)} to go${daysLeft ? `, ${formatBDT(f.perDay)} a day over ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}` : ''}.` : 'Target met.'}</p>
-    {f.orderCount !== null && f.orderPercent !== null && <>
-      <p className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3"><span className="font-semibold text-ink tabular-nums">{orders(f.delivered)}</span><span>of {f.orderCount}</span></p>
+    <p className="text-sm">of {formatBDT(f.salesValue)}. {left ? `${formatBDT(f.left)} to go${daysLeft ? `, ${formatBDT(f.perDay)} a day over ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}` : ''}.` : 'Target met.'}</p>
+    {f.orderCount !== null && f.orderPercent !== null && <div className="mt-2 grid gap-2 border-t border-line pt-3">
+      <p className="flex flex-wrap items-baseline justify-between gap-x-3"><span className="text-lg font-semibold text-ink tabular-nums">{orders(f.delivered)}</span><span className="font-semibold text-brand tabular-nums">{pct(f.orderPercent)}</span></p>
       <Bar label="Order Target" percent={f.orderPercent} />
-      <p className="text-sm">{pct(f.orderPercent)} reached. {f.ordersLeft ? `${f.ordersLeft} to go${daysLeft ? `, ${f.ordersPerDay} a day` : ''}.` : 'Target met.'}</p>
-    </>}
+      <p className="text-sm">of {f.orderCount}. {f.ordersLeft ? `${f.ordersLeft} to go${daysLeft ? `, ${f.ordersPerDay} a day` : ''}.` : 'Target met.'}</p>
+    </div>}
   </div>;
 }
 
@@ -41,8 +41,8 @@ export function TargetBar() {
   if (!allowed) return null;
   const f = p?.target?.total ?? p?.target?.splits[0];
   return <State {...r}>{p && (f || p.canManage) && <section className="panel min-w-0">
-    <div className="mb-3 flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-base font-medium">{p.canManage ? 'Monthly target' : 'Your target'}</h2><p className="text-sm">{monthName(p.month)}, {p.daysLeft} of {p.daysInMonth} days left</p></div>
-      {p.canManage && can(P.TARGET_MANAGE) && <Link href={`/targets?month=${p.month}`} className="font-semibold text-brand hover:underline">{f ? 'Details' : 'Set target'}</Link>}</div>
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-base font-semibold text-ink">{p.canManage ? 'Monthly target' : 'Your target'}</h2><p className="text-sm">{monthName(p.month)}, {p.daysLeft} of {p.daysInMonth} days left</p></div>
+      {p.canManage && can(P.TARGET_MANAGE) && <Link href={`/targets?month=${p.month}`} className="btn btn-soft btn-sm">{f ? 'Details' : 'Set target'}</Link>}</div>
     {f ? <Progress f={f} daysLeft={p.daysLeft} /> : <p>No target is set for {monthName(p.month)}.</p>}
   </section>}</State>;
 }
@@ -56,7 +56,7 @@ const splitRows = (p: TargetProgressDTO) => {
 
 function TargetForm({ p, onSaved }: { p: TargetProgressDTO; onSaved: () => Promise<void> }) {
   const { notify } = useAdmin(); const t = p.target; const rows = splitRows(p); const mine = new Map((t?.splits ?? []).map((s) => [s.employeeId, s]));
-  return <section className="panel"><h2 className="mb-1 text-lg">{t ? 'Change the target' : 'Set the target'}</h2><p className="mb-4 text-sm">Sold means delivered value minus returns, counted on the delivery day. The splits do not have to add up to the month total.</p>
+  return <section className="panel max-w-2xl"><h2 className="mb-1 text-lg">{t ? 'Change the target' : 'Set the target'}</h2><p className="mb-4 text-sm">Sold means delivered value minus returns, counted on the delivery day. The splits do not have to add up to the month total.</p>
     <Form key={`${p.month}-${t?.updatedAt ?? 'new'}`} submit="Save target" onSubmit={async (v) => {
       const splits = rows.filter((c) => v[`${c.employeeId}.salesValue`]).map((c) => ({ employeeId: c.employeeId, salesValue: v[`${c.employeeId}.salesValue`], orderCount: v[`${c.employeeId}.orderCount`] ? Number(v[`${c.employeeId}.orderCount`]) : null }));
       await api(`/admin/targets/${p.month}`, 'PUT', { salesValue: v.salesValue, orderCount: v.orderCount ? Number(v.orderCount) : null, splits });
@@ -83,7 +83,7 @@ export function Targets() {
   return <><Head title="Targets"><input type="month" aria-label="Month" className="field w-44" value={month || p?.month || ''} onChange={(e) => e.target.value && s.set({ month: e.target.value })} /></Head>
     <State {...r}>{p && <div className="grid gap-4">
       <p>{monthName(p.month)}: {p.locked ? 'this month is over, so its target can no longer be changed.' : `${p.daysLeft} of ${p.daysInMonth} days left, today included.`}</p>
-      {t?.total ? <section className="panel"><h2 className="mb-3 text-base font-medium">Month total</h2><Progress f={t.total} daysLeft={p.daysLeft} />
+      {t?.total ? <section className="panel max-w-2xl"><h2 className="mb-3 text-base font-semibold text-ink">Month total</h2><Progress f={t.total} daysLeft={p.daysLeft} />
         {t.splitsTotal !== undefined && <p className="mt-3 text-sm">Splits add up to {formatBDT(t.splitsTotal)}{t.difference !== undefined && Number(t.difference) !== 0 && <>, {formatBDT(t.difference.replace('-', ''))} {t.difference.startsWith('-') ? 'over' : 'under'} the month total</>}.</p>}</section> : p.locked && <p className="panel">No target was set for this month.</p>}
       {!!t?.splits.length && <Table heads={['Employee', 'Sales target', 'Sold', 'Progress', 'To go', 'Per day']} empty="">{t.splits.map((x) => <tr key={x.employeeId}>
         <td>{x.name}<span className="block text-sm text-body">{KIND[x.kind]}</span></td>

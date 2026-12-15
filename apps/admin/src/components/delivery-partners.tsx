@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { api } from '@/lib/client';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
-import { Badge, Dialog, Head, State, Table, useData } from './ui';
+import { Act, Badge, Dialog, Head, State, Table, useData } from './ui';
 
 interface EmployeeOption { id: string; name: string; email: string }
 
@@ -22,7 +22,7 @@ export function DeliveryPartners() {
       <td>{p.employee ? <span>{p.employee.name}<span className="block text-sm">{p.employee.email}{p.employee.status !== 'ACTIVE' && ' · not active'}</span></span> : '—'}</td>
       <td>{p.phone ?? '—'}</td><td>{p.courierCode ?? '—'}</td><td>{p.zones} Zones, {p.stations} Police stations</td>
       <td><Badge value={p.isActive ? 'ACTIVE' : 'DISABLED'} /></td>
-      <td><button type="button" className="underline" aria-label={`Edit ${p.name}`} onClick={() => setEdit(p)}>Edit</button></td></tr>)}</Table>}</State>
+      <td><span className="acts"><Act aria-label={`Edit ${p.name}`} onClick={() => setEdit(p)}>Edit</Act></span></td></tr>)}</Table>}</State>
     <Dialog open={!!edit} onClose={() => setEdit(null)} title={cur ? `Edit ${cur.name}` : 'Add Delivery partner'}><Form submit="Save Delivery partner" onSubmit={async (v) => {
       if (cur) await api(`/admin/delivery-partners/${cur.id}`, 'PUT', { name: v.name, phone: v.phone ?? null, courierCode: v.courierCode ?? null, isActive: v.isActive === 'on' });
       else await api('/admin/delivery-partners', 'POST', { kind, name: v.name, phone: v.phone ?? null, employeeId: kind === 'IN_HOUSE' ? v.employeeId : null, courierCode: kind === 'COURIER' ? v.courierCode ?? null : null, isActive: v.isActive === 'on' });

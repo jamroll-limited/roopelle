@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/client';
-import { label as words } from './ui';
+import { Act, label as words } from './ui';
 
 export interface Option { id: string; label: string }
 interface Props { name: string; label: string; noun: string; plural: string; hint?: string; initial: string[]; /** Show move buttons. Only where the store uses the order. */ ordered?: boolean; /** Exactly one record, so it is required and the add control gives way to the chosen one. */ single?: boolean }
@@ -16,7 +16,7 @@ function Chosen({ name, label, noun, plural, hint, ordered, single, ids, setIds,
   const move = (i: number, d: number) => { const a = [...ids]; [a[i], a[i + d]] = [a[i + d], a[i]]; setIds(a); };
   const remove = (id: string) => { setIds(ids.filter((x) => x !== id)); box.current?.querySelector<HTMLElement>('[data-picker-add]')?.focus(); };
   return <fieldset ref={box} className="min-w-0"><legend className="label">{label}{!single && <span className="font-normal"> (optional)</span>}</legend><input type="hidden" name={name} value={ids.join('\n')} />
-    {ids.length > 0 && <ol className="mb-2 max-h-60 overflow-y-auto rounded-xl border border-line" tabIndex={0} aria-label={`Selected: ${label}`}>{ids.map((id, i) => <li key={id} className="flex items-center gap-2 border-b border-line px-3 last:border-b-0"><span className="min-w-0 flex-1 break-words">{nameOf(id)}</span>{ordered && <><button type="button" className="size-9 disabled:opacity-30" disabled={!i} aria-label={`Move ${nameOf(id)} up`} onClick={() => move(i, -1)}>↑</button><button type="button" className="size-9 disabled:opacity-30" disabled={i === ids.length - 1} aria-label={`Move ${nameOf(id)} down`} onClick={() => move(i, 1)}>↓</button></>}<button type="button" className="min-h-9 underline" aria-label={`Remove ${nameOf(id)}`} onClick={() => remove(id)}>Remove</button></li>)}</ol>}
+    {ids.length > 0 && <ol className="mb-2 max-h-60 overflow-y-auto rounded-xl border border-line" tabIndex={0} aria-label={`Selected: ${label}`}>{ids.map((id, i) => <li key={id} className="flex items-center gap-2 border-b border-line px-3 py-1.5 last:border-b-0"><span className="min-w-0 flex-1 break-words">{nameOf(id)}</span><span className="acts shrink-0">{ordered && <><Act className="w-8 px-0" disabled={!i} aria-label={`Move ${nameOf(id)} up`} onClick={() => move(i, -1)}>↑</Act><Act className="w-8 px-0" disabled={i === ids.length - 1} aria-label={`Move ${nameOf(id)} down`} onClick={() => move(i, 1)}>↓</Act></>}<Act danger aria-label={`Remove ${nameOf(id)}`} onClick={() => remove(id)}>Remove</Act></span></li>)}</ol>}
     {(!single || !ids.length) && children}{hint && <p className="mt-1 text-sm">{hint}</p>}{error}<p role="status" className="sr-only">{ids.length} {ids.length === 1 ? noun : plural} selected</p></fieldset>;
 }
 /** For short lists that are already loaded: categories and banners. Adding needs the button, because arrow keys change a closed select in some browsers. */
@@ -41,7 +41,7 @@ export function ProductPicker({ initial, ...p }: Props) {
     return () => { on = false; clearTimeout(t); };
   }, [q]);
   const left = found?.filter((o) => !ids.includes(o.id)); const message = !left ? '' : left.length ? '' : !found!.length ? 'No products match.' : found!.length >= LIMIT ? 'These matches are selected. Type more to find others.' : 'Every match is already selected.';
-  return <Chosen {...p} ids={ids} setIds={setIds} nameOf={(id) => names[id] ?? (loaded ? 'Deleted product' : nameError ? `Product ${id}` : 'Loading…')} error={<>{nameError && <p role="alert" className="mt-1 text-sm text-brand">{nameError} <button type="button" className="underline" onClick={() => void resolve()}>Try again</button></p>}{searchError && <p role="alert" className="mt-1 text-sm text-brand">{searchError}</p>}</>}>
+  return <Chosen {...p} ids={ids} setIds={setIds} nameOf={(id) => names[id] ?? (loaded ? 'Deleted product' : nameError ? `Product ${id}` : 'Loading…')} error={<>{nameError && <p role="alert" className="mt-1 text-sm text-brand">{nameError} <Act className="ml-2" onClick={() => void resolve()}>Try again</Act></p>}{searchError && <p role="alert" className="mt-1 text-sm text-brand">{searchError}</p>}</>}>
     <input ref={input} className="field" data-picker-add aria-label={`Find a ${p.noun} to add`} placeholder="Product name or SKU" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
     {!!left?.length && <ul className="max-h-60 overflow-y-auto rounded-b-xl border border-t-0 border-line" aria-label="Search results">{left.map((o) => <li key={o.id}><button type="button" className="block min-h-9 w-full px-3 py-1.5 text-left hover:bg-tint" aria-label={`Add ${o.label}`} onClick={() => { learn([o]); setIds([...ids, o.id]); input.current?.focus(); }}>{o.label}</button></li>)}</ul>}
     <p role="status" className={message ? 'mt-1 text-sm' : 'sr-only'}>{message || (left ? `${left.length} ${left.length === 1 ? p.noun : p.plural} found` : '')}</p></Chosen>;

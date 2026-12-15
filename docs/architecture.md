@@ -96,3 +96,4 @@ Helmet headers, rate limiting (`@nestjs/throttler` with Redis store; stricter on
 - **Checkout** locks cart, coupon and stock rows in a fixed order. **Imports** hold a Redis lease, commit progress per batch of 50 and resume after a crash.
 - Actual module layout: `src/{common,infra,modules/{auth,catalog,cart,orders,content,imports,admin}}`.
 - Admin components live in the admin app; `packages/shared` holds non-UI logic only. `packages/ui` was deliberately not created.
+- `apps/admin/src/components/shell.tsx` owns navigation. List pages use `Filters` or compose `Find`, `Pick` and `Range` from `ui.tsx` inside `.filterbar`. Keep frequent filters visible and show an active count for collapsed filters. Shared styling and reduced-motion rules live in `apps/admin/src/app/globals.css`.

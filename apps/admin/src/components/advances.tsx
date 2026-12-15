@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { api } from '@/lib/client';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
-import { A, Badge, date, Dialog, Head, State, Table, useData } from './ui';
+import { A, Act, Badge, date, Dialog, Head, State, Table, useData } from './ui';
 
 const METHOD: Record<string, string> = { BKASH: 'bKash', NAGAD: 'Nagad', BANK: 'Bank', CASH: 'Cash' };
 const methods = MONEY_METHODS.map((m) => <option key={m} value={m}>{METHOD[m]}</option>);
@@ -27,7 +27,7 @@ function AdvanceTable({ rows, onDone, showOrder, empty }: { rows: AdvanceDTO[]; 
     {showOrder && <td><A href={`/orders/${a.orderId}`}>{a.orderNumber}</A></td>}
     <td className="whitespace-nowrap">{date(a.createdAt)}<span className="block text-xs">{a.createdBy ?? '—'}</span></td><td>{METHOD[a.method] ?? a.method}</td><td className="break-all">{a.transactionId}</td><td className="font-semibold whitespace-nowrap text-ink tabular-nums">{formatBDT(a.amount)}</td>
     <td><Badge value={a.status} />{a.status === 'VERIFIED' && <span className="block text-xs">{a.verifiedBy} · {date(a.verifiedAt)}</span>}{a.status === 'REJECTED' && <span className="block max-w-[28ch] text-xs">{a.rejectedBy} · {date(a.rejectedAt)}: {a.rejectReason}</span>}
-      {decide && <span className="mt-1 block whitespace-nowrap text-xs">{a.status === 'PENDING' && <button type="button" className="mr-4 underline" aria-label={`Verify Advance ${a.transactionId}`} onClick={() => void verify(a)}>Verify</button>}{a.status !== 'REJECTED' && <button type="button" className="underline" aria-label={`Reject Advance ${a.transactionId}`} onClick={() => setRejecting(a)}>Reject</button>}</span>}</td></tr>)}</Table>
+      {decide && a.status !== 'REJECTED' && <span className="acts mt-1">{a.status === 'PENDING' && <Act aria-label={`Verify Advance ${a.transactionId}`} onClick={() => void verify(a)}>Verify</Act>}<Act danger aria-label={`Reject Advance ${a.transactionId}`} onClick={() => setRejecting(a)}>Reject</Act></span>}</td></tr>)}</Table>
   <RejectAdvance advance={rejecting} onClose={() => setRejecting(null)} onDone={onDone} /></>;
 }
 

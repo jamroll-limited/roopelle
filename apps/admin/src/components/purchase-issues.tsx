@@ -3,6 +3,7 @@ import type { Paginated, PurchaseIssueInput } from '@roopelle/shared';
 import { PERMISSIONS as P } from '@roopelle/shared/enums';
 import { formatBDT } from '@roopelle/shared/money';
 import { Download, Plus } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api, RequestError } from '@/lib/client';
@@ -10,7 +11,7 @@ import { Field, Form } from './form';
 import { VariantPicker, writeIssueDraft } from './purchases';
 import { useAdmin } from './shell';
 import { download } from './supplier-payments';
-import { A, date, day, Dialog, Head, Pager, State, SyncInput, Table, useData, useListState } from './ui';
+import { A, date, day, Dialog, Head, Pager, Pick, State, SyncInput, Table, useData, useListState } from './ui';
 
 interface Issue extends PurchaseIssueInput {
   id: string; createdAt: string; createdByName: string | null; supplierName: string;
@@ -67,20 +68,20 @@ export function PurchaseIssues() {
   ] : [];
   return <>
     <Head title="Purchase issues">
-      <A href="/purchases">All purchases</A>
+      <Link className="btn btn-outline btn-sm" href="/purchases">All purchases</Link>
       {can(P.REPORT_VIEW) && <button type="button" className="btn btn-outline btn-sm" disabled={exporting} onClick={downloadIssues}><Download size={16} aria-hidden />Export CSV</button>}
       {manage && <button type="button" className="btn btn-sm" disabled={!options.data} onClick={() => setRecording(true)}><Plus size={16} aria-hidden />Record issue</button>}
     </Head>
     <p className="mb-4">Compare supplier offers with what you bought. Starting a purchase opens a draft. Saving it closes the offer, even if you buy fewer units.</p>
-    <State {...options}>{options.data && <form role="search" className="panel mb-4 flex flex-wrap items-end gap-3" onSubmit={(e) => {
+    <State {...options}>{options.data && <form role="search" className="filterbar" onSubmit={(e) => {
       e.preventDefault(); const f = new FormData(e.currentTarget);
       s.set(Object.fromEntries(filters.map((k) => [k, String(f.get(k) ?? '')])));
     }}>
-      <label className="w-40"><span className="label">Recorded from</span><SyncInput className="field" type="date" name="from" value={s.get('from')} /></label>
-      <label className="w-40"><span className="label">To</span><SyncInput className="field" type="date" name="to" value={s.get('to')} /></label>
-      {choices.map(([key, title, rows]) => <label className="w-44 grow" key={key}><span className="label">{title}</span>
-        <select className="field" key={s.get(key)} defaultValue={s.get(key)} name={key}><option value="">All</option>{rows.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
-      </label>)}
+      <Pick id="pi-from" label="Recorded from" on={!!s.get('from')}><SyncInput id="pi-from" type="date" name="from" value={s.get('from')} /></Pick>
+      <Pick id="pi-to" label="To" on={!!s.get('to')}><SyncInput id="pi-to" type="date" name="to" value={s.get('to')} /></Pick>
+      {choices.map(([key, title, rows]) => <Pick id={`pi-${key}`} label={title} on={!!s.get(key)} key={key}>
+        <select id={`pi-${key}`} key={s.get(key)} defaultValue={s.get(key)} name={key}><option value="">All</option>{rows.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+      </Pick>)}
       <button className="btn">Apply</button>
       {filters.some((key) => s.get(key)) && <button type="button" className="btn btn-outline" onClick={() => s.set(Object.fromEntries(filters.map((k) => [k, ''])))}>Clear</button>}
     </form>}</State>

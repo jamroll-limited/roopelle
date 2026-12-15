@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/client';
 import { code128 } from '@/lib/code128';
 import { Logo } from './logo';
-import { A, date, day, Head, State, Table, useData, useListState } from './ui';
+import { A, date, day, Empty, Head, Pick, State, Table, useData, useListState } from './ui';
 
 interface Partner { id: string; name: string; kind: string }
 interface ListOrder { id: string; orderNumber: string; invoiceNumber: number | null; customerName: string; phone: string; itemCount: number; paymentMethod: string; cashToCollect: string; partner: Partner | null }
@@ -38,8 +38,8 @@ export function PackingList() {
   const box = (ids: string[], name: string) => <input type="checkbox" className="check" aria-label={name} checked={ids.length > 0 && ids.every((i) => sel.includes(i))} onChange={(e) => choose(ids, e.target.checked)} />;
   return <>
     <Head title="Packing list"><button type="button" className="btn btn-sm" disabled={!sel.length || sel.length > MAX} onClick={() => window.open(`/packing/print?ids=${sel.join(',')}`, '_blank')}><Printer size={16} aria-hidden />Print {sel.length} selected</button></Head>
-    <form className="panel mb-4 flex flex-wrap items-end gap-3" onSubmit={(e) => e.preventDefault()}>
-      <div><label className="label" htmlFor="pack-date">Delivery date</label><input id="pack-date" type="date" className="field" value={when} onChange={(e) => s.set({ date: e.target.value })} /></div>
+    <form className="filterbar" onSubmit={(e) => e.preventDefault()}>
+      <Pick id="pack-date" label="Delivery date" on={!!s.get('date')}><input id="pack-date" type="date" value={when} onChange={(e) => s.set({ date: e.target.value })} /></Pick>
       {when && <button type="button" className="btn btn-outline btn-sm" onClick={() => s.set({ date: '' })}>Show all dates</button>}
       <p className="ml-auto" role="status">{d ? `${plural(d.total, 'Confirmed order')}` : ''}</p>
     </form>
@@ -59,7 +59,7 @@ export function PackingList() {
           </div>;
         })}
       </section>;
-    }) : <p className="panel py-10 text-center">{when ? 'No Confirmed orders to pack for this Delivery date.' : 'No Confirmed orders to pack.'}</p>)}</State>
+    }) : <Empty>{when ? 'No Confirmed orders to pack for this Delivery date.' : 'No Confirmed orders to pack.'}</Empty>)}</State>
   </>;
 }
 
