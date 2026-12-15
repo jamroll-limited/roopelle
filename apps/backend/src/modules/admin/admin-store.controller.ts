@@ -16,6 +16,7 @@ import { orderInclude, OrdersService, orderNumber } from '../orders/orders.servi
 import { rates } from '../customers/customers.controller.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { DashboardService } from '../dashboard/dashboard.service.js';
+import { CATEGORIES_KEY, expenseCategoriesSchema } from '../expenses/expenses.service.js';
 import { dup, pageQuery, type PageQuery } from './admin-catalog.controller.js';
 import { cleanHtml } from './products.service.js';
 
@@ -206,6 +207,11 @@ export class AdminStoreController {
   @RequirePermission(P.SETTINGS_EDIT) @Get('settings') settings() { return this.db.setting.findMany(); }
   @RequirePermission(P.SETTINGS_EDIT) @Put('settings/:key') async saveSetting(@Param('key') key: string, @ZBody(settingSchema) b: { value: Prisma.InputJsonValue }, @Req() req: AppRequest) {
     if (!/^[a-z]+(\.[a-zA-Z]+)+$/.test(key)) throw new BadRequestException('Invalid setting key');
+    if (key === CATEGORIES_KEY) {
+      const categories = expenseCategoriesSchema.safeParse(b.value);
+      if (!categories.success) throw new BadRequestException({ message: 'Validation failed', errors: [{ path: key, message: categories.error.issues[0].message }] });
+      b.value = categories.data;
+    }
     if (key.startsWith('customers.')) this.customers.checkThreshold(key, b.value);
     if (key.startsWith('dashboard.')) DashboardService.checkThreshold(key, b.value);
     if (key.startsWith('sms.template.')) { const bad = checkOrderSmsTemplate(key, b.value); if (bad) throw new BadRequestException({ message: 'Validation failed', errors: [{ path: key, message: bad }] }); }

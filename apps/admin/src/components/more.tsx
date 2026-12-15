@@ -2,8 +2,11 @@
 import { CUSTOMER_TAG_DEFAULTS, DASHBOARD_ALERT_DEFAULTS, HOMEPAGE_SECTION_TYPES, PERMISSIONS as P, PRODUCT_COLLECTION_SOURCES } from '@roopelle/shared/enums';
 import { ORDER_SMS_DEFAULTS, ORDER_SMS_EVENTS, ORDER_SMS_PLACEHOLDERS, orderSmsKey, type EmployeeDTO, type OrderSmsEvent, type Paginated } from '@roopelle/shared';
 import Image from 'next/image';
+import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/lib/client';
+import { ChoiceChips } from './choice-chips';
+import { PathaoSetup } from './pathao-setup';
 import { Field, Form } from './form';
 import { ListPicker, ProductPicker } from './picker';
 import { useAdmin } from './shell';
@@ -37,26 +40,93 @@ export function Homepage() {
 /* ---------- settings, staff, audit ---------- */
 const SETTINGS: [string, string][] = [['store.name', 'Store name'], ['store.announcement', 'Announcement bar'], ['store.phone', 'Phone'], ['store.email', 'Email'], ['store.address', 'Address'], ['store.company', 'Parent company'], ['store.licence', 'Trade licence number'], ['store.returnWindow', 'Returns line on product pages']];
 const RETURN_RULES = 'store.returnRules';
-const ADJUSTMENT_REASONS = 'adjustment.reasons';
-const EXPENSE_CATEGORIES = 'expense.categories';
-const DROP_OUTCOMES = 'drop.callOutcomes';
+const CHOICES = [
+  { name: 'expense.categories', label: 'Expense categories', maxLength: 60, limit: 30, required: true, hint: 'Keep at least one category. Saved expenses keep their original category.' },
+  { name: 'adjustment.reasons', label: 'Stock adjustment reasons', maxLength: 80, hint: 'Shown when staff adjust stock.' },
+  { name: 'order.rejectReasons', label: 'Order reject reasons', maxLength: 120, hint: 'For rejecting a pending order.' },
+  { name: 'order.cancelReasons', label: 'Order cancel reasons', maxLength: 120, hint: 'For cancelling a confirmed or packed order.' },
+  { name: 'returns.reasons', label: 'Return reasons', maxLength: 80, hint: 'Shown when staff receive a return.' },
+  { name: 'drop.callOutcomes', label: 'Drop call outcomes', maxLength: 80, hint: 'Recorded calls keep their original outcome.' },
+];
 const SMS_PRICE = 'sms.pricePerPart';
 const LATE_RETURNS = 'returns.late';
-const REJECT_REASONS = 'order.rejectReasons';
-const RETURN_REASONS = 'returns.reasons';
 const ORDER_SMS_LABELS: Record<OrderSmsEvent, string> = { placed: 'Order placed', rejected: 'Order rejected', confirmed: 'Order confirmed', handedOver: 'Order handed over', delivered: 'Order delivered' };
-const CANCEL_REASONS = 'order.cancelReasons';
 const TAG_RULES: [keyof typeof CUSTOMER_TAG_DEFAULTS, string, string][] = [['regularMin', 'Regular: delivered orders needed', 'Customers with this many delivered orders are tagged Regular.'], ['loyalMin', 'Loyal: delivered orders needed', 'Loyal also needs the success rate below.'], ['loyalRate', 'Loyal: success rate, percent', 'Delivered out of delivered plus returned.'], ['riskyRate', 'Risky: success rate below, percent', 'Below this rate a customer is tagged Risky, and Risky wins over Loyal.'], ['riskyMinOrders', 'Risky: delivered plus returned orders needed', 'Fewer finished orders than this never make a customer Risky.']];
 const ALERT_RULES: [keyof typeof DASHBOARD_ALERT_DEFAULTS, string, string][] = [['pendingHours', 'Pending orders: older than, hours', 'Pending orders waiting longer than this are listed on the dashboard.'], ['cashDays', 'Cash held: more than, days', 'A Delivery partner whose oldest unpaid delivery is older than this is listed.'], ['pathaoDays', 'Pathao unpaid: more than, days', 'Delivered Pathao parcels with no payout after this many days are listed.'], ['expiryDays', 'Batches expiring within, days', 'Batches with stock left that expire within this many days, or already have, are listed.'], ['belowCostDays', 'Sold below cost: look back, days', 'Order lines placed in this many days and priced under their Batch cost are listed.']];
+function ReturnRules({ initial }: { initial: string }) {
+  const [rules, setRules] = useState(() => initial.split(/\r?\n/).filter((s) => s.trim()));
+  return <fieldset className="min-w-0 space-y-2">
+    <legend className="label">Return rules on product pages</legend>
+    <input type="hidden" name={RETURN_RULES} value={rules.map((s) => s.trim()).filter(Boolean).join('\n')} />
+    {rules.map((rule, i) => <div key={i} className="flex items-start gap-2">
+      <textarea rows={2} aria-label={`Return rule ${i + 1}`} className="field min-w-0" value={rule}
+        onChange={(e) => setRules(rules.with(i, e.target.value.replace(/[\r\n]+/g, ' ')))} />
+      <button className="icon-btn" type="button" aria-label={`Remove return rule ${i + 1}`} onClick={() => setRules(rules.filter((_, index) => i !== index))}><X size={16} aria-hidden /></button>
+    </div>)}
+    <button className="btn btn-outline btn-sm" type="button" onClick={() => setRules([...rules, ''])}><Plus size={16} aria-hidden />Add rule</button>
+  </fieldset>;
+}
+
+function SmsTemplate({ event, saved }: { event: OrderSmsEvent; saved: unknown }) {
+  const name = orderSmsKey(event);
+  const [error, setError] = useState('');
+  return <div>
+    <Field name={name} label={ORDER_SMS_LABELS[event]} as="textarea" optional maxLength={480} onChange={() => setError('')}
+      defaultValue={typeof saved === 'string' && saved.trim() ? saved : ORDER_SMS_DEFAULTS[event]} />
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm">Insert:
+      {ORDER_SMS_PLACEHOLDERS[event].map((key) => <button key={key} className="btn btn-soft btn-sm" type="button" onClick={(e) => {
+        const area = e.currentTarget.form?.elements.namedItem(name);
+        if (!(area instanceof HTMLTextAreaElement)) return;
+        const token = `{${key}}`;
+        area.focus();
+        if (area.value.length + token.length - (area.selectionEnd - area.selectionStart) > area.maxLength) {
+          setError('Not enough room. Messages can have up to 480 characters.'); return;
+        }
+        area.setRangeText(token, area.selectionStart, area.selectionEnd, 'end');
+        setError('');
+      }}>{`{${key}}`}</button>)}
+    </div>
+    {error && <p role="alert" className="mt-1 text-sm text-brand-dark">{error}</p>}
+  </div>;
+}
+
 export function Settings() {
   const r = useData<{ key: string; value: unknown }[]>('/admin/settings'); const { notify } = useAdmin(); const val = (k: string) => r.data?.find((s) => s.key === k)?.value; const social = (val('store.social') ?? {}) as Record<string, string>;
-  const lines = (k: string) => { const x = val(k); return Array.isArray(x) ? x.join('\n') : ''; }; const reasonLines = lines(ADJUSTMENT_REASONS); const rejectLines = lines(REJECT_REASONS); const returnLines = lines(RETURN_REASONS); const outcomeLines = lines(DROP_OUTCOMES); const cancelLines = lines(CANCEL_REASONS); const expenseLines = lines(EXPENSE_CATEGORIES);
-  return <><Head title="Store settings" /><State {...r}><Form className="grid max-w-5xl gap-5 [&>.btn]:justify-self-start" submit="Save settings" onSubmit={async (v) => { for (const [k] of TAG_RULES) await api(`/admin/settings/customers.${k}`, 'PUT', { value: Number(v[`customers.${k}`]) }); for (const [k] of ALERT_RULES) await api(`/admin/settings/dashboard.${k}`, 'PUT', { value: Number(v[`dashboard.${k}`]) }); for (const k of [...SETTINGS.map(([x]) => x), RETURN_RULES]) await api(`/admin/settings/${k}`, 'PUT', { value: v[k] ?? '' }); for (const k of [ADJUSTMENT_REASONS, REJECT_REASONS, RETURN_REASONS, DROP_OUTCOMES, CANCEL_REASONS, EXPENSE_CATEGORIES]) await api(`/admin/settings/${k}`, 'PUT', { value: (v[k] ?? '').split('\n').map((x) => x.trim()).filter(Boolean) }); for (const e of ORDER_SMS_EVENTS) await api(`/admin/settings/${orderSmsKey(e)}`, 'PUT', { value: (v[orderSmsKey(e)] ?? '').trim() || ORDER_SMS_DEFAULTS[e] }); await api(`/admin/settings/${SMS_PRICE}`, 'PUT', { value: (v[SMS_PRICE] ?? '').trim() || '0' }); await api('/admin/settings/store.social', 'PUT', { value: { ...Object.fromEntries(Object.entries(social).filter(([n]) => !['Facebook', 'Instagram', 'X', 'LinkedIn', 'YouTube'].includes(n))), ...Object.fromEntries(['Facebook', 'Instagram', 'X', 'LinkedIn', 'YouTube'].filter((n) => v[`s.${n}`]).map((n) => [n, v[`s.${n}`]])) } }); await api(`/admin/settings/${LATE_RETURNS}`, 'PUT', { value: v[LATE_RETURNS] === 'on' }); notify('Settings saved'); await r.reload(); }}>
-    <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Store details</h2>{SETTINGS.map(([k, l]) => <Field key={k} name={k} label={l} optional={k !== 'store.name'} defaultValue={String(val(k) ?? '')} />)}</section>
-    <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Returns, stock and orders</h2><Field name={RETURN_RULES} label="Return rules on product pages, one per line" as="textarea" optional defaultValue={String(val(RETURN_RULES) ?? '')} /><label className="flex min-h-10 items-start gap-2"><input type="checkbox" className="check mt-1" name={LATE_RETURNS} defaultChecked={val(LATE_RETURNS) === true} /><span><b className="text-ink">Late returns</b><span className="block text-sm">Let Store receive a Return for an order that is already Delivered, with the same fit / Unfit check. Off: only returned and partly delivered orders take a Return.</span></span></label><Field name={ADJUSTMENT_REASONS} label="Stock adjustment reasons, one per line" as="textarea" optional hint="Store picks one of these when adjusting stock." defaultValue={reasonLines} /><Field name={REJECT_REASONS} label="Order reject reasons, one per line" as="textarea" optional hint="Staff pick one of these when rejecting a Pending order." defaultValue={rejectLines} /><Field name={RETURN_REASONS} label="Return reasons, one per line" as="textarea" optional hint="Staff pick one of these when receiving a Return." defaultValue={returnLines} /><Field name={DROP_OUTCOMES} label="Drop call outcomes, one per line" as="textarea" optional hint="Callers pick one of these after calling a Drop customer. Calls already recorded keep the outcome they had." defaultValue={outcomeLines} /><Field name={CANCEL_REASONS} label="Order cancel reasons, one per line" as="textarea" optional hint="Staff pick one of these when cancelling a Confirmed or Packed order." defaultValue={cancelLines} /><Field name={EXPENSE_CATEGORIES} label="Expense categories, one per line" as="textarea" optional hint="Accounts picks one of these for an expense. Expenses already saved keep their category." defaultValue={expenseLines} /></section>
+  return <><Head title="Store settings" /><PathaoSetup /><State {...r}><Form className="grid max-w-5xl gap-5 [&>.btn]:justify-self-start" submit="Save settings" onSubmit={async (v, form) => {
+    for (const [k] of TAG_RULES) await api(`/admin/settings/customers.${k}`, 'PUT', { value: Number(v[`customers.${k}`]) });
+    for (const [k] of ALERT_RULES) await api(`/admin/settings/dashboard.${k}`, 'PUT', { value: Number(v[`dashboard.${k}`]) });
+    for (const k of [...SETTINGS.map(([x]) => x), RETURN_RULES]) await api(`/admin/settings/${k}`, 'PUT', { value: v[k] ?? '' });
+    for (const { name } of CHOICES) await api(`/admin/settings/${name}`, 'PUT', { value: (v[name] ?? '').split('\n').map((x) => x.trim()).filter(Boolean) });
+    for (const e of ORDER_SMS_EVENTS) {
+      const key = orderSmsKey(e);
+      const value = v[key]?.trim() || ORDER_SMS_DEFAULTS[e];
+      await api(`/admin/settings/${key}`, 'PUT', { value });
+      const area = form.elements.namedItem(key);
+      if (area instanceof HTMLTextAreaElement) area.value = value;
+    }
+    await api(`/admin/settings/${SMS_PRICE}`, 'PUT', { value: (v[SMS_PRICE] ?? '').trim() || '0' });
+    await api('/admin/settings/store.social', 'PUT', { value: { ...Object.fromEntries(Object.entries(social).filter(([n]) => !['Facebook', 'Instagram', 'X', 'LinkedIn', 'YouTube'].includes(n))), ...Object.fromEntries(['Facebook', 'Instagram', 'X', 'LinkedIn', 'YouTube'].filter((n) => v[`s.${n}`]).map((n) => [n, v[`s.${n}`]])) } });
+    await api(`/admin/settings/${LATE_RETURNS}`, 'PUT', { value: v[LATE_RETURNS] === 'on' });
+    notify('Settings saved'); await r.reload();
+  }}>
+    <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Store details</h2>{SETTINGS.map(([k, l]) => <Field key={k} name={k} label={l} type={k === 'store.phone' ? 'tel' : k === 'store.email' ? 'email' : 'text'} optional={k !== 'store.name'} defaultValue={String(val(k) ?? '')} />)}</section>
+    <section className="panel grid gap-5 lg:grid-cols-2">
+      <div className="lg:col-span-2"><h2 className="sec-h mb-1">Categories, reasons and outcomes</h2><p>Type a choice and select Create or press Enter. Remove a choice with its ×, then save settings.</p></div>
+      {CHOICES.map((choice) => {
+        const items = val(choice.name);
+        return <ChoiceChips key={choice.name} {...choice} initial={Array.isArray(items) ? items.filter((x): x is string => typeof x === 'string' && !!x.trim()) : []} />;
+      })}
+    </section>
+    <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Returns</h2>
+      <ReturnRules initial={String(val(RETURN_RULES) ?? '')} />
+      <label className="flex min-h-10 items-start gap-2"><input type="checkbox" className="check mt-1" name={LATE_RETURNS} defaultChecked={val(LATE_RETURNS) === true} /><span><b className="text-ink">Late returns</b><span className="block text-sm">Let Store receive a Return for an order that is already Delivered, with the same fit / Unfit check. Off: only returned and partly delivered orders take a Return.</span></span></label>
+    </section>
     <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Customer tags</h2><p className="lg:col-span-2">Changing these retags every customer when you save.</p>{TAG_RULES.map(([k, l, h]) => <Field key={k} name={`customers.${k}`} label={l} hint={h} type="number" inputMode="numeric" min={k.endsWith('Rate') ? 0 : 1} max={k.endsWith('Rate') ? 100 : 100000} step={1} defaultValue={String(val(`customers.${k}`) ?? CUSTOMER_TAG_DEFAULTS[k])} />)}</section>
     <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Dashboard alerts</h2><p className="lg:col-span-2">Whole numbers from 1 to 1000. The dashboard figures refresh as soon as you save.</p>{ALERT_RULES.map(([k, l, h]) => <Field key={k} name={`dashboard.${k}`} label={l} hint={h} type="number" inputMode="numeric" min={1} max={1000} step={1} defaultValue={String(val(`dashboard.${k}`) ?? DASHBOARD_ALERT_DEFAULTS[k])} />)}</section>
-    <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Order SMS</h2><p className="lg:col-span-2">Sent to the Customer after the order change is saved. A message can only use the placeholders listed under it; a blank message goes back to the default.</p>{ORDER_SMS_EVENTS.map((e) => { const saved = val(orderSmsKey(e)); return <Field key={e} name={orderSmsKey(e)} label={ORDER_SMS_LABELS[e]} as="textarea" maxLength={480} hint={`Placeholders: ${ORDER_SMS_PLACEHOLDERS[e].map((p) => `{${p}}`).join(' ')}`} defaultValue={typeof saved === 'string' && saved.trim() ? saved : ORDER_SMS_DEFAULTS[e]} />; })}</section>
+    <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Order SMS</h2>
+      <p className="lg:col-span-2">Select a placeholder to insert it at the cursor. Leave a message blank to restore the default.</p>
+      {ORDER_SMS_EVENTS.map((event) => <SmsTemplate key={event} event={event} saved={val(orderSmsKey(event))} />)}
+    </section>
     <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">SMS campaigns</h2><Field name={SMS_PRICE} label="Price per SMS part, BDT" hint="The gateway charge for one part. Campaign cost estimates multiply it by the parts and the Customers." inputMode="decimal" pattern="\d{1,10}(\.\d{1,2})?" placeholder="0.35" optional defaultValue={String(val(SMS_PRICE) ?? '')} /></section>
     <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Social links</h2>{['Facebook', 'Instagram', 'X', 'LinkedIn', 'YouTube'].map((n) => <Field key={n} name={`s.${n}`} label={`${n} link`} type="url" pattern="https://.*" placeholder="https://" optional defaultValue={social[n] ?? ''} />)}</section>
   </Form></State></>;

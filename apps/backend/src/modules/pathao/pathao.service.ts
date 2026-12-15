@@ -10,13 +10,29 @@ import { OrderSmsService } from '../orders/order-sms.service.js';
 import { OrdersService, orderNumber } from '../orders/orders.service.js';
 import { cashToCollect } from '../orders/packing.service.js';
 import { missingPathaoConfig, PathaoError, trackingUrl, type PathaoAdapter } from './adapter.js';
-import { PATHAO_ADAPTER } from './pathao.providers.js';
+import { PATHAO_ADAPTER, pathaoCredentials } from './pathao.providers.js';
 import { PathaoPayoutService } from './pathao-payout.service.js';
 
 const LOCATIONS_JOB = 'pathao-locations';
 const SYNC_KEY = 'pathao.locations.sync';
 /** A booking that has been STARTED this long without an answer was cut off (crash or restart): staff may clear it. */
 const STUCK_MS = 300_000;
+
+function httpOrigin(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.origin : '';
+  } catch { return ''; }
+}
+
+function pathaoMode() {
+  if (config.PATHAO_DRIVER === 'fake') return 'fake';
+  switch (httpOrigin(config.PATHAO_BASE_URL ?? '')) {
+    case 'https://api-hermes.pathao.com': return 'production';
+    case 'https://courier-api-sandbox.pathao.com': return 'sandbox';
+    default: return 'custom';
+  }
+}
 
 export type BookResult = { orderId: string; orderNumber: string | null } & ({ ok: true; consignmentId: string; trackingUrl: string } | { ok: false; reason: string });
 export interface SyncStatus { state: 'idle' | 'running' | 'done' | 'failed'; startedAt?: string; finishedAt?: string; cities?: number; zones?: number; areas?: number; failedZones?: number; error?: string }
@@ -69,6 +85,26 @@ export class PathaoService implements OnModuleInit {
     this.queue.process(LOCATIONS_JOB, () => this.syncLocations());
   }
 
+  setup() {
+    const origin = httpOrigin(config.PUBLIC_API_URL);
+    return {
+      mode: pathaoMode(), missingConfig: missingPathaoConfig(pathaoCredentials()), storeId: config.PATHAO_STORE_ID ?? null,
+      webhookConfigured: !!config.PATHAO_WEBHOOK_SECRET, webhookUrl: origin ? `${origin}/api/v1/webhooks/pathao` : '',
+    };
+  }
+
+  async checkStore() {
+    if (config.PATHAO_DRIVER === 'fake') throw new BadRequestException('Set PATHAO_DRIVER to http to check the merchant account.');
+    const missing = missingPathaoConfig(pathaoCredentials());
+    if (missing.length) throw new BadRequestException(`Pathao is not configured: set ${missing.join(', ')}`);
+    const store = await this.adapter.configuredStore().catch(() => {
+      throw new BadRequestException('Could not read Pathao stores. Check the API URL and merchant credentials, then try again.');
+    });
+    if (!store) throw new BadRequestException('PATHAO_STORE_ID does not match a store in this merchant account. Check the ID in the Pathao panel.');
+    if (!store.active) throw new BadRequestException('The configured store is inactive. Activate it in Pathao or set PATHAO_STORE_ID to an active store.');
+    return { storeName: store.name };
+  }
+
   /* ---------- Booking ---------- */
 
   /** The ids of the stations in `stations` whose Delivery partner is a courier with code PATHAO. */
@@ -96,7 +132,7 @@ export class PathaoService implements OnModuleInit {
     const open = await this.db.consignment.findMany({ where: { OR: [{ needsStaffCheck: true }, { state: 'BOOKED', order: { status: 'HANDED_OVER' } }] }, include: { order: { select: { number: true, status: true } } }, orderBy: { updatedAt: 'desc' }, take: 200 });
     return {
       driver: config.PATHAO_DRIVER,
-      missingConfig: config.PATHAO_DRIVER === 'http' ? missingPathaoConfig({ baseUrl: config.PATHAO_BASE_URL, clientId: config.PATHAO_CLIENT_ID, clientSecret: config.PATHAO_CLIENT_SECRET, username: config.PATHAO_USERNAME, password: config.PATHAO_PASSWORD, storeId: config.PATHAO_STORE_ID }) : [],
+      missingConfig: config.PATHAO_DRIVER === 'http' ? missingPathaoConfig(pathaoCredentials()) : [],
       ready,
       open: open.map((c) => ({ orderId: c.orderId, orderNumber: orderNumber(c.order.number), orderStatus: c.order.status, ...this.consignmentView(c) })),
     };

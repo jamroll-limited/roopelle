@@ -1,6 +1,8 @@
 'use client';
+import { PERMISSIONS as P } from '@roopelle/shared/enums';
 import { formatBDT } from '@roopelle/shared/money';
 import { RefreshCw, Send } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
 import { Form, Field } from './form';
@@ -27,10 +29,11 @@ function Track({ c }: { c: View }) {
 }
 
 export function PathaoQueue() {
-  const r = useData<Queue>('/admin/pathao'); const d = r.data; const { notify, reloadOverview } = useAdmin(); const { reload } = r;
+  const r = useData<Queue>('/admin/pathao'); const d = r.data; const { can, notify, reloadOverview } = useAdmin(); const { reload } = r;
   const [sel, setSel] = useState<string[]>([]); const [busy, setBusy] = useState<'book' | 'resync' | null>(null);
   const [booked, setBooked] = useState<Booked[]>([]); const [synced, setSynced] = useState<Synced | null>(null); const [clear, setClear] = useState<Open | null>(null);
   useEffect(() => { if (d) setSel((x) => x.filter((id) => d.ready.some((o) => o.id === id && bookable(o)))); }, [d]); // never act on rows that are no longer listed
+  const unavailable = !d || d.missingConfig.length > 0;
   const pickable = d?.ready.filter(bookable) ?? [];
   const send = async () => {
     setBusy('book'); setSynced(null);
@@ -47,12 +50,13 @@ export function PathaoQueue() {
   };
   return <>
     <Head title="Pathao">
-      <button type="button" className="btn btn-outline btn-sm" disabled={busy !== null} onClick={resync}><RefreshCw size={16} aria-hidden />{busy === 'resync' ? 'Checking Pathao…' : 'Resync with Pathao'}</button>
-      <button type="button" className="btn btn-sm" disabled={!sel.length || sel.length > MAX || busy !== null} onClick={send}><Send size={16} aria-hidden />{busy === 'book' ? 'Sending…' : `Send ${sel.length} to Pathao`}</button>
+      {can(P.SETTINGS_EDIT) && <Link href="/settings#pathao" className="btn btn-outline btn-sm">Pathao setup</Link>}
+      <button type="button" className="btn btn-outline btn-sm" disabled={unavailable || busy !== null} onClick={resync}><RefreshCw size={16} aria-hidden />{busy === 'resync' ? 'Checking Pathao…' : 'Resync with Pathao'}</button>
+      <button type="button" className="btn btn-sm" disabled={unavailable || !sel.length || sel.length > MAX || busy !== null} onClick={send}><Send size={16} aria-hidden />{busy === 'book' ? 'Sending…' : `Send ${sel.length} to Pathao`}</button>
     </Head>
     <State {...r}>{d && <>
       {d.driver === 'fake' && <Notice tone="warn"><b>Test mode.</b> Pathao is not connected: bookings are made on a built-in fake courier and nothing reaches Pathao.</Notice>}
-      {d.missingConfig.length > 0 && <Notice tone="warn"><b>Pathao is not set up.</b> Sending is switched off until the server has: {d.missingConfig.join(', ')}.</Notice>}
+      {d.missingConfig.length > 0 && <Notice tone="warn"><b>Pathao is not set up.</b> Sending and resync are off until the server has: <span className="[overflow-wrap:anywhere]">{d.missingConfig.join(', ')}.</span></Notice>}
       {sel.length > MAX && <Notice tone="warn">Select at most {MAX} orders for one run; {plural(sel.length - MAX, 'order')} too many.</Notice>}
       {booked.length > 0 && <div className="panel mb-4" role="status"><div className="mb-2 flex items-center justify-between gap-3"><h2 className="text-lg">Result of the last send</h2><Act onClick={() => setBooked([])}>Dismiss</Act></div>
         <ul className="grid gap-1">{booked.map((b) => <li key={b.orderId}><b className="text-ink">{b.orderNumber ?? 'Order'}</b>: {b.ok ? <span className="text-ok">sent to Pathao, consignment {b.consignmentId}</span> : <span className="text-brand-dark">not sent. {b.reason}</span>}</li>)}</ul></div>}

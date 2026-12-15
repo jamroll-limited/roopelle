@@ -30,7 +30,10 @@ export function DeliveryPartners() {
       {!cur && <Field name="kind" label="Type" as="select" value={kind} onChange={(e) => setKind(e.target.value as PartnerKind)}><option value="IN_HOUSE">In-house Delivery man</option><option value="COURIER">Courier</option></Field>}
       {!cur && kind === 'IN_HOUSE' && <Field name="employeeId" label="Employee" as="select" defaultValue="" hint={employees.data?.length === 0 ? 'No active Employee with the Delivery man Role is free. Create the Employee under Employees first.' : 'Only active Employees with the Delivery man Role who are not a Delivery partner yet.'}><option value="" disabled>Choose an Employee</option>{employees.data?.map((e) => <option key={e.id} value={e.id}>{e.name}, {e.email}</option>)}</Field>}
       <Field name="name" label="Name" defaultValue={cur?.name} /><Field name="phone" label="Phone" type="tel" optional defaultValue={cur?.phone ?? ''} />
-      {(cur ? cur.kind === 'COURIER' : kind === 'COURIER') && <Field name="courierCode" label="Courier code" optional defaultValue={cur?.courierCode ?? ''} hint="For example PATHAO. Letters, numbers, _ and - only." />}
+      {(cur ? cur.kind === 'COURIER' : kind === 'COURIER') && <>
+        <Field name="courierCode" label="Courier code" list="courier-codes" maxLength={30} optional defaultValue={cur?.courierCode ?? ''} hint="Choose PATHAO for Pathao booking, or enter another code using letters, numbers, _ or -." />
+        <datalist id="courier-codes"><option value="PATHAO">Pathao</option></datalist>
+      </>}
       <label className="flex min-h-10 items-center gap-2"><input type="checkbox" className="check" name="isActive" defaultChecked={cur?.isActive ?? true} />Can receive new deliveries. Turning this off keeps past records.</label>
     </Form></Dialog></>;
 }

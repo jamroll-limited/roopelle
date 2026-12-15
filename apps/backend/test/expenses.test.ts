@@ -132,6 +132,10 @@ describe('Expenses in the open month', () => {
     await accounts.c.put('/admin/expenses/categories').send({ categories: [] }).expect(400);
     await accounts.c.put('/admin/expenses/categories').send({ categories: ['Rent', 'rent'] }).expect(400);
     try {
+      await admin.put('/admin/settings/expense.categories').send({ value: [] }).expect(400);
+      await admin.put('/admin/settings/expense.categories').send({ value: ['Rent', ' rent '] }).expect(400);
+      await admin.put('/admin/settings/expense.categories').send({ value: [' Rent ', 'Paper'] }).expect(200);
+      expect((await accounts.c.get('/admin/expenses/categories').expect(200)).body).toEqual(['Rent', 'Paper']);
       expect((await accounts.c.put('/admin/expenses/categories').send({ categories: ['Rent', 'Bribes'] }).expect(200)).body).toEqual(['Rent', 'Bribes']);
       expect((await t.db.setting.findUniqueOrThrow({ where: { key: 'expense.categories' } })).value).toEqual(['Rent', 'Bribes']);
       expect(await t.db.auditLog.count({ where: { action: 'setting.update', entityId: 'expense.categories', actorId: accounts.id } })).toBe(1);

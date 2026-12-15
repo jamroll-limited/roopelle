@@ -7,7 +7,7 @@ import { RequireAnyPermission, RequirePermission, type AppRequest } from '../../
 import { csv } from '../../common/csv.js';
 import { ZBody, ZQuery } from '../../common/zod.js';
 import { imageUpload } from '../content/content.controller.js';
-import { ExpensesService, thisMonth } from './expenses.service.js';
+import { expenseCategoriesSchema, ExpensesService, thisMonth } from './expenses.service.js';
 import { NetProfitService } from './net-profit.service.js';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -19,7 +19,7 @@ const expenseSchema = z.object({
   paidBy: text(120),
   note: z.string().trim().max(500).optional().transform((v) => v || null),
 });
-const categoriesSchema = z.object({ categories: z.array(text(60)).min(1, 'Keep at least one category').max(30).refine((l) => new Set(l.map((c) => c.toLowerCase())).size === l.length, 'A category is listed twice') });
+const categoriesSchema = z.object({ categories: expenseCategoriesSchema });
 /** Unknown or malformed filter values are ignored, so an old or edited link still opens. */
 const range = { from: day.optional().catch(undefined), to: day.optional().catch(undefined) };
 const listQuery = z.object({ q: z.string().trim().max(120).optional(), category: z.string().max(80).optional(), ...range, page: z.coerce.number().int().min(1).default(1), perPage: z.coerce.number().int().min(1).max(100).default(25) });

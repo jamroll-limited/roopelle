@@ -15,6 +15,9 @@ const idQuery = z.object({ cityId: z.coerce.number().int().positive().optional()
 export class PathaoController {
   constructor(private readonly pathao: PathaoService, private readonly audit: AuditService) {}
 
+  @RequirePermission(P.SETTINGS_EDIT) @Get('setup') setup() { return this.pathao.setup(); }
+  @RequirePermission(P.SETTINGS_EDIT) @HttpCode(200) @Post('check') check() { return this.pathao.checkStore(); }
+
   /** Packed orders going to Pathao, and the Consignments staff must follow. */
   @RequirePermission(P.HANDOVER_MANAGE) @Get() queue() { return this.pathao.queueView(); }
 

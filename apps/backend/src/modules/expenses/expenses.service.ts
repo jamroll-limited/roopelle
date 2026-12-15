@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { fromMinor, toMinor } from '@roopelle/shared';
+import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
@@ -7,6 +8,7 @@ import { StorageService } from '../../infra/storage.service.js';
 import { dhakaDay, fieldError } from '../purchases/purchases.service.js';
 
 export const CATEGORIES_KEY = 'expense.categories';
+export const expenseCategoriesSchema = z.array(z.string().trim().min(1).max(60)).min(1, 'Keep at least one category').max(30).refine((l) => new Set(l.map((c) => c.toLowerCase())).size === l.length, 'A category is listed twice');
 export type ExpenseInput = { category: string; amount: string; date: string; paidBy: string; note: string | null };
 export interface ExpenseFilter { q?: string; category?: string; from?: string; to?: string }
 

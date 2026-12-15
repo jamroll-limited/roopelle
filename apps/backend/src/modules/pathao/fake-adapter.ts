@@ -27,6 +27,7 @@ export class FakePathaoAdapter implements PathaoAdapter {
   private seq = Math.floor(Date.now() / 1000) % 1000 * 1000;
 
   token() { return Promise.resolve('fake-token'); }
+  configuredStore() { return Promise.reject(new PathaoError('The fake driver has no merchant account')); }
   cities() { this.calls.push('cities'); return Promise.resolve(this.cities_); }
   zones(cityId: number) {
     this.calls.push(`zones:${cityId}`);

@@ -6,6 +6,7 @@ import { Download, Plus } from 'lucide-react';
 import Image from 'next/image';
 import { useState } from 'react';
 import { api } from '@/lib/client';
+import { ChoiceChips } from './choice-chips';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
 import { Denied, download } from './supplier-payments';
@@ -22,11 +23,10 @@ const today = () => new Date(Date.now() + 6 * 3_600_000).toISOString().slice(0, 
 const receiptUrl = (file: string) => `/api/v1/admin/expenses/image/${file}`;
 export const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-/** One category per line; the same list is edited in Store settings. */
 function CategoriesDialog({ open, onClose, categories, onSaved }: { open: boolean; onClose: () => void; categories: string[]; onSaved: () => Promise<void> }) {
   const { notify } = useAdmin();
-  return <Dialog open={open} onClose={onClose} title="Expense categories"><Form submit="Save categories" onSubmit={async (v) => { await api('/admin/expenses/categories', 'PUT', { categories: (v.categories ?? '').split('\n').map((x) => x.trim()).filter(Boolean) }); onClose(); notify('Categories saved'); await onSaved(); }}>
-    <Field name="categories" label="Categories, one per line" as="textarea" defaultValue={categories.join('\n')} hint="Staff pick one of these for a new expense. Expenses already saved keep their category." />
+  return <Dialog open={open} onClose={onClose} title="Expense categories"><Form submit="Save categories" onSubmit={async (v) => { await api('/admin/expenses/categories', 'PUT', { categories: (v.categories ?? '').split('\n').map((x) => x.trim()).filter(Boolean) }); await onSaved(); onClose(); notify('Categories saved'); }}>
+    <ChoiceChips name="categories" label="Categories" initial={categories} maxLength={60} limit={30} required hint="Type a category and select Create or press Enter. Saved expenses keep their category." />
   </Form></Dialog>;
 }
 
@@ -52,7 +52,8 @@ export function Expenses() {
   const [cur, setCur] = useState<Item | 'new' | null>(null); const [removing, setRemoving] = useState<Item | null>(null); const [cats, setCats] = useState(false);
   const r = useData<List>(allowed ? `/admin/expenses?${s.query}` : null); const c = useData<string[]>(allowed ? '/admin/expenses/categories' : null); const categories = c.data ?? [];
   if (!allowed) return <Denied title="Expenses" what="see expenses" />;
-  return <><Head title="Expenses">{manage && <button type="button" className="btn btn-outline" onClick={() => setCats(true)}>Categories</button>}<button type="button" className="btn" onClick={() => setCur('new')}><Plus size={16} aria-hidden />Add expense</button></Head>
+  return <><Head title="Expenses">{manage && <button type="button" className="btn btn-outline" disabled={!c.data || !!c.error} onClick={() => setCats(true)}>Categories</button>}<button type="button" className="btn" onClick={() => setCur('new')}><Plus size={16} aria-hidden />Add expense</button></Head>
+    {c.error && <State {...c}>{null}</State>}
     <form role="search" className="filterbar" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); s.set(Object.fromEntries(['q', 'category', 'from', 'to'].map((k) => [k, String(f.get(k) ?? '').trim()]))); }}>
       <Find id="exp-q" name="q" value={s.q} label="Search paid by or note" placeholder="Paid by or note" />
       <Pick id="exp-cat" label="Category" on={!!s.get('category')}><select id="exp-cat" name="category" key={s.get('category')} defaultValue={s.get('category')}><option value="">All</option>{categories.map((x) => <option key={x} value={x}>{x}</option>)}</select></Pick>

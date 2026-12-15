@@ -5,6 +5,7 @@ import { config } from '../src/config.js';
 import type { MemorySmsDriver } from '../src/infra/sms.service.js';
 import { HttpPathaoAdapter, missingPathaoConfig, PathaoError, PathaoTimeoutError, trackingUrl } from '../src/modules/pathao/adapter.js';
 import type { FakePathaoAdapter } from '../src/modules/pathao/fake-adapter.js';
+import { pathaoAdapterProvider } from '../src/modules/pathao/pathao.providers.js';
 import { PathaoService } from '../src/modules/pathao/pathao.service.js';
 import { address, boot, productBody, uniq } from './helpers.js';
 import type { TestClient } from './helpers.js';
@@ -16,7 +17,7 @@ const HANDSHAKE = 'f3992ecc-59da-4cbe-a049-a13da2018d51';
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
 const tomorrow = () => new Date(Date.now() + 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
 
-const variant = (async () => (await admin.post('/admin/products').send(productBody({}, { stockQuantity: 5000 })).expect(201)).body.variants[0].id as string)();
+const variantId: string = (await admin.post('/admin/products').send(productBody({}, { stockQuantity: 5000 })).expect(201)).body.variants[0].id;
 const mirpur = await t.db.policeStation.findFirstOrThrow({ where: { name: 'Mirpur Model', isActive: true, district: { name: 'Dhaka' } } });
 const savar = await t.db.policeStation.findFirstOrThrow({ where: { name: 'Savar', isActive: true, district: { name: 'Dhaka' } } });
 const pathaoPartner = await t.db.deliveryPartner.upsert({ where: { courierCode: 'PATHAO' }, create: { kind: 'COURIER', name: 'Pathao', courierCode: 'PATHAO' }, update: { isActive: true } });
@@ -31,7 +32,7 @@ beforeEach(() => { fake.failNext.length = 0; fake.failZones.clear(); });
 /** A Confirmed COD order for one unit (or `qty`) that has been printed, so it is Packed. */
 const packed = async (o: { station?: typeof mirpur; paid?: boolean; qty?: number; as?: TestClient; print?: boolean } = {}) => {
   const station = o.station ?? mirpur; const c = o.as ?? t.client();
-  await c.post('/cart/items').send({ variantId: await variant, quantity: o.qty ?? 1 }).expect(201);
+  await c.post('/cart/items').send({ variantId, quantity: o.qty ?? 1 }).expect(201);
   await c.put('/cart/shipping').send({ policeStationId: station.id }).expect(200);
   const r = await c.post('/checkout').send({ email: 'buyer@test.local', phone: '01712345678', shippingAddress: { ...address, policeStationId: station.id }, paymentMethod: 'cod', acceptTerms: true }).expect(201);
   const order = await t.db.order.findUniqueOrThrow({ where: { number: Number(r.body.orderNumber.slice(3)) } });
@@ -520,6 +521,80 @@ describe('The Pathao adapter', () => {
     return calls;
   };
   const parcel = { merchantOrderId: 'RP-1', recipientName: 'Test Buyer', recipientPhone: '01712345678', recipientAddress: 'House 1, Road 2, Mirpur, Dhaka', itemQuantity: 1, itemWeight: 0.5, amountToCollect: 1070 };
+
+  describe('Pathao store setup', () => {
+    const saved = {
+      PATHAO_DRIVER: config.PATHAO_DRIVER, PATHAO_BASE_URL: config.PATHAO_BASE_URL, PATHAO_STORE_ID: config.PATHAO_STORE_ID,
+      PATHAO_CLIENT_ID: config.PATHAO_CLIENT_ID, PATHAO_CLIENT_SECRET: config.PATHAO_CLIENT_SECRET,
+      PATHAO_USERNAME: config.PATHAO_USERNAME, PATHAO_PASSWORD: config.PATHAO_PASSWORD,
+      PATHAO_WEBHOOK_SECRET: config.PATHAO_WEBHOOK_SECRET, PUBLIC_API_URL: config.PUBLIC_API_URL,
+    };
+    beforeEach(() => {
+      Object.assign(config, {
+        PATHAO_DRIVER: 'http', PATHAO_BASE_URL: creds.baseUrl, PATHAO_STORE_ID: creds.storeId,
+        PATHAO_CLIENT_ID: creds.clientId, PATHAO_CLIENT_SECRET: creds.clientSecret,
+        PATHAO_USERNAME: creds.username, PATHAO_PASSWORD: creds.password,
+        PATHAO_WEBHOOK_SECRET: SECRET, PUBLIC_API_URL: 'https://user:pass@shop.invalid/?private=1#secret',
+      });
+      Object.assign(pathao, { adapter: pathaoAdapterProvider.useFactory() });
+    });
+    afterEach(() => { Object.assign(config, saved); Object.assign(pathao, { adapter: fake }); });
+
+    it('requires settings access, shows only local setup details and never calls Pathao for fake or missing credentials', async () => {
+      const calls = stub(() => reply(500, {}));
+      const handover = await staff([P.HANDOVER_MANAGE]); const editor = await staff([P.SETTINGS_EDIT]);
+      await handover.get('/admin/pathao/setup').expect(403);
+      await handover.post('/admin/pathao/check').expect(403);
+      const setup = async () => (await editor.get('/admin/pathao/setup').expect(200)).body;
+      expect(await setup()).toEqual({ mode: 'custom', missingConfig: [], storeId: 4242, webhookConfigured: true, webhookUrl: 'https://shop.invalid/api/v1/webhooks/pathao' });
+      config.PATHAO_BASE_URL = 'https://api-hermes.pathao.com/';
+      expect((await setup()).mode).toBe('production');
+      config.PATHAO_BASE_URL = 'https://api-hermes.pathao.com.example.org/';
+      expect((await setup()).mode).toBe('custom');
+      config.PATHAO_BASE_URL = 'https://courier-api-sandbox.pathao.com';
+      expect((await setup()).mode).toBe('sandbox');
+      config.PATHAO_DRIVER = 'fake';
+      expect((await setup()).mode).toBe('fake');
+      expect((await editor.post('/admin/pathao/check').expect(400)).text).toContain('PATHAO_DRIVER');
+      config.PATHAO_DRIVER = 'http'; config.PATHAO_CLIENT_SECRET = undefined; config.PATHAO_STORE_ID = undefined;
+      config.PATHAO_WEBHOOK_SECRET = undefined; config.PUBLIC_API_URL = 'not a URL';
+      expect(await setup()).toEqual({ mode: 'sandbox', missingConfig: ['PATHAO_CLIENT_SECRET', 'PATHAO_STORE_ID'], storeId: null, webhookConfigured: false, webhookUrl: '' });
+      expect((await editor.post('/admin/pathao/check').expect(400)).text).toContain('PATHAO_CLIENT_SECRET');
+      expect(calls).toEqual([]);
+    });
+
+    it('reads stores across pages and returns only the active configured store name without booking', async () => {
+      const calls = stub((c, n) => {
+        if (c.url.endsWith('/issue-token')) return token(1);
+        const store = n === 2 ? { store_id: 1, store_name: 'Other store', is_active: 1 } : { store_id: '4242', store_name: 'Mirpur', is_active: 1, store_address: 'Private' };
+        return reply(200, { data: { data: [store], last_page: 2 } });
+      });
+      expect((await admin.post('/admin/pathao/check').expect(200)).body).toEqual({ storeName: 'Mirpur' });
+      expect(calls.map((c) => [c.method, c.url, c.auth])).toEqual([
+        ['POST', 'https://pathao.invalid/aladdin/api/v1/issue-token', null],
+        ['GET', 'https://pathao.invalid/aladdin/api/v1/stores?per_page=1000&page=1', 'Bearer tok1'],
+        ['GET', 'https://pathao.invalid/aladdin/api/v1/stores?per_page=1000&page=2', 'Bearer tok1'],
+      ]);
+    });
+
+    it('rejects absent or inactive stores and never relays merchant data or provider errors', async () => {
+      const check = async () => (await admin.post('/admin/pathao/check').expect(400)).text;
+      stub(() => reply(400, { message: 'private login details' }));
+      expect(await check()).not.toContain('private');
+      stub((c) => c.url.endsWith('/issue-token') ? token(1) : reply(500, { message: 'private tok1' }));
+      expect(await check()).not.toMatch(/private|tok1/);
+      stub(() => reply(200, { data: { data: [{ store_id: 42, store_name: 'Other store', is_active: true }] } }));
+      expect(await check()).toContain('does not match');
+      stub(() => reply(200, { data: { data: [{ store_id: 4242, store_name: 'Private store', is_active: '0' }] } }));
+      const inactive = await check();
+      expect(inactive).toContain('inactive');
+      expect(inactive).not.toContain('Private store');
+      stub(() => reply(200, { data: { data: [{ store_id: 4242, store_name: 'Private store' }] } }));
+      const unknown = await check();
+      expect(unknown).toContain('Could not read Pathao stores');
+      expect(unknown).not.toContain('Private store');
+    });
+  });
 
   it('logs in with the password grant, books with the documented fields and reuses the token', async () => {
     const calls = stub((c) => (c.url.endsWith('/issue-token') ? token(1) : reply(200, { code: 200, data: { consignment_id: 'DL1', delivery_fee: 70 } })));

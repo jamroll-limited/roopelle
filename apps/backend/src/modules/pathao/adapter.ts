@@ -45,6 +45,8 @@ export interface PathaoOrderInfo {
 export interface PathaoAdapter {
   /** A valid access token: issued with the password grant, renewed with the refresh grant. */
   token(): Promise<string>;
+  /** Only the configured pickup store, never the rest of the merchant account. */
+  configuredStore(): Promise<{ name: string; active: boolean } | null>;
   cities(): Promise<PathaoCityRow[]>;
   zones(cityId: number): Promise<PathaoZoneRow[]>;
   areas(zoneId: number): Promise<PathaoAreaRow[]>;
@@ -133,6 +135,27 @@ export class HttpPathaoAdapter implements PathaoAdapter {
     let r = await this.send(method, path, { ...o, token: await this.token() });
     if (r.status === 401) { this.session = undefined; r = await this.send(method, path, { ...o, token: await this.token() }); }
     return r;
+  }
+
+  async configuredStore() {
+    const { storeId } = this.need();
+    for (let page = 1; ; page++) {
+      const r = await this.call('GET', `/stores?per_page=1000&page=${page}`, { timeoutMs: 20_000 });
+      const data = obj(obj(r.json).data);
+      if (r.status !== 200 || !Array.isArray(data.data)) throw new PathaoError('Could not read Pathao stores');
+      for (const item of data.data) {
+        const row = obj(item);
+        if (text(row.store_id) !== String(storeId)) continue;
+        const name = typeof row.store_name === 'string' ? row.store_name.trim() : '';
+        if (!name) throw new PathaoError('Missing Pathao store name');
+        const active = row.is_active;
+        if (active === true || active === 1 || active === '1') return { name, active: true };
+        if (active === false || active === 0 || active === '0') return { name, active: false };
+        throw new PathaoError('Invalid Pathao store status');
+      }
+      const lastPage = Number(data.last_page);
+      if (!data.data.length || !Number.isSafeInteger(lastPage) || page >= lastPage) return null;
+    }
   }
 
   private async list(path: string) {
