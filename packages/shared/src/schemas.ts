@@ -30,7 +30,7 @@ export const passwordSchema = z
 export const idSchema = z.string().min(1).max(64);
 
 /* ---------- auth ---------- */
-export const otpRequestSchema = z.object({ phone: phoneSchema, purpose: z.enum(['REGISTRATION', 'PASSWORD_RESET']) });
+export const otpRequestSchema = z.object({ phone: phoneSchema, purpose: z.enum(['REGISTRATION', 'PASSWORD_RESET', 'PHONE_CHANGE']) });
 export const otpCodeSchema = z.string().regex(/^\d{6}$/, 'Enter the six-digit SMS code');
 export const otpResetSchema = z.object({ phone: phoneSchema, code: otpCodeSchema, password: passwordSchema });
 export const registerSchema = z.object({
@@ -53,7 +53,9 @@ export const forgotPasswordSchema = z.object({ email: emailSchema });
 export const resetPasswordSchema = z.object({ token: z.string().min(20).max(200), password: passwordSchema });
 export const changePasswordSchema = z.object({ currentPassword: z.string().min(1).max(128), newPassword: passwordSchema });
 const contact = { name: trimmed(120).min(2), phone: phoneSchema.transform(normalizeBdPhone) };
-export const updateProfileSchema = z.strictObject(contact).partial().refine((v) => Object.keys(v).length > 0, 'Nothing to change');
+export const updateProfileSchema = z.strictObject({ ...contact, code: otpCodeSchema }).partial()
+  .refine((v) => v.name !== undefined || v.phone !== undefined, 'Nothing to change')
+  .refine((v) => !v.code || v.phone !== undefined, { message: 'Enter the new mobile number', path: ['phone'] });
 export const dayText = z.iso.date().refine((d) => !d.startsWith('0000-'), 'Enter a valid date');
 const staffDetails = z.object({ phone: contact.phone, joiningDate: dayText });
 const staffAccess = { roles: z.array(z.string()).min(1), status: z.enum(['ACTIVE', 'DISABLED']).optional() };

@@ -2,6 +2,8 @@ import { BadRequestException, ConflictException, HttpException, Injectable, NotF
 import { fromMinor, toMinor, type PurchaseInput, type PurchaseIssueInput } from '@roopelle/shared';
 import { Prisma, type Supplier } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
+import { RedisService } from '../../infra/redis.service.js';
+import { AggregateService } from '../catalog/aggregate.service.js';
 import { dhakaStart } from '../dashboard/order-filters.js';
 import { StockService } from '../stock/stock.service.js';
 import { PurchasePlanService } from './purchase-plan.service.js';
@@ -18,13 +20,13 @@ interface IssueFilter { supplierId?: string; productId?: string; employeeId?: st
 
 @Injectable()
 export class PurchasesService {
-  constructor(private readonly db: PrismaService, private readonly stock: StockService, private readonly plan: PurchasePlanService) {}
+  constructor(private readonly db: PrismaService, private readonly stock: StockService, private readonly plan: PurchasePlanService, private readonly aggregates: AggregateService, private readonly redis: RedisService) {}
 
   /**
    * Saves a whole Supplier invoice in one transaction: header, one Batch and PURCHASE movement per line (through StockService),
    * and a linked Supplier payment for the amount paid now. A failing line rolls everything back.
    */
-  async create(b: PurchaseInput, actorId: string) {
+  async create(b: PurchaseInput, actorId: string, showCost: boolean) {
     const supplier = await this.db.supplier.findUnique({ where: { id: b.supplierId } });
     if (!supplier) throw fieldError('supplierId', 'Choose a supplier');
     if (b.purchasedAt > dhakaDay(new Date())) throw fieldError('purchasedAt', 'The invoice date cannot be in the future');
@@ -39,7 +41,7 @@ export class PurchasesService {
     // The built-in Opening stock Supplier is never owed money, so nothing is paid to it either.
     if (supplier.isSystem && paid > 0) throw fieldError('paidNow', 'Nothing is owed to Opening stock, so nothing can be paid');
     if (paid > total) throw fieldError('paidNow', 'Paid now cannot be more than the purchase total');
-    const known = await this.db.productVariant.findMany({ where: { id: { in: lines.map((l) => l.variantId) } }, select: { id: true } });
+    const known = await this.db.productVariant.findMany({ where: { id: { in: lines.map((l) => l.variantId) } }, select: { id: true, productId: true } });
     const have = new Set(known.map((v) => v.id));
     lines.forEach((l, i) => { if (!have.has(l.variantId)) throw fieldError(`lines.${i}.variantId`, 'This product no longer exists'); });
 
@@ -77,7 +79,9 @@ export class PurchasesService {
       if (b.planLineIds?.length) await this.plan.settle(tx, b.planLineIds, { id: p.id, label: purchaseNumber(p.number), variantIds: [...have] }, actorId);
       return p.id;
     }, { timeout: 60_000 });
-    return this.detail(id);
+    for (const productId of new Set(known.map((v) => v.productId))) await this.aggregates.refreshProduct(productId);
+    await this.redis.invalidate('products');
+    return this.detail(id, showCost);
   }
 
   private where(f: PurchaseFilter): Prisma.PurchaseWhereInput {
@@ -99,7 +103,7 @@ export class PurchasesService {
     return { items, total, page, perPage, totalPages: Math.ceil(total / perPage) };
   }
 
-  async detail(id: string) {
+  async detail(id: string, showCost: boolean) {
     const p = await this.db.purchase.findUnique({ where: { id }, include: { issue: { select: { id: true } }, supplier: { select: { id: true, name: true, isSystem: true } }, createdBy: { select: { name: true } }, payments: { orderBy: { createdAt: 'asc' } }, lines: { orderBy: { id: 'asc' }, include: { variant: { select: { sku: true, name: true, product: { select: { id: true, name: true } } } } } } } });
     if (!p) throw new NotFoundException();
     const paid = p.payments.reduce((n, x) => n + toMinor(x.amount), 0);
@@ -114,7 +118,7 @@ export class PurchasesService {
       paid: fromMinor(paid),
       // Opening stock is never owed, so nothing of its purchases is left to pay.
       balance: fromMinor(p.supplier.isSystem ? 0 : toMinor(p.total) - paid),
-      lines: lines.map((l) => ({ id: l.id, variantId: l.variantId, sku: l.variant.sku, productId: l.variant.product.id, productName: l.variant.product.name, variantName: l.variant.name, quantity: l.quantity, unitCost: l.unitCost.toFixed(2), lineTotal: fromMinor(toMinor(l.unitCost) * l.quantity), batchId: l.batchId, batchCode: l.batchCode, expiresAt: l.expiresAt })),
+      lines: lines.map((l) => ({ id: l.id, variantId: l.variantId, sku: l.variant.sku, productId: l.variant.product.id, productName: l.variant.product.name, variantName: l.variant.name, quantity: l.quantity, ...(showCost && { unitCost: l.unitCost.toFixed(2), lineTotal: fromMinor(toMinor(l.unitCost) * l.quantity) }), batchId: l.batchId, batchCode: l.batchCode, expiresAt: l.expiresAt })),
     };
   }
 
@@ -152,7 +156,7 @@ export class PurchasesService {
     return { suppliers, products, employees, purchases: purchases.map((p) => ({ id: p.id, name: purchaseNumber(p.number) })) };
   }
 
-  async issues(f: IssueFilter, paging?: { page: number; perPage: number }) {
+  async issues(f: IssueFilter, showCost: boolean, paging?: { page: number; perPage: number }) {
     const where: Prisma.PurchaseIssueWhereInput = {
       supplierId: f.supplierId, createdById: f.employeeId, purchaseId: f.purchaseId, variant: f.productId ? { productId: f.productId } : undefined,
       createdAt: f.from || f.to ? { gte: f.from ? dhakaStart(f.from) : undefined, lt: f.to ? dhakaStart(f.to, 86_400_000) : undefined } : undefined,
@@ -163,7 +167,7 @@ export class PurchasesService {
         include: {
           supplier: { select: { name: true, isActive: true } }, createdBy: { select: { name: true } },
           variant: { select: { name: true, sku: true, isActive: true, product: { select: { id: true, name: true, deletedAt: true } }, inventory: { select: { quantity: true } } } },
-          purchase: { select: { number: true, purchasedAt: true, lines: { select: { variantId: true, quantity: true, unitCost: true } } } },
+          purchase: { select: { number: true, purchasedAt: true, lines: { select: { variantId: true, quantity: true, unitCost: showCost } } } },
         },
       }),
       paging ? this.db.purchaseIssue.count({ where }) : null,
@@ -173,7 +177,7 @@ export class PurchasesService {
       let boughtQuantity = 0; let cost = 0;
       for (const l of purchase?.lines ?? []) if (l.variantId === issue.variantId) {
         boughtQuantity += l.quantity;
-        cost += l.quantity * toMinor(l.unitCost);
+        if (showCost) cost += l.quantity * toMinor(l.unitCost);
       }
       return {
         ...issue, supplierName: supplier.name, createdByName: createdBy?.name ?? null,
@@ -181,7 +185,7 @@ export class PurchasesService {
         maxUnitPrice: issue.maxUnitPrice.toFixed(2), quotedUnitPrice: issue.quotedUnitPrice.toFixed(2),
         canBuy: !purchase && issue.availableQuantity > 0 && supplier.isActive && variant.isActive && !variant.product.deletedAt,
         purchaseNumber: purchase ? purchaseNumber(purchase.number) : null, purchasedAt: purchase?.purchasedAt ?? null,
-        boughtQuantity, boughtUnitPrice: boughtQuantity ? fromMinor(cost / boughtQuantity) : null, boughtTotal: fromMinor(cost),
+        boughtQuantity, ...(showCost && { boughtUnitPrice: boughtQuantity ? fromMinor(cost / boughtQuantity) : null, boughtTotal: fromMinor(cost) }),
       };
     });
     const total = count ?? items.length;
@@ -205,7 +209,7 @@ export class PurchasesService {
   }
 
   /** Read the original credit, including when its source is no longer on the Unfit list. */
-  async supplierReturn(id: string) {
+  async supplierReturn(id: string, showCost: boolean) {
     const r = await this.db.supplierReturn.findUnique({ where: { id }, include: {
       supplier: { select: { name: true } }, createdBy: { select: { name: true } },
       unfitItem: { select: {
@@ -219,7 +223,7 @@ export class PurchasesService {
     return {
       id: r.id, supplierId: r.supplierId, supplierName: r.supplier.name, createdByName: r.createdBy?.name ?? null, createdAt: r.createdAt,
       variantId: r.variantId, productName: variant.product.name, variantName: variant.name, sku: variant.sku,
-      batchId: r.batchId, batchCode: batch.code, expiresAt: batch.expiresAt, quantity: r.quantity, unitCost: r.unitCost.toFixed(2), amount: r.amount.toFixed(2),
+      batchId: r.batchId, batchCode: batch.code, expiresAt: batch.expiresAt, quantity: r.quantity, ...(showCost && { unitCost: r.unitCost.toFixed(2), amount: r.amount.toFixed(2) }),
       note: r.note, reason, orderId, purchaseId: purchase?.id ?? null, purchaseNumber: purchase ? purchaseNumber(purchase.number) : null,
     };
   }

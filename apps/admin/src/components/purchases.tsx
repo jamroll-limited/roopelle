@@ -22,7 +22,7 @@ interface PurchaseData extends Omit<PurchaseRow, 'units' | 'lineCount'> {
   issueId: string | null;
   note: string | null; createdByName: string | null; createdAt: string; balance: string;
   payments: { id: string; amount: string; method: string; reference: string | null; paidAt: string }[];
-  lines: { id: string; variantId: string; sku: string | null; productName: string; variantName: string | null; quantity: number; unitCost: string; lineTotal: string; batchCode: string; expiresAt: string | null }[];
+  lines: { id: string; variantId: string; sku: string | null; productName: string; variantName: string | null; quantity: number; unitCost?: string; lineTotal?: string; batchCode: string; expiresAt: string | null }[];
 }
 interface ReportData { by: 'supplier' | 'product'; rows: { id: string; name: string; purchases: number; units: number; total: string }[]; totals: { purchases: number; units: number; total: string } }
 
@@ -75,7 +75,7 @@ export function PurchaseDetail({ id }: { id: string }) {
     <dl className="mb-6 grid gap-3 sm:grid-cols-3">{cards.map(([k, v]) => <div key={k} className="panel"><dt className="text-sm">{k}</dt><dd className="mt-1 text-2xl font-semibold text-ink">{v}</dd></div>)}</dl>
     {p.note && <p className="panel mb-6 whitespace-pre-wrap">{p.note}</p>}
     <h2 className="sec-h">Products</h2>
-    <Table heads={['Product', 'SKU', 'Batch number', 'Expiry', 'Quantity', 'Unit cost', 'Line total']} empty="">{p.lines.map((l) => <tr key={l.id}><td>{l.variantName ? `${l.productName} – ${l.variantName}` : l.productName}</td><td>{l.sku ?? '—'}</td><td>{can(P.PRODUCT_VIEW) ? <A href={`/stock/${l.variantId}`}>{l.batchCode}</A> : l.batchCode}</td><td>{l.expiresAt ? day(l.expiresAt) : '—'}</td><td>{l.quantity}</td><td className="whitespace-nowrap">{formatBDT(l.unitCost)}</td><td className="whitespace-nowrap">{formatBDT(l.lineTotal)}</td></tr>)}</Table>
+    <Table heads={['Product', 'SKU', 'Batch number', 'Expiry', 'Quantity', ...(can(P.PRODUCT_COST) ? ['Unit cost', 'Line total'] : [])]} empty="">{p.lines.map((l) => <tr key={l.id}><td>{l.variantName ? `${l.productName} – ${l.variantName}` : l.productName}</td><td>{l.sku ?? '—'}</td><td>{can(P.PRODUCT_VIEW) ? <A href={`/stock/${l.variantId}`}>{l.batchCode}</A> : l.batchCode}</td><td>{l.expiresAt ? day(l.expiresAt) : '—'}</td><td>{l.quantity}</td>{can(P.PRODUCT_COST) && <><td className="whitespace-nowrap">{l.unitCost && formatBDT(l.unitCost)}</td><td className="whitespace-nowrap">{l.lineTotal && formatBDT(l.lineTotal)}</td></>}</tr>)}</Table>
     {p.payments.length > 0 && <><h2 className="sec-h mt-6">Payments</h2><Table heads={['Paid on', 'Method', 'Reference', 'Amount']} empty="">{p.payments.map((x) => <tr key={x.id}><td>{day(x.paidAt)}</td><td>{label(x.method)}</td><td>{x.reference ?? '—'}</td><td>{formatBDT(x.amount)}</td></tr>)}</Table></>}
     <p className="mt-6 text-sm">A saved purchase cannot be edited. To correct it, make an Adjustment or a Supplier return.</p>
   </>}</State>;

@@ -27,6 +27,16 @@ interface Outcome { status: PathaoPayoutRowStatus; code?: string; reason?: strin
 interface Target { id: string; consignmentId: string; orderId: string; invoiceId: string | null; orderNumber: string }
 
 const minor = (d: Prisma.Decimal) => toMinor(d.toFixed(2));
+const payoutInclude = { order: { select: { number: true, status: true, grandTotal: true, outcomeTotal: true } } } satisfies Prisma.ConsignmentInclude;
+/** As in the shipment report, subtract refused value from the booked COD (already net of advances). */
+function expectedCollection(c: Prisma.ConsignmentGetPayload<{ include: typeof payoutInclude }>) {
+  if (c.order.status === 'RETURNED') return 0;
+  const booked = minor(c.amountToCollect);
+  if (c.order.status !== 'PARTIAL_DELIVERY') return booked;
+  if (c.collectedAmount !== null) return minor(c.collectedAmount);
+  if (c.order.outcomeTotal === null) return null;
+  return Math.max(0, booked - (minor(c.order.grandTotal) - minor(c.order.outcomeTotal)));
+}
 const describe = (p: Parts) => `collected ${fromMinor(p.collected)}, fees ${fromMinor(p.deliveryCharge + p.codFee)}, payout ${fromMinor(p.payout)}`;
 /** A money cell: digits with an optional 1-2 decimals, thousands commas allowed; only the payout may be negative. null when it is anything else. */
 const cellMoney = (s: string, signed = false): number | null => {
@@ -98,7 +108,7 @@ export class PathaoPayoutService {
     if (body.length > MAX_ROWS) throw new BadRequestException(`The file has more than ${MAX_ROWS} rows; split it`);
 
     const ids = body.map((r) => (r.record[at.consignmentId] ?? '').trim()).filter(Boolean);
-    const found = await this.db.consignment.findMany({ where: { consignmentId: { in: ids } }, include: { order: { select: { number: true, status: true } } } });
+    const found = await this.db.consignment.findMany({ where: { consignmentId: { in: ids } }, include: payoutInclude });
     const byId = new Map(found.map((c) => [c.consignmentId!, c]));
     const rows: PathaoPayoutRowDTO[] = [];
     for (const { record, info } of body) {
@@ -114,11 +124,15 @@ export class PathaoPayoutService {
       else if (!c) o = { status: 'UNMATCHED', code: 'NO_CONSIGNMENT', reason: 'No consignment with this ID' };
       else {
         const p = nums as Parts;
-        // A partial delivery collects less than was asked, as Pathao reported it; every other order must have collected what we asked for.
-        const expected = c.order.status === 'PARTIAL_DELIVERY' ? c.collectedAmount ?? c.amountToCollect : c.amountToCollect;
-        o = p.collected !== minor(expected)
-          ? { status: 'UNMATCHED', code: 'AMOUNT_MISMATCH', reason: `Collected ${fromMinor(p.collected)} but the amount to collect on ${orderNumber(c.order.number)} is ${fromMinor(minor(expected))}` }
-          : await this.settle('FILE', { id: c.id, consignmentId, orderId: c.orderId, invoiceId: c.invoiceId, orderNumber: orderNumber(c.order.number) }, invoiceId, p, actorId);
+        const expected = expectedCollection(c);
+        const number = orderNumber(c.order.number);
+        if (expected === null) {
+          o = { status: 'UNMATCHED', code: 'MISSING_AMOUNT', reason: `Partial delivery ${number} has no confirmed collection. Complete return intake or wait for Pathao to report the collected amount, then upload again.` };
+        } else if (p.collected !== expected) {
+          o = { status: 'UNMATCHED', code: 'AMOUNT_MISMATCH', reason: `Collected ${fromMinor(p.collected)} but the amount to collect on ${number} is ${fromMinor(expected)}` };
+        } else {
+          o = await this.settle('FILE', { id: c.id, consignmentId, orderId: c.orderId, invoiceId: c.invoiceId, orderNumber: number }, invoiceId, p, actorId);
+        }
         if (o.status === 'DIFFERENCE' || o.status === 'UNMATCHED') await this.raise('FILE', o, invoiceId, consignmentId, raw);
       }
       if (bad || !c) await this.raise('FILE', o, invoiceId || null, consignmentId || null, raw);
@@ -181,7 +195,7 @@ export class PathaoPayoutService {
   async unpaid(days = UNPAID_AFTER_DAYS): Promise<PathaoUnpaidDTO[]> {
     const rows = await this.db.consignment.findMany({
       where: { consignmentId: { not: null }, order: { status: { in: ['DELIVERED', 'PARTIAL_DELIVERY'] }, pathaoPayoutLines: { none: {} } } },
-      include: { order: { select: { number: true } } },
+      include: payoutInclude,
     });
     return rows
       .map((c) => ({ c, at: c.deliveredAt ?? c.lastEventAt ?? c.bookedAt ?? c.createdAt }))
@@ -189,8 +203,12 @@ export class PathaoPayoutService {
       .filter((r) => r.age >= days)
       .sort((a, b) => a.at.getTime() - b.at.getTime() || a.c.order.number - b.c.order.number)
       .map(({ c, at, age }) => {
-        const collected = c.collectedAmount ?? c.amountToCollect;
-        return { orderId: c.orderId, orderNumber: orderNumber(c.order.number), consignmentId: c.consignmentId!, invoiceId: c.invoiceId, deliveredAt: at.toISOString(), ageDays: age, collected: collected.toFixed(2), fee: c.totalFee?.toFixed(2) ?? null, expected: c.totalFee ? fromMinor(minor(collected) - minor(c.totalFee)) : null };
+        const collected = c.collectedAmount === null ? expectedCollection(c) : minor(c.collectedAmount);
+        return {
+          orderId: c.orderId, orderNumber: orderNumber(c.order.number), consignmentId: c.consignmentId!, invoiceId: c.invoiceId, deliveredAt: at.toISOString(), ageDays: age,
+          collected: collected === null ? null : fromMinor(collected), fee: c.totalFee?.toFixed(2) ?? null,
+          expected: collected !== null && c.totalFee !== null ? fromMinor(collected - minor(c.totalFee)) : null,
+        };
       });
   }
 }

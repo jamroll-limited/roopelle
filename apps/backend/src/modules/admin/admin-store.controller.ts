@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { ALL_PERMISSIONS, bannerInputSchema, checkOrderSmsTemplate, confirmDeliveryQuery, couponInputSchema, discountInputSchema, homepageSectionInputSchema, manualOrderSchema, moneySchema, needsConfirmPermission, orderCancelSchema, orderConfirmSchema, orderRejectSchema, orderStatusUpdateSchema, packagingInputSchema, PERMISSIONS as P, shipmentInputSchema, slugSchema, staffCreateSchema, staffUpdateSchema } from "@roopelle/shared";
 import { z } from 'zod';
@@ -23,6 +24,12 @@ import { cleanHtml } from './products.service.js';
 const noteSchema = z.object({ body: z.string().trim().min(1).max(2000) });
 const pageSchema = z.object({ slug: slugSchema, title: z.string().trim().min(1).max(200), content: z.string().max(200_000), seoTitle: z.string().max(200).nullish(), seoDescription: z.string().max(400).nullish(), isPublished: z.boolean().default(true) });
 const settingSchema = z.object({ value: z.json() });
+const settingsPatch = z.record(z.string(), z.json());
+const choices = (max: number) => z.array(z.string().trim().min(1).max(max).regex(/^[^\r\n]+$/)).min(1, 'Keep at least one choice');
+const choiceSchemas = new Map([
+  [CATEGORIES_KEY, expenseCategoriesSchema], ['adjustment.reasons', choices(80)], ['returns.reasons', choices(80)],
+  ['drop.callOutcomes', choices(80)], ['order.rejectReasons', choices(120)], ['order.cancelReasons', choices(120)],
+]);
 const staffSelect = { id: true, name: true, email: true, phone: true, joiningDate: true, status: true, lastLoginAt: true, roles: { select: { role: { select: { name: true } } } } } as const;
 const staffRecord = (u: Prisma.UserGetPayload<{ select: typeof staffSelect }>) => ({ ...u, joiningDate: u.joiningDate?.toISOString().slice(0, 10) ?? null });
 const permissionSetSchema = z.object({ permissions: z.array(z.enum(ALL_PERMISSIONS)).max(ALL_PERMISSIONS.length) });
@@ -205,21 +212,46 @@ export class AdminStoreController {
 
   /* ---------- settings, staff, audit ---------- */
   @RequirePermission(P.SETTINGS_EDIT) @Get('settings') settings() { return this.db.setting.findMany(); }
-  @RequirePermission(P.SETTINGS_EDIT) @Put('settings/:key') async saveSetting(@Param('key') key: string, @ZBody(settingSchema) b: { value: Prisma.InputJsonValue }, @Req() req: AppRequest) {
-    if (!/^[a-z]+(\.[a-zA-Z]+)+$/.test(key)) throw new BadRequestException('Invalid setting key');
-    if (key === CATEGORIES_KEY) {
-      const categories = expenseCategoriesSchema.safeParse(b.value);
-      if (!categories.success) throw new BadRequestException({ message: 'Validation failed', errors: [{ path: key, message: categories.error.issues[0].message }] });
-      b.value = categories.data;
-    }
-    if (key.startsWith('customers.')) this.customers.checkThreshold(key, b.value);
-    if (key.startsWith('dashboard.')) DashboardService.checkThreshold(key, b.value);
-    if (key.startsWith('sms.template.')) { const bad = checkOrderSmsTemplate(key, b.value); if (bad) throw new BadRequestException({ message: 'Validation failed', errors: [{ path: key, message: bad }] }); }
-    const before = await this.db.setting.findUnique({ where: { key } });
-    const s = await this.db.setting.upsert({ where: { key }, create: { key, value: b.value }, update: { value: b.value } });
-    await this.audit.log(req.user!.id, 'setting.update', 'Setting', key, before, s, req.ip); await this.redis.invalidate('content', 'dashboard');
-    if (key.startsWith('customers.')) await this.customers.retagAll();
-    return s;
+  @RequirePermission(P.SETTINGS_EDIT) @Put('settings/:key') async saveSetting(@Param('key') key: string, @ZBody(settingSchema) b: z.infer<typeof settingSchema>, @Req() req: AppRequest) {
+    const [setting] = await this.writeSettings({ [key]: b.value }, req);
+    return setting;
+  }
+  @RequirePermission(P.SETTINGS_EDIT) @Patch('settings') saveSettings(@ZBody(settingsPatch) patch: z.infer<typeof settingsPatch>, @Req() req: AppRequest) {
+    return this.writeSettings(patch, req);
+  }
+  private async writeSettings(patch: z.infer<typeof settingsPatch>, req: AppRequest) {
+    const entries = Object.entries(patch).map(([key, value]) => {
+      if (!/^[a-z]+(\.[a-zA-Z]+)+$/.test(key)) throw new BadRequestException('Invalid setting key');
+      const list = choiceSchemas.get(key)?.safeParse(value);
+      if (list && !list.success) throw new BadRequestException({ message: 'Validation failed', errors: [{ path: key, message: list.error.issues[0].message }] });
+      if (key.startsWith('customers.')) this.customers.checkThreshold(key, value);
+      if (key.startsWith('dashboard.')) DashboardService.checkThreshold(key, value);
+      if (key.startsWith('sms.template.')) {
+        const bad = checkOrderSmsTemplate(key, value);
+        if (bad) throw new BadRequestException({ message: 'Validation failed', errors: [{ path: key, message: bad }] });
+      }
+      return { key, value: list?.data ?? value };
+    });
+    const saved = await this.db.$transaction(async (tx) => {
+      // Serialize even disjoint threshold edits so retagging sees the complete committed rules.
+      await tx.$executeRaw`LOCK TABLE "Setting" IN SHARE ROW EXCLUSIVE MODE`;
+      const current = await tx.setting.findMany({ where: { key: { in: Object.keys(patch) } } });
+      const rows = [];
+      let retag = false;
+      for (const { key, value } of entries) {
+        const before = current.find((s) => s.key === key);
+        if (before && isDeepStrictEqual(before.value, value)) { rows.push(before); continue; }
+        const data = { value: value ?? Prisma.JsonNull };
+        const row = await tx.setting.upsert({ where: { key }, create: { key, ...data }, update: data });
+        await this.audit.log(req.user!.id, 'setting.update', 'Setting', key, before ?? null, row, req.ip, tx);
+        rows.push(row);
+        if (key.startsWith('customers.')) retag = true;
+      }
+      if (retag) await this.customers.retagAll(tx);
+      return rows;
+    });
+    await this.redis.invalidate('content', 'dashboard');
+    return saved;
   }
   @RequirePermission(P.EMPLOYEE_MANAGE) @Get('staff') async staff() { return (await this.db.user.findMany({ where: { isStaff: true }, select: staffSelect })).map(staffRecord); }
   @RequirePermission(P.EMPLOYEE_MANAGE) @Get('roles') roles() { return this.db.role.findMany({ orderBy: [{ createdAt: 'asc' }, { name: 'asc' }], include: { permissions: { include: { permission: true } } } }); }

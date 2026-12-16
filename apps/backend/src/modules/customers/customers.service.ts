@@ -61,7 +61,7 @@ export class CustomersService {
       WHERE "isStaff" = false AND ${where}`);
   }
 
-  retagAll() { return this.retag(this.db, Prisma.sql`true`); }
+  retagAll(tx: Tx) { return this.retag(tx, Prisma.sql`true`); }
 
   /**
    * The outcome a status change counts as for the Customer, if any. A Cancel (from Confirmed or Packed, before the parcel left) counts as
@@ -139,15 +139,15 @@ export class CustomersService {
     return tx.user.findFirst({ where: { isStaff: false, ...(exceptId ? { id: { not: exceptId } } : {}), OR: [{ phoneKey: key }, { phone: key }] }, select: { id: true } });
   }
 
-  /** Changes a user's phone. It must be verified again; 409 when another Customer has the number. */
-  async setPhone(userId: string, raw: string) {
+  /** A verified self-service change carries its proof timestamp; staff edits clear verification. */
+  async setPhone(userId: string, raw: string, verifiedAt: Date | null) {
     const key = this.phoneKey(raw);
     if (!key) throw new BadRequestException('Enter a valid Bangladeshi mobile number (01XXXXXXXXX)');
     return this.db.$transaction(async (tx) => {
       const me = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { isStaff: true, phone: true } });
       if (me.phone === key) return key;
       if (!me.isStaff && (await this.phoneTaken(tx, key, userId))) throw new ConflictException(PHONE_TAKEN);
-      await tx.user.update({ where: { id: userId }, data: { phone: key, phoneKey: me.isStaff ? null : key, phoneVerifiedAt: null } });
+      await tx.user.update({ where: { id: userId }, data: { phone: key, phoneKey: me.isStaff ? null : key, phoneVerifiedAt: verifiedAt } });
       if (!me.isStaff && me.phone) await this.promoteLeftover(tx, me.phone);
       return key;
     }).catch((e) => { throw e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' ? new ConflictException(PHONE_TAKEN) : e; });
@@ -156,7 +156,7 @@ export class CustomersService {
   /** Staff edit of a Customer's name and/or phone. */
   async update(id: string, b: { name?: string; phone?: string }) {
     if (!(await this.db.user.count({ where: { id, isStaff: false } }))) throw new NotFoundException();
-    if (b.phone !== undefined) await this.setPhone(id, b.phone);
+    if (b.phone !== undefined) await this.setPhone(id, b.phone, null);
     if (b.name !== undefined) await this.db.user.update({ where: { id }, data: { name: b.name } });
     return this.db.user.findUniqueOrThrow({ where: { id }, select: { id: true, name: true, phone: true } });
   }

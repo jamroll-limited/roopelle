@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { discountPercent, formatBDT, fromMinor, percentOf, toMinor } from './money';
-import { canTransition } from './enums';
+import { canTransition, isUnpaidOnline } from './enums';
 import { BD_DISTRICTS } from './bd';
 import { BD_AREAS } from './bd-areas';
 import { slugify } from './slug';
@@ -28,6 +28,13 @@ describe('money', () => {
 });
 
 describe('order state machine', () => {
+  it('holds back only pending online orders without confirmed payment', () => {
+    const pending = { status: 'PENDING', paymentMethod: 'sslcommerz', paymentStatus: 'UNPAID' };
+    expect(isUnpaidOnline(pending)).toBe(true);
+    expect(isUnpaidOnline({ ...pending, paymentMethod: 'cod' })).toBe(false);
+    expect(isUnpaidOnline({ ...pending, paymentStatus: 'PAID' })).toBe(false);
+    expect(isUnpaidOnline({ ...pending, status: 'CANCELLED' })).toBe(false);
+  });
   it('allows only defined transitions', () => {
     expect(canTransition('PENDING', 'CONFIRMED')).toBe(true);
     expect(canTransition('PENDING', 'REJECTED')).toBe(true);

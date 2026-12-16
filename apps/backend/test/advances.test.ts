@@ -190,13 +190,27 @@ describe('Only a verified Advance lowers the cash to collect', () => {
     expect(await kinds(m)).toEqual([['CASH_COLLECTED', fm(o.grand)], ['REVERSAL', '-300.00']]);
   });
 
+  it('refuses fractional Pathao COD before claiming or sending a booking, without changing the label', async () => {
+    const o = await order({ station: savar });
+    await verified(o.id, '250.50');
+    const due = fm(o.grand - 250.5);
+    expect(await labelCash(o.id)).toBe(due);
+    const before = fake.bookings.size;
+    const result = (await admin.post('/admin/pathao/book').send({ orderIds: [o.id] }).expect(200)).body.results[0];
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('whole taka') });
+    expect(result.reason).toContain(due);
+    expect(fake.bookings.size).toBe(before);
+    expect(await t.db.consignment.findUnique({ where: { orderId: o.id } })).toBeNull();
+    expect((await t.db.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe('PACKED');
+  });
+
   it('is lowered on the Pathao queue and booking, and an Advance verified after booking flags the Consignment without changing what Pathao was asked', async () => {
     const o = await order({ station: savar }); const a = await verified(o.id, '250');
     const queue = (await admin.get('/admin/pathao').expect(200)).body.ready as { id: string; cashToCollect: string }[];
     expect(queue.find((r) => r.id === o.id)!.cashToCollect).toBe(fm(o.grand - 250));
     const res = (await admin.post('/admin/pathao/book').send({ orderIds: [o.id] }).expect(200)).body.results[0];
     expect(res).toMatchObject({ ok: true });
-    expect(fake.bookings.get(res.consignmentId)!.input.amountToCollect).toBe(Math.round(o.grand - 250));
+    expect(fake.bookings.get(res.consignmentId)!.input.amountToCollect).toBe(o.grand - 250);
     expect((await t.db.consignment.findUniqueOrThrow({ where: { orderId: o.id } })).amountToCollect.toFixed(2)).toBe(fm(o.grand - 250));
 
     const pending = await record(o.id, '100');
@@ -205,7 +219,7 @@ describe('Only a verified Advance lowers the cash to collect', () => {
     const c = await t.db.consignment.findUniqueOrThrow({ where: { orderId: o.id } });
     expect(c.needsStaffCheck).toBe(true); expect(c.staffCheckNote).toContain(`${fm(o.grand - 250)}`);
     expect(c.staffCheckNote).toContain(fm(o.grand - 350)); expect(c.amountToCollect.toFixed(2)).toBe(fm(o.grand - 250));
-    expect(fake.bookings.get(res.consignmentId)!.input.amountToCollect).toBe(Math.round(o.grand - 250));
+    expect(fake.bookings.get(res.consignmentId)!.input.amountToCollect).toBe(o.grand - 250);
     expect((await logs(o.id, 'advance')).at(-1)!.note).toContain('flagged for staff');
     expect(a.status).toBe('PENDING'); // the DTO from before verifying
   });
@@ -248,6 +262,17 @@ describe('Rejecting and settling', () => {
 });
 
 describe('Refund records', () => {
+  it('allows rejection only when remaining payments cover the recorded refunds', async () => {
+    const o = await order({ print: false });
+    const a = await verified(o.id, '200');
+    const b = await verified(o.id, '100');
+    await admin.post(`/admin/orders/${o.id}/refunds`).send({ method: 'BANK', reference: 'REF', amount: '200' }).expect(201);
+    expect((await reject(a, 'Reversed').expect(400)).body.message).toMatch(/refund/i);
+    expect(await moneyOf(o.id)).toMatchObject({ verifiedAdvances: '300.00', refundable: '100.00' });
+    await reject(b, 'Reversed').expect(201);
+    expect(await moneyOf(o.id)).toMatchObject({ verifiedAdvances: '200.00', refundable: '0.00' });
+  });
+
   it('lowers the net sale, writes the Order log, cannot pass what was paid, and calls no gateway', async () => {
     const o = await order({ print: false }); const payments = await t.db.payment.count({ where: { orderId: o.id } });
     const refund = (b: Record<string, unknown>) => admin.post(`/admin/orders/${o.id}/refunds`).send({ method: 'BANK', reference: 'REF-1', ...b });

@@ -20,7 +20,7 @@ it('logs every SMS once, normalises numbers, masks OTPs and never calls Muthofun
   const live = vi.spyOn(MuthofunDriver.prototype, 'send'); const number = phone();
   await t.sms.send(`+88${number}`, 'Order received', 'ORDER_PLACED');
   await requestCode(number).expect(202);
-  const rows = await t.db.smsLog.findMany({ where: { phone: number }, orderBy: { createdAt: 'asc' } });
+  const rows = await t.db.smsLog.findMany({ where: { phone: number }, orderBy: { createdAt: 'asc' }, select: { purpose: true, message: true, result: true, gatewayResult: true, error: true, createdAt: true } });
   expect(rows).toHaveLength(2);
   expect(rows[0]).toMatchObject({ purpose: 'ORDER_PLACED', message: 'Order received', result: 'SENT', gatewayResult: 'Accepted', error: null });
   expect(rows[1]).toMatchObject({ purpose: 'REGISTRATION', result: 'SENT' });
@@ -34,7 +34,7 @@ it('records gateway failures without leaking the message, swallowing non-OTP but
   const number = phone(); vi.spyOn(t.sms.driver, 'send').mockRejectedValue(new Error('secret code 654321 gateway echo'));
   await expect(t.sms.send(number, 'Order notification', 'ORDER_PLACED')).resolves.toBe(false);
   await requestCode(number).expect(503);
-  const rows = await t.db.smsLog.findMany({ where: { phone: number } });
+  const rows = await t.db.smsLog.findMany({ where: { phone: number }, select: { message: true, result: true, gatewayResult: true, error: true } });
   expect(rows).toHaveLength(2);
   expect(rows.every((r) => r.result === 'FAILED' && r.error)).toBe(true);
   expect(JSON.stringify(rows)).not.toContain('654321');
@@ -88,13 +88,13 @@ it('resets a Customer password once, revokes all sessions and outstanding email 
   expect(await t.db.verificationToken.count({ where: { userId: customer.id, type: 'PASSWORD_RESET', usedAt: null } })).toBe(0);
 });
 
-it('cannot reset Employees or a Customer whose phone was edited without verification', async () => {
+it('cannot reset Employees or a Customer whose phone was edited by staff without verification', async () => {
   const admin = await t.admin(); const employeePhone = phone();
   await t.db.user.update({ where: { email: 'admin@test.local' }, data: { phone: employeePhone, phoneVerifiedAt: new Date() } });
   await requestCode(employeePhone, 'PASSWORD_RESET').expect(202);
   await t.client().post('/auth/reset-password-otp').send({ phone: employeePhone, code: codeFor(employeePhone), password: 'NewPassword2' }).expect(400);
-  const c = t.client(); const email = `${uniq('edited')}@test.local`; await t.register(c, { name: 'Edited Phone', email, password: 'Password1' });
-  const editedPhone = phone(); await c.patch('/account/profile').send({ phone: editedPhone }).expect(200);
+  const c = t.client(); const email = `${uniq('edited')}@test.local`; const { body } = await t.register(c, { name: 'Edited Phone', email, password: 'Password1' });
+  const editedPhone = phone(); await admin.patch(`/admin/customers/${body.id}`).send({ phone: editedPhone }).expect(200);
   await requestCode(editedPhone, 'PASSWORD_RESET').expect(202);
   await t.client().post('/auth/reset-password-otp').send({ phone: editedPhone, code: codeFor(editedPhone), password: 'NewPassword2' }).expect(400);
   await admin.get('/admin/sms-log').expect(200);

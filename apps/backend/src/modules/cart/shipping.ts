@@ -42,7 +42,12 @@ export async function delivery(db: Tx, where: { district: string | null; policeS
   }
   const hit = price && priced.find((p) => p.zone.id === price.zone.id)!;
   const charge: Charge | null = price && hit && { zoneId: price.zone.id, zoneName: price.zone.name, source: price.source, baseMinor: price.baseMinor, costMinor: hit.isFree ? 0 : price.baseMinor, freeOverMinor: hit.freeOverMinor, estimatedDays: price.zone.estimatedDays, codAllowed: price.zone.codAllowed };
-  return { charge, zones: priced.map((p) => ({ id: p.zone.id, name: p.zone.name, costMinor: p.isFree ? 0 : toMinor(p.zone.charge), isSelected: p.zone.id === charge?.zoneId })) };
+  const deliveryZones = priced.map(({ zone, isFree }) => {
+    const isSelected = zone.id === charge?.zoneId;
+    const costMinor = isSelected ? charge.costMinor : isFree ? 0 : toMinor(zone.charge);
+    return { id: zone.id, name: zone.name, costMinor, isSelected };
+  });
+  return { charge, zones: deliveryZones };
 }
 
 export interface Packaging { id: string; name: string; imageUrl: string | null; priceMinor: number; costMinor: number; freeOverMinor: number | null; features: string[] }

@@ -41,7 +41,7 @@ export class UnfitService {
   }
 
   /** Sends units back to the Supplier that sold the Batch: they leave the Unfit list and the Supplier ledger is credited quantity x Batch unit cost. */
-  async supplierReturn(id: string, b: SupplierReturnInput, actorId: string, ip?: string): Promise<SupplierReturnDTO> {
+  async supplierReturn(id: string, b: SupplierReturnInput, actorId: string, showCost: boolean, ip?: string): Promise<SupplierReturnDTO> {
     const row = await this.db.$transaction(async (tx) => {
       const [locked] = await tx.$queryRaw<{ remaining: number }[]>(Prisma.sql`SELECT remaining FROM "UnfitItem" WHERE id = ${id} FOR UPDATE`);
       if (!locked) throw new NotFoundException('Unfit item not found');
@@ -59,6 +59,6 @@ export class UnfitService {
       return { r, supplier: s.name, product: u.variant.product.name, batch: u.batch.code };
     }, { timeout: 30_000 });
     await this.audit.log(actorId, 'unfit.supplier-return', 'SupplierReturn', row.r.id, undefined, { unfitItemId: id, supplierId: row.r.supplierId, quantity: row.r.quantity, amount: row.r.amount.toFixed(2) }, ip);
-    return { id: row.r.id, supplierId: row.r.supplierId, supplierName: row.supplier, variantId: row.r.variantId, productName: row.product, batchCode: row.batch, quantity: row.r.quantity, unitCost: row.r.unitCost.toFixed(2), amount: row.r.amount.toFixed(2), note: row.r.note, createdAt: row.r.createdAt.toISOString() };
+    return { id: row.r.id, supplierId: row.r.supplierId, supplierName: row.supplier, variantId: row.r.variantId, productName: row.product, batchCode: row.batch, quantity: row.r.quantity, ...(showCost && { unitCost: row.r.unitCost.toFixed(2), amount: row.r.amount.toFixed(2) }), note: row.r.note, createdAt: row.r.createdAt.toISOString() };
   }
 }

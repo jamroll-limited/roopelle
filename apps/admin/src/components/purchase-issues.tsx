@@ -17,7 +17,7 @@ interface Issue extends PurchaseIssueInput {
   id: string; createdAt: string; createdByName: string | null; supplierName: string;
   productName: string; variantName: string | null; sku: string | null; onHand: number; canBuy: boolean;
   purchaseId: string | null; purchaseNumber: string | null; purchasedAt: string | null;
-  boughtQuantity: number; boughtUnitPrice: string | null; boughtTotal: string;
+  boughtQuantity: number; boughtUnitPrice?: string | null; boughtTotal?: string;
 }
 interface Choice { id: string; name: string }
 interface Options { suppliers: (Choice & { isActive: boolean })[]; products: Choice[]; employees: Choice[]; purchases: Choice[] }
@@ -94,7 +94,7 @@ export function PurchaseIssues() {
           <td>{can(P.PRODUCT_VIEW) ? <A href={`/stock/${x.variantId}`}>{product}</A> : product}{x.sku && <span className="block text-sm">SKU {x.sku}</span>}</td>
           <td className="whitespace-nowrap">{x.requestedQuantity} units<span className="block text-sm">Max {formatBDT(x.maxUnitPrice)} each</span></td>
           <td className="whitespace-nowrap">{x.availableQuantity} units<span className="block text-sm">{formatBDT(x.quotedUnitPrice)} each</span></td>
-          <td className="whitespace-nowrap">{x.boughtUnitPrice !== null ? <>{x.boughtQuantity} units · {formatBDT(x.boughtTotal)}<span className="block text-sm">Avg. {formatBDT(x.boughtUnitPrice)} each</span></> : '—'}</td>
+          <td className="whitespace-nowrap">{x.boughtQuantity ? <>{x.boughtQuantity} units{x.boughtUnitPrice && x.boughtTotal && <> · {formatBDT(x.boughtTotal)}<span className="block text-sm">Avg. {formatBDT(x.boughtUnitPrice)} each</span></>}</> : '—'}</td>
           <td>{x.purchaseId ? <><A href={`/purchases/${x.purchaseId}`}>{x.purchaseNumber}</A><span className="block whitespace-nowrap text-sm">{day(x.purchasedAt)}</span></> : !x.availableQuantity ? 'No stock' : !x.canBuy ? 'Inactive supplier or product' : manage ? <button type="button" className="btn btn-outline btn-sm whitespace-nowrap" onClick={() => start(x, product)}>Start purchase</button> : 'Open'}</td>
           <td className="max-w-64 whitespace-pre-wrap break-words">{x.note || '—'}</td>
         </tr>;

@@ -88,7 +88,7 @@ export class HandoversService {
   }
 
   /** `code` is what the label barcode carries: the invoice number. Every refusal is a 400 with the reason and adds nothing. A parcel for another Delivery man's Police station is still added, with a `warning`. */
-  async scan(id: string, code: string, actorId: string): Promise<HandoverScanDTO> {
+  async scan(id: string, code: string, actorId: string, ip?: string): Promise<HandoverScanDTO> {
     let warning: HandoverScanDTO['warning'];
     try {
       await this.db.$transaction(async (tx) => {
@@ -105,6 +105,7 @@ export class HandoversService {
         const stationId = o.addresses[0]?.policeStationId;
         const hit = stationId ? await partnerForStation(tx, stationId) : null;
         if (hit && hit.partner.id !== h.partnerId) warning = { assignedPartner: { id: hit.partner.id, name: hit.partner.name }, message: `${n} is assigned to ${hit.partner.name}, not this Delivery man. It was added anyway.` };
+        await this.audit.log(actorId, 'handover.scan', 'Handover', id, undefined, { orderId: o.id }, ip, tx);
       });
     } catch (e) {
       // Two scans of one order raced past the checks; the partial unique index let one through.

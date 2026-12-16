@@ -19,7 +19,7 @@ export class HandoversController {
   @RequirePermission(P.HANDOVER_MANAGE) @Get(':id') get(@Param('id') id: string) { return this.handovers.get(id); }
 
   @RequirePermission(P.HANDOVER_MANAGE) @Post() create(@ZBody(handoverCreateSchema) b: z.infer<typeof handoverCreateSchema>, @Req() req: AppRequest) { return this.handovers.create(b, req.user!.id, req.ip); }
-  @RequirePermission(P.HANDOVER_MANAGE) @HttpCode(200) @Post(':id/scan') scan(@Param('id') id: string, @ZBody(handoverScanSchema) b: z.infer<typeof handoverScanSchema>, @Req() req: AppRequest) { return this.handovers.scan(id, b.code, req.user!.id); }
+  @RequirePermission(P.HANDOVER_MANAGE) @HttpCode(200) @Post(':id/scan') scan(@Param('id') id: string, @ZBody(handoverScanSchema) b: z.infer<typeof handoverScanSchema>, @Req() req: AppRequest) { return this.handovers.scan(id, b.code, req.user!.id, req.ip); }
   @RequirePermission(P.HANDOVER_MANAGE) @Delete(':id/items/:orderId') remove(@Param('id') id: string, @Param('orderId') orderId: string, @Req() req: AppRequest) { return this.handovers.remove(id, orderId, req.user!.id, req.ip); }
   @RequirePermission(P.HANDOVER_MANAGE) @HttpCode(204) @Delete(':id') async cancel(@Param('id') id: string, @Req() req: AppRequest) { await this.handovers.cancel(id, req.user!.id, req.ip); }
 }

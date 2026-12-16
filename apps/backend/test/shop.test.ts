@@ -324,10 +324,12 @@ describe('checkout and orders', () => {
     await set(row.id, 'CONFIRMED').expect(400); // a cancelled order stays cancelled
     await add(c, p); const o2 = (await checkout(c)).body;
     const { id: id2, grandTotal } = await t.db.order.findUniqueOrThrow({ where: { number: Number(o2.orderNumber.slice(3)) } });
-    for (const s of ['CONFIRMED', 'PACKED', 'HANDED_OVER']) await set(id2, s).expect(200);
+    for (const s of ['CONFIRMED', 'PACKED']) await set(id2, s).expect(200);
+    const handoverId = await t.handOver(admin, id2);
     await admin.post(`/admin/orders/${id2}/outcome`).send({ outcome: 'DELIVERED', cashCollected: String(grandTotal) }).expect(200);
     expect((await t.db.order.findUniqueOrThrow({ where: { id: id2 } })).paymentStatus).toBe('PAID');
-    expect(await t.db.auditLog.count({ where: { entityId: id2, action: 'order.status' } })).toBe(3);
+    expect(await t.db.auditLog.count({ where: { entityId: id2, action: 'order.status' } })).toBe(2);
+    expect(await t.db.auditLog.count({ where: { entityId: handoverId, action: 'handover.accept' } })).toBe(1);
     expect(await t.db.auditLog.count({ where: { entityId: id2, action: 'order.outcome' } })).toBe(1);
   });
   it('customers see only their own orders and addresses', async () => {

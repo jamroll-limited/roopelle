@@ -1,9 +1,10 @@
 import { randomInt } from 'node:crypto';
 import { DASHBOARD_ALERTS, toMinor, type BelowCostAlertDTO, type DashboardAlertName, type DashboardFiguresDTO, type ExpiryAlertDTO, type HandoverRowDTO, type LowStockAlertDTO, type PathaoUnpaidDTO, type PendingAlertDTO, type ReceivablePartnerDTO, type ReturnDTO, type SummaryReportDTO } from '@roopelle/shared';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Order } from '../src/generated/prisma/client.js';
 import { config } from '../src/config.js';
 import { RedisService } from '../src/infra/redis.service.js';
+import { OrdersService } from '../src/modules/orders/orders.service.js';
 import { address, boot, productBody, uniq } from './helpers.js';
 import type { TestClient } from './helpers.js';
 
@@ -99,6 +100,8 @@ let base: DashboardFiguresDTO; let soldAfter: DashboardFiguresDTO; let soldExpec
 let cashAmount = '0';
 
 beforeAll(async () => {
+  // Keep the overdue online order in Awaiting payment while testing its exclusion from staff alerts.
+  vi.spyOn(t.app.get(OrdersService), 'expireUnpaid').mockResolvedValue(undefined);
   supplierId = (await admin.post('/admin/suppliers').send({ name: uniq('Shop ') }).expect(201)).body.id;
   const rejectReasons: string[] = (await admin.get('/admin/orders/reject-reasons').expect(200)).body.reasons;
   const cancelReasons: string[] = (await admin.get('/admin/orders/cancel-reasons').expect(200)).body.reasons;
@@ -183,6 +186,7 @@ afterAll(async () => {
   await t.db.setting.deleteMany({ where: { key: { startsWith: 'dashboard.' } } });
   await redis.invalidate('dashboard');
   await t.app.close();
+  vi.restoreAllMocks();
 });
 
 /** What the fixtures put into each of today's counts. */

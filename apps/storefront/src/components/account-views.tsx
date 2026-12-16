@@ -1,6 +1,7 @@
 'use client';
 import { formatBDT } from '@roopelle/shared/money';
-import type { ProductCardDTO } from '@roopelle/shared';
+import { normalizeBdPhone } from '@roopelle/shared/bd';
+import type { ProductCardDTO, SessionUserDTO } from '@roopelle/shared';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
@@ -46,6 +47,36 @@ function AddressForm({ onSaved }: { onSaved: () => Promise<void> }) {
   const [where, setWhere] = useState({ district: '', policeStationId: '' });
   return <Form submit="Save address" onSubmit={async (v, f) => { await api('/account/addresses', 'POST', { fullName: v.fullName, phone: v.phone, line1: v.line1, district: where.district, policeStationId: where.policeStationId || undefined, isDefaultShipping: v.isDefaultShipping === 'on' }); f.reset(); setWhere({ district: '', policeStationId: '' }); await onSaved(); }}><h2 className="text-xl font-semibold">Add an address</h2><Field name="fullName" label="Full name" autoComplete="name" /><Field name="phone" label="Mobile number" type="tel" /><Field name="line1" label="Address" autoComplete="street-address" /><LocationPicker {...where} onChange={setWhere} /><label className="flex min-h-11 items-center gap-3"><input type="checkbox" name="isDefaultShipping" className="size-5 accent-brand" />Use as my default delivery address</label></Form>;
 }
+function ProfileForm({ user }: { user: SessionUserDTO }) {
+  const { refresh, notify } = useStore();
+  const [name, setName] = useState(user.name);
+  const [phone, setPhone] = useState(user.phone ?? '');
+  const [sent, setSent] = useState({ phone: '', count: 0 });
+  const needsCode = !user.isStaff && !!phone && normalizeBdPhone(phone) !== user.phone;
+  const verifying = needsCode && sent.phone === phone;
+  const sendCode = async () => {
+    await api('/auth/request-otp', 'POST', { phone, purpose: 'PHONE_CHANGE' });
+    setSent((last) => ({ phone, count: last.count + 1 }));
+  };
+  return <div className="grid gap-4">
+    <Form key={sent.count} submit={needsCode && !verifying ? 'Send SMS code' : 'Save details'} onSubmit={async (v) => {
+      if (needsCode && !verifying) return sendCode();
+      await api('/account/profile', 'PATCH', v);
+      await refresh(); notify('Details saved');
+    }}>
+      <Field name="name" label="Full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" minLength={2} maxLength={120} />
+      <Field name="phone" label="Mobile number" type="tel" autoComplete="tel" optional={!user.phone} value={phone} onChange={(e) => setPhone(e.target.value)} />
+      {needsCode && !verifying && <p>We’ll send a six-digit code to verify your new mobile number before saving.</p>}
+      {verifying && <>
+        <p role="status">Code sent to {sent.phone}. It expires in 5 minutes.</p>
+        <Field name="code" label="SMS code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} />
+      </>}
+    </Form>
+    {verifying && <Form onSubmit={async () => { await sendCode(); notify('New code sent. Use the latest SMS.'); }}>
+      {({ busy, error }) => <>{error}<button className="min-h-11 text-brand underline" disabled={busy}>Resend SMS code</button></>}
+    </Form>}
+  </div>;
+}
 export function Account() {
   const { user, ready, refresh, notify } = useStore(); const router = useRouter(); const [tab, setTab] = useState<'orders' | 'addresses' | 'profile'>('orders'); const [orders, setOrders] = useState<OrderDTO[] | null>(null); const [addrs, setAddrs] = useState<Addr[]>([]);
   const load = useCallback(async () => { setOrders(await api<OrderDTO[]>('/account/orders')); setAddrs(await api<Addr[]>('/account/addresses')); }, []);
@@ -56,7 +87,7 @@ export function Account() {
       <div><p className="mb-6">Signed in as <b className="text-ink">{user.email ?? user.phone}</b></p>
         {tab === 'orders' && (!orders ? <div aria-busy className="h-40 animate-pulse bg-soft" /> : orders.length ? <ul className="border-t border-line">{orders.map((o) => <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-line py-4"><Link href={`/order/${o.orderNumber}`} className="font-semibold text-brand underline">{o.orderNumber}</Link><span>{new Date(o.placedAt).toLocaleDateString('en-GB')}</span><span>{statusLabel(o.status)}</span><span className="text-ink tabular-nums">{formatBDT(o.grandTotal)}</span>{o.status === 'PENDING' && <button type="button" className="min-h-11 underline" onClick={async () => { if (!confirm(`Cancel order ${o.orderNumber}?`)) return; try { await api(`/account/orders/${o.orderNumber}/cancel`, 'POST'); await load(); } catch (e) { notify((e as Error).message); } }}>Cancel order</button>}</li>)}</ul> : <p>You haven’t placed any orders yet. <Link href="/shop" className="text-brand underline">Browse products</Link></p>)}
         {tab === 'addresses' && <div className="grid gap-8"><ul>{addrs.map((a) => <li key={a.id} className="flex justify-between gap-4 border-b border-line py-3"><span>{a.fullName}, {a.phone}, {a.line1}, {a.district}</span><button type="button" className="min-h-11 underline" onClick={async () => { if (!confirm(`Delete the address for ${a.fullName}?`)) return; await api(`/account/addresses/${a.id}`, 'DELETE'); await load(); }}>Delete</button></li>)}</ul><AddressForm onSaved={load} /></div>}
-        {tab === 'profile' && <div className="grid gap-12"><Form submit="Save details" onSubmit={async (v) => { await api('/account/profile', 'PATCH', v); await refresh(); notify('Details saved'); }}><Field name="name" label="Full name" defaultValue={user.name} /><Field name="phone" label="Mobile number" type="tel" optional defaultValue={user.phone ?? ''} /></Form><Form submit="Change password" onSubmit={async (v, f) => { await api('/account/password', 'POST', v); f.reset(); notify('Password changed'); }}><Field name="currentPassword" label="Current password" type="password" autoComplete="current-password" /><Field name="newPassword" label="New password" type="password" autoComplete="new-password" minLength={8} /></Form></div>}
+        {tab === 'profile' && <div className="grid gap-12"><ProfileForm key={`${user.id}:${user.phone}`} user={user} /><Form submit="Change password" onSubmit={async (v, f) => { await api('/account/password', 'POST', v); f.reset(); notify('Password changed'); }}><Field name="currentPassword" label="Current password" type="password" autoComplete="current-password" /><Field name="newPassword" label="New password" type="password" autoComplete="new-password" minLength={8} /></Form></div>}
       </div></div>
   );
 }

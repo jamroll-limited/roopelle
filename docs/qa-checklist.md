@@ -15,7 +15,6 @@ Known sensitivity: one queue test timed out once on an overloaded machine (load 
 ## Bugs found and fixed during QA
 - Times were stored 6 hours early when the database server used Asia/Dhaka: the driver sends UTC, and the connection did not say so. Every connection now sets its time zone to UTC. Stored development times were moved forward 6 hours once, after a backup (`backups/roopelle_dev-before-timezone-fix.dump`). Never repeat that shift: the new import for production starts correct.
 - Product editor sent only the first of several chosen images; a session that ended threw away unsaved work.
-- Guests could reuse a one-per-customer coupon by leaving the email empty; uses are now counted by phone too.
 - Checkout choices waited for the server before changing.
 - Hand-picked homepage collections dropped the first choices when longer than the limit; promotions ignored their order.
 - Tracking links accepted `javascript:`; an unreachable image store was reported as "not found".
@@ -32,3 +31,13 @@ Known sensitivity: one queue test timed out once on an overloaded machine (load 
 - `"false"` in a query string was read as true.
 - Storefront showed deleted or changed products for up to 60 s.
 - Filter checkboxes lagged; low contrast on "Out of stock"; button names did not match their labels; six admin pages overflowed on phones.
+
+## Admin upgrade regression checks
+- Request a replacement phone code twice. Only the newest code works for the requesting Customer. Until then the old phone remains active. After the change, a guest checkout with the new number and no email still observes that Customer's coupon limit.
+- Save an unrelated setting while another admin edits return rules. The second change survives. Invalid templates or empty required choice lists must leave every setting unchanged.
+- Remove the last return rule, save and reload. The rules stay empty even though required choice lists cannot be cleared.
+- Select a Police station with a delivery override and compare the selected Zone, shipping line and order total.
+- Confirm a migrated last-unit order after another order's cancellation covered its backorder. Confirmation leaves zero on hand. Cancelling restores one unit.
+- Dismiss a shortage. A temporary stock increase inside one transaction must not reset it. A committed replenishment followed by a new shortage must list it again.
+- Upload a payout for a partial delivery before either the collected amount or the kept split is known. Expect an unmatched row and no refundable cash from the file. Complete a valid split and upload the correct amount; verify a single posting and no open issue.
+- Try rejecting an unpaid online order directly and in bulk. Neither action may change the order or payment.

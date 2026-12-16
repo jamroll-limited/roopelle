@@ -33,6 +33,7 @@ const num = (o: { number: number }) => `RP-${o.number}`;
 const to = async (id: string, ...steps: string[]) => {
   for (const status of steps) {
     if (status === 'REJECTED') await admin.post(`/admin/orders/${id}/reject`).send({ reason: 'Customer unreachable' }).expect(200);
+    else if (status === 'HANDED_OVER') await t.handOver(admin, id);
     else if (['DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'].includes(status)) {
       const o = await t.db.order.findUniqueOrThrow({ where: { id }, include: { items: true } });
       await admin.post(`/admin/orders/${id}/outcome`).send({ outcome: status, cashCollected: status === 'DELIVERED' ? String(o.grandTotal) : '0', lines: status === 'PARTIAL_DELIVERY' ? [{ itemId: o.items[0].id, keptQuantity: 1 }] : [] }).expect(200);
@@ -52,7 +53,13 @@ const staff = async (permissions: string[]) => {
   return c;
 };
 const adminId = async () => (await t.db.user.findUniqueOrThrow({ where: { email: 'admin@test.local' } })).id;
-const stem = () => String(randomInt(100000, 1000000));
+// The filter matches anywhere in a phone, including orders from other test files.
+let nextStem = 200000;
+async function unusedStem() {
+  let stem: string;
+  do { stem = String(nextStem++); } while (await t.db.order.findFirst({ where: { phone: { contains: stem } }, select: { id: true } }));
+  return stem;
+}
 const phoneOf = (s: string, i: number) => `018${s}${String(i).padStart(2, '0')}`;
 
 describe('Cancel before Handover', () => {
@@ -182,8 +189,8 @@ describe('an unpaid online order and the Pending queue', () => {
     expect((await logs(o.id)).some((l) => l.note === 'Payment confirmed')).toBe(false);
   });
 
-  it('stays out of Pending, in Awaiting payment, and cannot be confirmed or cancelled by staff until paid', async () => {
-    const v = vid(await make()); const s = stem(); const ph = phoneOf(s, 1);
+  it('stays in Awaiting payment and cannot be confirmed, rejected or cancelled by staff until paid', async () => {
+    const v = vid(await make()); const s = await unusedStem(); const ph = phoneOf(s, 1);
     const o = await prepaid(v, { phone: ph }); const cod = await buy(v, { phone: phoneOf(s, 2) });
     expect(await ids(`phone=${s}&status=PENDING`)).toEqual([cod.id]);
     expect(await ids(`phone=${s}&awaiting=1`)).toEqual([o.id]);
@@ -195,12 +202,16 @@ describe('an unpaid online order and the Pending queue', () => {
     await admin.patch(`/admin/orders/${o.id}/status`).send({ status: 'CONFIRMED' }).expect(400);
     await admin.patch(`/admin/orders/${o.id}/status`).send({ status: 'CANCELLED' }).expect(400);
     await cancel(o.id).expect(400);
+    const reason = 'Customer unreachable';
+    await admin.post(`/admin/orders/${o.id}/reject`).send({ reason }).expect(400);
+    const bulk = await admin.post('/admin/orders/bulk').send({ ids: [o.id], status: 'REJECTED', reason }).expect(200);
+    expect(bulk.body).toMatchObject({ updated: 0, failed: [{ message: expect.stringMatching(/not been paid/) }] });
     expect(await t.db.stockMovement.count({ where: { referenceId: o.id } })).toBe(0);
     expect(await status(o.id)).toBe('PENDING');
   });
 
   it('joins Pending only when the gateway callback succeeds, and a later failed callback cannot cancel it', async () => {
-    const v = vid(await make()); const s = stem();
+    const v = vid(await make()); const s = await unusedStem();
     const o = await prepaid(v, { phone: phoneOf(s, 1) }); const p = await pay(o.id);
     const validate = vi.spyOn(sslcommerz, 'validate').mockResolvedValue({ valid: true, amountMinor: Math.round(Number(p.amount) * 100), currency: p.currency, transactionId: p.id, raw: {} });
     await gateway(o.id, { val_id: 'v1', status: 'VALID' });
@@ -222,7 +233,7 @@ describe('an unpaid online order and the Pending queue', () => {
   });
 
   it('a failed or cancelled payment ends the order as Cancelled with payment Failed, never in Pending, and needs no stock back', async () => {
-    const v = vid(await make()); const before = await onHand(v); const s = stem();
+    const v = vid(await make()); const before = await onHand(v); const s = await unusedStem();
     for (const g of ['FAILED', 'CANCELLED']) {
       const o = await prepaid(v, { phone: phoneOf(s, g === 'FAILED' ? 1 : 2) });
       await gateway(o.id, { status: g });
@@ -272,7 +283,7 @@ describe('an unpaid online order and the Pending queue', () => {
 
 describe('status tabs', () => {
   it('count what each tab lists, under every filter, and say so with concrete numbers', async () => {
-    const v = vid(await make()); const s = stem();
+    const v = vid(await make()); const s = await unusedStem();
     const [savar, mirpur] = await t.db.policeStation.findMany({ where: { district: { name: 'Dhaka' }, name: { in: ['Savar', 'Mirpur Model'] } }, orderBy: { name: 'desc' } });
     const at = (i: number, station = savar.id) => buy(v, { phone: phoneOf(s, i), station });
     await at(1); await at(2, mirpur.id); const c = await at(3); const d = await at(4); const e = await at(5, mirpur.id); const f = await at(6); // the first two stay Pending
@@ -307,7 +318,7 @@ describe('status tabs', () => {
 
 describe('order list filters', () => {
   it('combine with AND: order date, Delivery date, Police station and phone', async () => {
-    const v = vid(await make()); const s = stem();
+    const v = vid(await make()); const s = await unusedStem();
     const [savar, mirpur] = await t.db.policeStation.findMany({ where: { district: { name: 'Dhaka' }, name: { in: ['Savar', 'Mirpur Model'] } }, orderBy: { name: 'desc' } });
     const o1 = await buy(v, { phone: phoneOf(s, 1), station: savar.id }); await confirm(o1.id).expect(200); // delivery tomorrow
     const o2 = await buy(v, { phone: phoneOf(s, 2), station: mirpur.id }); await confirm(o2.id, { deliveryDate: dhaka(4) }).expect(200);
@@ -392,7 +403,12 @@ describe('bulk status changes use the single-order rules', () => {
     expect(await t.db.order.findUniqueOrThrow({ where: { id: d.id } })).toMatchObject({ status: 'REJECTED', rejectReason: 'Customer unreachable' });
     r = await bulk([d.id, a.id], { status: 'CONFIRMED' });
     expect(r.updated).toBe(0); // closed and already-confirmed orders do not move back
-    r = await bulk([a.id, b.id], { status: 'HANDED_OVER' }); expect(r.updated).toBe(2);
+    const refused = await admin.patch(`/admin/orders/${a.id}/status`).send({ status: 'HANDED_OVER' }).expect(400);
+    expect(refused.body.message).toMatch(/accepted Handover.*Pathao booking/);
+    r = await bulk([a.id, b.id], { status: 'HANDED_OVER' });
+    expect(r).toEqual({ updated: 0, failed: [a, b].map((o) => ({ order: num(o), message: refused.body.message })) });
+    expect([await status(a.id), await status(b.id)]).toEqual(['PACKED', 'PACKED']);
+    await t.handOver(admin, a.id, b.id);
     for (const outcome of ['DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED']) {
       const res = await admin.patch(`/admin/orders/${a.id}/status`).send({ status: outcome }).expect(400);
       expect(res.body.message).toMatch(/delivery outcome/i);

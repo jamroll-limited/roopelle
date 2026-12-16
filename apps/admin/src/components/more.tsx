@@ -41,23 +41,25 @@ export function Homepage() {
 const SETTINGS: [string, string][] = [['store.name', 'Store name'], ['store.announcement', 'Announcement bar'], ['store.phone', 'Phone'], ['store.email', 'Email'], ['store.address', 'Address'], ['store.company', 'Parent company'], ['store.licence', 'Trade licence number'], ['store.returnWindow', 'Returns line on product pages']];
 const RETURN_RULES = 'store.returnRules';
 const CHOICES = [
-  { name: 'expense.categories', label: 'Expense categories', maxLength: 60, limit: 30, required: true, hint: 'Keep at least one category. Saved expenses keep their original category.' },
+  { name: 'expense.categories', label: 'Expense categories', maxLength: 60, limit: 30, hint: 'Saved expenses keep their original category.' },
   { name: 'adjustment.reasons', label: 'Stock adjustment reasons', maxLength: 80, hint: 'Shown when staff adjust stock.' },
   { name: 'order.rejectReasons', label: 'Order reject reasons', maxLength: 120, hint: 'For rejecting a pending order.' },
   { name: 'order.cancelReasons', label: 'Order cancel reasons', maxLength: 120, hint: 'For cancelling a confirmed or packed order.' },
   { name: 'returns.reasons', label: 'Return reasons', maxLength: 80, hint: 'Shown when staff receive a return.' },
   { name: 'drop.callOutcomes', label: 'Drop call outcomes', maxLength: 80, hint: 'Recorded calls keep their original outcome.' },
 ];
+const NETWORKS = ['Facebook', 'Instagram', 'X', 'LinkedIn', 'YouTube'];
 const SMS_PRICE = 'sms.pricePerPart';
 const LATE_RETURNS = 'returns.late';
 const ORDER_SMS_LABELS: Record<OrderSmsEvent, string> = { placed: 'Order placed', rejected: 'Order rejected', confirmed: 'Order confirmed', handedOver: 'Order handed over', delivered: 'Order delivered' };
 const TAG_RULES: [keyof typeof CUSTOMER_TAG_DEFAULTS, string, string][] = [['regularMin', 'Regular: delivered orders needed', 'Customers with this many delivered orders are tagged Regular.'], ['loyalMin', 'Loyal: delivered orders needed', 'Loyal also needs the success rate below.'], ['loyalRate', 'Loyal: success rate, percent', 'Delivered out of delivered plus returned.'], ['riskyRate', 'Risky: success rate below, percent', 'Below this rate a customer is tagged Risky, and Risky wins over Loyal.'], ['riskyMinOrders', 'Risky: delivered plus returned orders needed', 'Fewer finished orders than this never make a customer Risky.']];
 const ALERT_RULES: [keyof typeof DASHBOARD_ALERT_DEFAULTS, string, string][] = [['pendingHours', 'Pending orders: older than, hours', 'Pending orders waiting longer than this are listed on the dashboard.'], ['cashDays', 'Cash held: more than, days', 'A Delivery partner whose oldest unpaid delivery is older than this is listed.'], ['pathaoDays', 'Pathao unpaid: more than, days', 'Delivered Pathao parcels with no payout after this many days are listed.'], ['expiryDays', 'Batches expiring within, days', 'Batches with stock left that expire within this many days, or already have, are listed.'], ['belowCostDays', 'Sold below cost: look back, days', 'Order lines placed in this many days and priced under their Batch cost are listed.']];
+const serializeRules = (rules: string[]) => rules.map((s) => s.trim()).filter(Boolean).join('\n');
 function ReturnRules({ initial }: { initial: string }) {
   const [rules, setRules] = useState(() => initial.split(/\r?\n/).filter((s) => s.trim()));
   return <fieldset className="min-w-0 space-y-2">
     <legend className="label">Return rules on product pages</legend>
-    <input type="hidden" name={RETURN_RULES} value={rules.map((s) => s.trim()).filter(Boolean).join('\n')} />
+    <input type="hidden" name={RETURN_RULES} value={serializeRules(rules)} />
     {rules.map((rule, i) => <div key={i} className="flex items-start gap-2">
       <textarea rows={2} aria-label={`Return rule ${i + 1}`} className="field min-w-0" value={rule}
         onChange={(e) => setRules(rules.with(i, e.target.value.replace(/[\r\n]+/g, ' ')))} />
@@ -92,29 +94,42 @@ function SmsTemplate({ event, saved }: { event: OrderSmsEvent; saved: unknown })
 
 export function Settings() {
   const r = useData<{ key: string; value: unknown }[]>('/admin/settings'); const { notify } = useAdmin(); const val = (k: string) => r.data?.find((s) => s.key === k)?.value; const social = (val('store.social') ?? {}) as Record<string, string>;
-  return <><Head title="Store settings" /><PathaoSetup /><State {...r}><Form className="grid max-w-5xl gap-5 [&>.btn]:justify-self-start" submit="Save settings" onSubmit={async (v, form) => {
-    for (const [k] of TAG_RULES) await api(`/admin/settings/customers.${k}`, 'PUT', { value: Number(v[`customers.${k}`]) });
-    for (const [k] of ALERT_RULES) await api(`/admin/settings/dashboard.${k}`, 'PUT', { value: Number(v[`dashboard.${k}`]) });
-    for (const k of [...SETTINGS.map(([x]) => x), RETURN_RULES]) await api(`/admin/settings/${k}`, 'PUT', { value: v[k] ?? '' });
-    for (const { name } of CHOICES) await api(`/admin/settings/${name}`, 'PUT', { value: (v[name] ?? '').split('\n').map((x) => x.trim()).filter(Boolean) });
+  return <><Head title="Store settings" /><PathaoSetup /><State {...r}><Form key={JSON.stringify(r.data)} className="grid max-w-5xl gap-5 [&>.btn]:justify-self-start" submit="Save settings" onSubmit={async (v, form) => {
+    const patch: Record<string, unknown> = {};
+    function change(key: string, value: unknown, fallback: unknown) {
+      if (JSON.stringify(value) !== JSON.stringify(val(key) ?? fallback)) patch[key] = value;
+    }
+    for (const [k] of TAG_RULES) change(`customers.${k}`, Number(v[`customers.${k}`]), CUSTOMER_TAG_DEFAULTS[k]);
+    for (const [k] of ALERT_RULES) change(`dashboard.${k}`, Number(v[`dashboard.${k}`]), DASHBOARD_ALERT_DEFAULTS[k]);
+    for (const [k] of SETTINGS) change(k, v[k] ?? '', '');
+    const initialRules = serializeRules(String(val(RETURN_RULES) ?? '').split(/\r?\n/));
+    const rules = v[RETURN_RULES] ?? '';
+    if (rules !== initialRules) patch[RETURN_RULES] = rules;
+    for (const { name } of CHOICES) change(name, v[name].split('\n'), []);
     for (const e of ORDER_SMS_EVENTS) {
       const key = orderSmsKey(e);
       const value = v[key]?.trim() || ORDER_SMS_DEFAULTS[e];
-      await api(`/admin/settings/${key}`, 'PUT', { value });
+      change(key, value, ORDER_SMS_DEFAULTS[e]);
       const area = form.elements.namedItem(key);
       if (area instanceof HTMLTextAreaElement) area.value = value;
     }
-    await api(`/admin/settings/${SMS_PRICE}`, 'PUT', { value: (v[SMS_PRICE] ?? '').trim() || '0' });
-    await api('/admin/settings/store.social', 'PUT', { value: { ...Object.fromEntries(Object.entries(social).filter(([n]) => !['Facebook', 'Instagram', 'X', 'LinkedIn', 'YouTube'].includes(n))), ...Object.fromEntries(['Facebook', 'Instagram', 'X', 'LinkedIn', 'YouTube'].filter((n) => v[`s.${n}`]).map((n) => [n, v[`s.${n}`]])) } });
-    await api(`/admin/settings/${LATE_RETURNS}`, 'PUT', { value: v[LATE_RETURNS] === 'on' });
+    change(SMS_PRICE, v[SMS_PRICE]?.trim() || '0', '0');
+    change(LATE_RETURNS, v[LATE_RETURNS] === 'on', false);
+    const links = { ...social };
+    for (const name of NETWORKS) {
+      if (v[`s.${name}`]) links[name] = v[`s.${name}`];
+      else if (links[name]) delete links[name];
+    }
+    change('store.social', links, {});
+    if (Object.keys(patch).length) await api('/admin/settings', 'PATCH', patch);
     notify('Settings saved'); await r.reload();
   }}>
     <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Store details</h2>{SETTINGS.map(([k, l]) => <Field key={k} name={k} label={l} type={k === 'store.phone' ? 'tel' : k === 'store.email' ? 'email' : 'text'} optional={k !== 'store.name'} defaultValue={String(val(k) ?? '')} />)}</section>
     <section className="panel grid gap-5 lg:grid-cols-2">
-      <div className="lg:col-span-2"><h2 className="sec-h mb-1">Categories, reasons and outcomes</h2><p>Type a choice and select Create or press Enter. Remove a choice with its ×, then save settings.</p></div>
+      <div className="lg:col-span-2"><h2 className="sec-h mb-1">Categories, reasons and outcomes</h2><p>Keep at least one choice in each list. Type a choice and select Create or press Enter. Remove a choice with its ×, then save settings.</p></div>
       {CHOICES.map((choice) => {
         const items = val(choice.name);
-        return <ChoiceChips key={choice.name} {...choice} initial={Array.isArray(items) ? items.filter((x): x is string => typeof x === 'string' && !!x.trim()) : []} />;
+        return <ChoiceChips key={choice.name} {...choice} required initial={Array.isArray(items) ? items.filter((x): x is string => typeof x === 'string' && !!x.trim()) : []} />;
       })}
     </section>
     <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Returns</h2>
@@ -128,7 +143,7 @@ export function Settings() {
       {ORDER_SMS_EVENTS.map((event) => <SmsTemplate key={event} event={event} saved={val(orderSmsKey(event))} />)}
     </section>
     <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">SMS campaigns</h2><Field name={SMS_PRICE} label="Price per SMS part, BDT" hint="The gateway charge for one part. Campaign cost estimates multiply it by the parts and the Customers." inputMode="decimal" pattern="\d{1,10}(\.\d{1,2})?" placeholder="0.35" optional defaultValue={String(val(SMS_PRICE) ?? '')} /></section>
-    <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Social links</h2>{['Facebook', 'Instagram', 'X', 'LinkedIn', 'YouTube'].map((n) => <Field key={n} name={`s.${n}`} label={`${n} link`} type="url" pattern="https://.*" placeholder="https://" optional defaultValue={social[n] ?? ''} />)}</section>
+    <section className="panel grid gap-4 lg:grid-cols-2"><h2 className="sec-h mb-0 lg:col-span-2">Social links</h2>{NETWORKS.map((n) => <Field key={n} name={`s.${n}`} label={`${n} link`} type="url" pattern="https://.*" placeholder="https://" optional defaultValue={social[n] ?? ''} />)}</section>
   </Form></State></>;
 }
 export function Account() {

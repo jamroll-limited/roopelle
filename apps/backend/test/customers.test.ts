@@ -13,8 +13,8 @@ afterAll(async () => { await t.app.close(); });
 const phone = () => `019${randomInt(10000000, 100000000)}`;
 const letters = () => Array.from({ length: 10 }, () => String.fromCharCode(97 + randomInt(26))).join('');
 const sms = t.sms.driver as MemorySmsDriver;
-const otp = async (n: string, purpose: 'REGISTRATION' | 'PASSWORD_RESET') => {
-  await t.client().post('/auth/request-otp').set('X-Forwarded-For', `10.${randomInt(0, 256)}.${randomInt(0, 256)}.${randomInt(1, 255)}`).send({ phone: n, purpose }).expect(202);
+const otp = async (n: string, purpose: 'REGISTRATION' | 'PASSWORD_RESET' | 'PHONE_CHANGE', c = t.client()) => {
+  await c.post('/auth/request-otp').set('X-Forwarded-For', `10.${randomInt(0, 256)}.${randomInt(0, 256)}.${randomInt(1, 255)}`).send({ phone: n, purpose }).expect(202);
   return /code is (\d{6})/.exec(sms.sent.findLast((m) => m.to === n)!.message)![1]!;
 };
 const signUp = async (c: TestClient, n: string, status = 201, body: Record<string, unknown> = {}) =>
@@ -33,10 +33,13 @@ const finish = async (o: Order, flow: Flow) => {
     await admin.post(`/admin/orders/${o.id}/reject`).send({ reason: 'Customer unreachable' }).expect(200);
     return o;
   }
-  const steps = flow === 'drop' ? ['CONFIRMED'] : ['CONFIRMED', 'PACKED', 'HANDED_OVER'];
+  const steps = flow === 'drop' ? ['CONFIRMED'] : ['CONFIRMED', 'PACKED'];
   for (const status of steps) await admin.patch(`/admin/orders/${o.id}/status`).send({ status, notifyCustomer: false }).expect(200);
   if (flow === 'drop') await admin.post(`/admin/orders/${o.id}/cancel`).send({ reason: 'Out of stock' }).expect(200);
-  if (flow === 'deliver' || flow === 'return') await admin.post(`/admin/orders/${o.id}/outcome`).send(flow === 'deliver' ? { outcome: 'DELIVERED', cashCollected: String(o.grandTotal) } : { outcome: 'RETURNED', cashCollected: '0' }).expect(200);
+  else {
+    await t.handOver(admin, o.id);
+    await admin.post(`/admin/orders/${o.id}/outcome`).send(flow === 'deliver' ? { outcome: 'DELIVERED', cashCollected: String(o.grandTotal) } : { outcome: 'RETURNED', cashCollected: '0' }).expect(200);
+  }
   return o;
 };
 const place = async (n: string, flow: Flow) => finish(await buy(n), flow);
@@ -57,11 +60,54 @@ describe('Customers identified by phone', () => {
     await expect(t.db.user.create({ data: { name: 'Dup', phone: n, phoneKey: n } })).rejects.toThrow(/Unique constraint/);
 
     const mine = phone(); const c = t.client(); await signUp(c, mine);
-    await c.patch('/account/profile').send({ phone: `+88${n}` }).expect(409);
+    await c.patch('/account/profile').send({ phone: `+88${n}`, code: await otp(n, 'PHONE_CHANGE', c) }).expect(409);
     await admin.patch(`/admin/customers/${(await t.db.user.findUniqueOrThrow({ where: { phoneKey: mine } })).id}`).send({ phone: `88${n}` }).expect(409);
     await signUp(t.client(), mine, 409); // the owner of a number with a password cannot be registered again
-    const free = phone(); await c.patch('/account/profile').send({ phone: free }).expect(200);
-    expect(await t.db.user.findMany({ where: { phone: { in: [mine, free] } }, select: { phone: true, phoneKey: true } })).toEqual([{ phone: free, phoneKey: free }]);
+  });
+
+  it('only links guest purchases after the Customer verifies their new number', async () => {
+    const mine = phone(); const unrelated = phone(); const next = phone(); const c = t.client();
+    const { id } = (await signUp(c, mine)).body;
+    await c.patch('/account/profile').send({ name: 'New Name', phone: `+88${mine}` }).expect(200);
+    await c.patch('/account/profile').send({ name: 'Not saved', phone: unrelated }).expect(400);
+    expect((await c.get('/auth/me')).body.user).toMatchObject({ name: 'New Name', phone: mine });
+    expect((await buy(unrelated)).userId).not.toBe(id);
+    expect((await c.get('/account/orders').expect(200)).body).toEqual([]);
+
+    await t.client().post('/auth/request-otp').send({ phone: next, purpose: 'PHONE_CHANGE' }).expect(401);
+    await admin.post('/auth/request-otp').send({ phone: next, purpose: 'PHONE_CHANGE' }).expect(403);
+    await c.patch('/account/profile').send({ phone: next, code: await otp(next, 'REGISTRATION') }).expect(400);
+    const code = await otp(next, 'PHONE_CHANGE', c);
+    expect(await t.db.smsLog.findFirstOrThrow({ where: { phone: next, purpose: 'PHONE_CHANGE' } })).toMatchObject({ message: expect.stringContaining('******') });
+    const other = t.client(); await signUp(other, phone());
+    await other.patch('/account/profile').send({ phone: next, code }).expect(400);
+    await c.patch('/account/profile').send({ phone: next, code: '000000' }).expect(400);
+    expect((await c.get('/auth/me')).body.user.phone).toBe(mine);
+    const saved = await c.patch('/account/profile').send({ phone: `+88${next}`, code }).expect(200);
+    expect(saved.body).toEqual({ id, name: 'New Name', email: null, phone: next });
+    expect(await t.db.user.findUniqueOrThrow({ where: { id } })).toMatchObject({ phoneKey: next, phoneVerifiedAt: expect.any(Date) });
+    expect((await buy(next)).userId).toBe(id);
+    expect((await c.get('/account/orders').expect(200)).body).toHaveLength(1);
+    await t.client().post('/auth/reset-password-otp').send({ phone: next, code: await otp(next, 'PASSWORD_RESET'), password: 'NewPassword2' }).expect(204);
+  });
+
+  it('checks the same Customer’s coupon limit after their phone changes, even on guest checkout without email', async () => {
+    const code = uniq('ONE').toUpperCase();
+    await admin.post('/admin/coupons').send({ code, type: 'FIXED', value: '50', usageLimitPerCustomer: 1 }).expect(201);
+    const checkout = async (n: string) => {
+      const c = t.client();
+      await c.post('/cart/items').send({ variantId: product.variants[0].id, quantity: 1 }).expect(201);
+      await c.put('/cart/shipping').send({ district: 'Dhaka' }).expect(200);
+      await c.post('/cart/coupon').send({ code }).expect(200);
+      return c.post('/checkout').send({ phone: n, shippingAddress: { ...address, phone: n, policeStationId: await dhakaStationId(t.db) }, paymentMethod: 'cod', acceptTerms: true });
+    };
+    const before = phone(); const after = phone();
+    expect((await checkout(before)).status).toBe(201);
+    const owner = await t.db.user.findUniqueOrThrow({ where: { phoneKey: before } });
+    await admin.patch(`/admin/customers/${owner.id}`).send({ phone: after }).expect(200);
+    const again = await checkout(after);
+    expect([again.status, again.body.message]).toEqual([409, 'You have already used this coupon']);
+    expect((await customer(owner.id)).ordersCount).toBe(1);
   });
 
   it('a guest order creates the Customer from the shipping name, and a known phone reuses the Customer without touching the password', async () => {

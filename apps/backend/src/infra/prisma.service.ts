@@ -10,7 +10,8 @@ export class PrismaService extends PrismaClient implements OnModuleDestroy {
     // Poolers may ignore `options`; Supabase sessions are UTC already.
     // Longer limits than Prisma's 2 s and 5 s: a hosted database adds its network delay to every query.
     super({
-      adapter: new PrismaPg({ connectionString: config.DATABASE_URL, max: config.DATABASE_POOL_MAX, options: '-c timezone=UTC' }),
+      // Prisma issues sibling relation reads concurrently on a transaction's single connection.
+      adapter: new PrismaPg({ connectionString: config.DATABASE_URL, max: config.DATABASE_POOL_MAX, options: '-c timezone=UTC', pipeline: true }),
       transactionOptions: { maxWait: 10_000, timeout: 20_000 },
     });
   }

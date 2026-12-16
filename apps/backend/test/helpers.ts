@@ -18,6 +18,8 @@ export interface TestApp {
   register: (c: TestClient, data: { name: string; email: string; password: string }) => Promise<request.Response>;
   /** A client already signed in as the seeded Admin. */
   admin: () => Promise<TestClient>;
+  /** Scan packed orders and have the assigned Delivery man accept the Handover. */
+  handOver: (admin: TestClient, ...orderIds: string[]) => Promise<string>;
   raw: () => request.Agent;
 }
 export async function boot(): Promise<TestApp> {
@@ -39,7 +41,25 @@ export async function boot(): Promise<TestApp> {
     const code = /code is (\d{6})/.exec(sms.driver.sent.findLast((m) => m.to === phone)!.message)![1];
     return c.post('/auth/register').send({ ...data, phone, code }).expect(201);
   };
-  return { app, db, mail, sms, register, client, admin, raw: () => request(app.getHttpServer()) };
+  let rider: { client: TestClient; partnerId: string } | undefined;
+  const handOver = async (admin: TestClient, ...orderIds: string[]) => {
+    if (!rider) {
+      const email = `${uniq('rider')}@test.local`; const password = 'Password123';
+      const employeeId: string = (await admin.post('/admin/staff').send({ name: 'Test Rider', phone: '01700000000', joiningDate: '2024-01-01', email, password, roles: ['DELIVERY_MAN'] }).expect(201)).body.id;
+      const partnerId: string = (await admin.post('/admin/delivery-partners').send({ kind: 'IN_HOUSE', name: uniq('Rider '), employeeId, phone: '01811111111' }).expect(201)).body.id;
+      const c = client(); await c.post('/auth/login').send({ email, password }).expect(200);
+      rider = { client: c, partnerId };
+    }
+    const deliveryDate = new Date(Date.now() + 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
+    const id: string = (await admin.post('/admin/handovers').send({ partnerId: rider.partnerId, deliveryDate }).expect(201)).body.id;
+    for (const orderId of orderIds) {
+      const { invoiceNumber } = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { invoiceNumber: true } });
+      await admin.post(`/admin/handovers/${id}/scan`).send({ code: String(invoiceNumber) }).expect(200);
+    }
+    await rider.client.post(`/admin/me/handovers/${id}/accept`).send({ flagged: [] }).expect(200);
+    return id;
+  };
+  return { app, db, mail, sms, register, client, admin, handOver, raw: () => request(app.getHttpServer()) };
 }
 let n = 0;
 export const uniq = (p: string) => `${p}${Date.now().toString(36)}${n++}`;

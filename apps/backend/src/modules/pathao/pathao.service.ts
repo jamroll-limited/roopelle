@@ -180,8 +180,8 @@ export class PathaoService implements OnModuleInit {
       return refuse('The last booking got no answer from Pathao. Check the Pathao panel, then clear the check before booking again');
     }
     const cash = cashToCollect(o);
-    // Whole taka: Pathao takes an integer. shortcut: a total with paisa is rounded, not split; revisit if prices ever carry paisa.
-    const amountToCollect = Math.round(Number(cash));
+    const amountToCollect = Number(cash);
+    if (!Number.isSafeInteger(amountToCollect)) return refuse(`Pathao collects only whole taka. Adjust the order or verified advances so the cash due (${cash}) has no paisa before booking`);
     const claim = { state: 'STARTED' as const, startedAt: new Date(), failureReason: null, needsStaffCheck: false, staffCheckNote: null, amountToCollect: cash };
     const claimed = prior
       ? (await this.db.consignment.updateMany({ where: { orderId, state: 'FAILED' }, data: claim })).count === 1
@@ -215,13 +215,14 @@ export class PathaoService implements OnModuleInit {
       return tx.shipment.create({ data: { orderId, carrier: 'PATHAO', trackingNumber: res.consignmentId, trackingUrl: url } });
     });
     try {
-      await this.orders.transition(orderId, 'HANDED_OVER', actorId, `Booked with Pathao: ${res.consignmentId}`);
+      await this.db.$transaction((tx) => this.orders.handOverIn(tx, orderId, actorId, `Booked with Pathao: ${res.consignmentId}`));
     } catch (e) {
       // The parcel is booked but the order changed under us (cancelled meanwhile): staff decide.
       const reason = (e as Error).message;
       await this.db.consignment.update({ where: { orderId }, data: { needsStaffCheck: true, staffCheckNote: `Booked as ${res.consignmentId}, but the order could not move to Handed over: ${reason}` } });
       return refuse(`Booked with Pathao as ${res.consignmentId}, but the order could not move to Handed over: ${reason}`);
     }
+    await this.orders.notifyHandedOver(orderId);
     await this.orderSms.send(orderId, 'handedOver', { trackingUrl: url });
     await this.orders.sendShipmentEmail(shipment);
     return { orderId, orderNumber: orderNumber(o.number), ok: true, consignmentId: res.consignmentId, trackingUrl: url };
@@ -273,26 +274,29 @@ export class PathaoService implements OnModuleInit {
     const same = { from: order.status, to: order.status };
     const at = bdTime(e.updatedAt);
     if (at && c.lastEventAt && at < c.lastEventAt) return { ...same, changed: false };
+    const invoiceId = e.invoiceId?.trim() || undefined;
     // `order.paid` only links the payout invoice; the payout itself is posted by PathaoPayoutService once the invoice, collected amount and total fee are known.
     if (e.event === 'order.paid') {
-      if (e.invoiceId && e.invoiceId !== c.invoiceId) await this.db.consignment.update({ where: { id: c.id }, data: { invoiceId: e.invoiceId } });
+      if (invoiceId && invoiceId !== c.invoiceId) await this.db.consignment.update({ where: { id: c.id }, data: { invoiceId } });
       return { ...same, changed: false };
     }
     const rule = RULES[e.event] ?? {};
     const label = e.label ?? e.event;
     // A Resync of an order already past Handed over (polled only to find its payout invoice) is news only when Pathao's status text changed.
     const news = !resync || label !== c.pathaoStatus || (!!rule.to && order.status === 'HANDED_OVER');
-    const money = (v?: string) => { const n = Number(v); return v !== undefined && Number.isFinite(n) && n >= 0 ? n.toFixed(2) : undefined; };
+    // Blank webhook fields mean unknown, not a confirmed zero collection or fee.
+    const money = (v?: string) => v && /^\d{1,10}(\.\d{1,2})?$/.test(v.trim()) ? Number(v).toFixed(2) : undefined;
+    const collectedAmount = money(e.collectedAmount);
     await this.db.consignment.update({ where: { id: c.id }, data: {
       pathaoStatus: label,
       ...(at && (!c.lastEventAt || at > c.lastEventAt) ? { lastEventAt: at } : {}),
-      deliveryFee: money(e.deliveryFee), totalFee: money(e.totalFee), collectedAmount: money(e.collectedAmount), ...(e.invoiceId ? { invoiceId: e.invoiceId } : {}),
+      deliveryFee: money(e.deliveryFee), totalFee: money(e.totalFee), collectedAmount, invoiceId,
       ...(rule.to === 'DELIVERED' || rule.to === 'PARTIAL_DELIVERY' ? { deliveredAt: c.deliveredAt ?? at ?? new Date() } : {}),
       ...(rule.flag && news ? { needsStaffCheck: true, staffCheckNote: e.reason || label } : {}),
     } });
     if (!news) return { ...same, changed: false };
 
-    const detail = [e.reason, money(e.collectedAmount) && `collected ${money(e.collectedAmount)}`].filter(Boolean).join('; ');
+    const detail = [e.reason, collectedAmount && `collected ${collectedAmount}`].filter(Boolean).join('; ');
     let note = detail || undefined; let moved = false;
     if (rule.to && order.status === 'HANDED_OVER') {
       try {

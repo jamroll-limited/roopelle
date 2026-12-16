@@ -11,6 +11,7 @@ import { dhakaStart } from '../dashboard/order-filters.js';
 import { MissingGoodsService, returnedUnits } from '../delivery/missing-goods.service.js';
 import { deliveryPartnersOf } from '../delivery/partner-ledger.js';
 import { orderNumber } from '../orders/orders.service.js';
+import { partialTotal } from '../orders/outcome.js';
 import { fieldError } from '../purchases/purchases.service.js';
 import { lateReturnMinor } from '../reports/sold.js';
 import { spread, StockService } from '../stock/stock.service.js';
@@ -46,10 +47,8 @@ const dto = (r: Row): ReturnDTO => ({
  */
 async function rooms(db: Tx, order: { status: string; items: { id: string; quantity: number; keptQuantity: number | null }[] }) {
   const ids = order.items.map((i) => i.id);
-  const [missing, lines] = await Promise.all([
-    db.missingGoods.groupBy({ by: ['orderItemId'], where: { orderItemId: { in: ids } }, _sum: { quantity: true } }),
-    db.returnLine.findMany({ where: { orderItemId: { in: ids } }, select: { orderItemId: true, open: true, fitQuantity: true, unfitQuantity: true } }),
-  ]);
+  const missing = await db.missingGoods.groupBy({ by: ['orderItemId'], where: { orderItemId: { in: ids } }, _sum: { quantity: true } });
+  const lines = await db.returnLine.findMany({ where: { orderItemId: { in: ids } }, select: { orderItemId: true, open: true, fitQuantity: true, unfitQuantity: true } });
   return new Map(order.items.map((i) => {
     const mine = lines.filter((l) => l.orderItemId === i.id);
     const waiting = mine.some((l) => l.open);
@@ -111,9 +110,13 @@ export class ReturnsService {
   }
 
   private async where(f: ReturnFilter): Promise<Prisma.ReturnWhereInput> {
-    const num = /^(?:rp-)?(\d+)$/i.exec(f.q ?? '')?.[1];
     const order: Prisma.OrderWhereInput[] = [];
-    if (f.q) order.push(num ? { number: Number(num) } : { OR: [{ phone: { contains: f.q } }, { addresses: { some: { fullName: { contains: f.q, mode: 'insensitive' } } } }] });
+    if (f.q) {
+      const number = Number(/^(?:rp-)?(\d+)$/i.exec(f.q)?.[1]);
+      const matches: Prisma.OrderWhereInput[] = [{ phone: { contains: f.q } }, { addresses: { some: { fullName: { contains: f.q, mode: 'insensitive' } } } }];
+      if (number <= 2_147_483_647) matches.push({ number });
+      order.push({ OR: matches });
+    }
     if (f.partnerId) order.push(await this.carriedBy(f.partnerId));
     return {
       status: f.status, late: f.late,
@@ -123,7 +126,7 @@ export class ReturnsService {
     };
   }
 
-  /** Returns by the filters, newest first (`status=OPEN`: oldest first, the order Store works through them); `q` finds an order number. */
+  /** Returns by the filters, newest first (`status=OPEN`: oldest first); `q` finds a phone, name or order number. */
   async list(q: ReturnFilter & { page: number; perPage: number }): Promise<Paginated<ReturnDTO>> {
     const where = await this.where(q);
     const [total, rows] = await Promise.all([
@@ -171,6 +174,8 @@ export class ReturnsService {
     const late = await this.lateOn();
     try {
       const id = await this.db.$transaction(async (tx) => {
+        // Same lock order as a Manager changing the outcome.
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR NO KEY UPDATE`);
         await tx.$queryRaw(Prisma.sql`SELECT id FROM "OrderItem" WHERE "orderId" = ${orderId} ORDER BY id FOR UPDATE`);
         const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: { orderBy: { id: 'asc' } } } });
         if (order.status === 'DELIVERED') { if (!late) throw new BadRequestException('Late returns are off, so a Delivered order takes no Return. Turn them on in App settings to receive one.'); }
@@ -200,7 +205,16 @@ export class ReturnsService {
           if (kept === null || kept === item.keptQuantity) continue;
           await tx.orderItem.update({ where: { id: item.id }, data: { keptQuantity: kept } });
           const fromValue = order.status === 'PARTIAL_DELIVERY' ? null : String(item.keptQuantity ?? item.quantity);
+          item.keptQuantity = kept;
           await tx.orderLog.create({ data: { orderId, actorId: user.id, field: 'keptQuantity', itemId: item.id, fromValue, toValue: String(kept), note: 'Return received' } });
+        }
+        // Pathao counts the full sale at delivery. Finalize it once, when even the last omitted line is known.
+        if (order.status === 'PARTIAL_DELIVERY' && order.outcomeTotal === null && order.items.every((i) => i.keptQuantity !== null)) {
+          const total = partialTotal(order, new Map(order.items.map((i) => [i.id, i.keptQuantity!])));
+          const outcomeTotal = fromMinor(total);
+          await tx.order.update({ where: { id: orderId }, data: { outcomeTotal } });
+          if (order.paymentMethod === 'cod') await tx.payment.updateMany({ where: { orderId, provider: 'cod' }, data: { amount: outcomeTotal } });
+          await this.customers.lowerSpent(tx, order.userId, fromMinor(toMinor(order.grandTotal.toFixed(2)) - total));
         }
         const what = received.map((l) => `${l.quantity} x ${order.items.find((i) => i.id === l.orderItemId)!.productName}`).join(', ');
         await tx.orderLog.create({ data: { orderId, actorId: user.id, field: 'return', toValue: 'received', note: `${order.status === 'DELIVERED' ? 'Late return' : 'Return'} received: ${what}. Reason: ${input.reason}${input.note ? `. ${input.note}` : ''}` } });

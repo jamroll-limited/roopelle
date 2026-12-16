@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ImportsService } from '../src/modules/imports/imports.service.js';
 import { fetchImage, isPublicIp } from '../src/modules/imports/safe-fetch.js';
@@ -12,8 +13,16 @@ const run = async (csv: string, options: object) => {
   const id = await upload(csv);
   const v = (await admin.post(`/admin/imports/${id}/validate`).send({ options: { defaultStatus: 'ACTIVE', ...options } }).expect(200)).body;
   await admin.post(`/admin/imports/${id}/start`).expect(202);
-  for (let i = 0; i < 400; i++) { const j = (await admin.get(`/admin/imports/${id}`)).body; if (/COMPLETED|FAILED/.test(j.status)) return { id, v, j }; await new Promise((r) => setTimeout(r, 250)); }
-  throw new Error('Import did not finish');
+  let processed = 0;
+  let lastProgress = Date.now();
+  for (;;) {
+    const j = (await admin.get(`/admin/imports/${id}`).expect(200)).body;
+    if (/COMPLETED|FAILED/.test(j.status)) return { id, v, j };
+    if (j.processedRows > processed) { processed = j.processedRows; lastProgress = Date.now(); }
+    if (Date.now() - lastProgress > 30_000) throw new Error(`Import stalled at ${processed} rows (${j.status})`);
+    // A real BullMQ worker commits progress asynchronously; poll its HTTP status without flooding the API.
+    await delay(processed ? 1000 : 250);
+  }
 };
 
 describe('import', () => {
@@ -26,7 +35,7 @@ describe('import', () => {
     expect([j.status, j.createdCount, j.failedCount, j.processedRows]).toEqual(['COMPLETED', 1600, 0, 1600]);
     expect((await t.client().get('/products').query({ category: 'bulk' })).body.total).toBe(1600);
     expect((await t.client().get('/products').query({ category: 'bulk/sub-3' })).body.total).toBe(200);
-  }, 120_000);
+  }, 240_000);
 
   it('imports WooCommerce variable products', async () => {
     const k = uniq('W');

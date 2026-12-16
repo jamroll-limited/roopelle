@@ -262,14 +262,9 @@ describe('Return reasons', () => {
     expect((await admin.get('/admin/returns/reasons').expect(200)).body.reasons).toEqual(DEFAULT_REASONS);
   });
 
-  it('an empty list takes no Return, and a setting that is not a list reads as empty', async () => {
+  it('refuses settings that would leave no valid reason for receiving goods', async () => {
     const { o, line } = await lineOf(m2, v2); const lines = [{ orderItemId: line.id, quantity: 1 }];
-    try {
-      await setReasons([]);
-      await intake(admin, o, lines, { reason: 'Other' }).expect(400);
-      await admin.put('/admin/settings/returns.reasons').send({ value: 'Other' }).expect(200);
-      expect((await admin.get('/admin/returns/reasons').expect(200)).body).toEqual({ reasons: [] });
-    } finally { await setReasons(DEFAULT_REASONS); }
+    for (const value of [[], ['  '], 'Other']) await admin.put('/admin/settings/returns.reasons').send({ value }).expect(400);
     await intake(admin, o, lines).expect(200);
   });
 });

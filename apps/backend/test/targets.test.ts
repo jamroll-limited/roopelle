@@ -285,14 +285,15 @@ describe('who sees what', () => {
     expect(mine.target!.splits).toHaveLength(1);
     expect(mine.target!.splits[0]).toMatchObject({ employeeId: A.id, name: 'Asha Orders', salesValue: '40000.00', achieved: fromMinor(S.a1 + S.a2), delivered: 2 });
     expect(mine.target!.total).toBeUndefined(); expect(mine.target!.splitsTotal).toBeUndefined(); expect(mine.target!.difference).toBeUndefined(); expect(mine.candidates).toBeUndefined();
-    // Filtered on the server: nothing of the month total or the colleagues is anywhere in the response text.
-    const raw = (await A.c.get('/admin/targets/progress').expect(200)).text;
-    for (const secret of [B.id, M.id, 'Babul', 'Mahbub', '100000', '30000']) expect(raw).not.toContain(secret);
+    // Match entire amounts: generated employee IDs can contain the same digits.
+    const raw = JSON.stringify(mine);
+    for (const secret of [B.id, M.id, 'Babul', 'Mahbub']) expect(raw).not.toContain(secret);
+    expect(raw).not.toMatch(/\b(?:100000|30000|20000)\b/);
     // Another month where A has no split: nothing at all, not even that a Target exists.
     await save(admin, JULY, { salesValue: '900', splits: [{ employeeId: B.id, salesValue: '900' }] }).expect(200);
     const other = await progress(A.c, JULY);
     expect(other.target).toBeNull();
-    expect((await A.c.get(`/admin/targets/progress?month=${JULY}`).expect(200)).text).not.toContain('900');
+    expect(JSON.stringify(other)).not.toMatch(/\b900\b/);
 
     expect((await progress(B.c)).target!.splits.map((s) => s.employeeId)).toEqual([B.id]);
     // Someone with no split, and a Role that sees the Dashboard but is not credited: no Target to show.

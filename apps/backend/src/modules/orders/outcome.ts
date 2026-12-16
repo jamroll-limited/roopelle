@@ -39,7 +39,18 @@ function prorate(amount: number, part: number, whole: number) {
  * delivered and packed. All in minor units, each proration rounded to the nearest poisha.
  */
 export function partialTotal(o: OutcomeOrder, kept: Map<string, number>): number {
-  const keptSubtotal = o.items.reduce((s, i) => s + prorate(minor(i.lineTotal), kept.get(i.id) ?? 0, i.quantity), 0);
+  let keptSubtotal = 0; let keptUnits = 0; let ordered = 0;
+  for (const item of o.items) {
+    const n = kept.get(item.id);
+    if (n === undefined) throw fail('lines', 'Give the kept quantity of every line');
+    if (n < 0 || item.quantity <= 0) throw fail('lines', 'Invalid quantity for a Partial delivery');
+    if (n > item.quantity) throw fail('lines', `Kept quantity cannot be more than the ${item.quantity} ordered`);
+    keptUnits += n;
+    ordered += item.quantity;
+    keptSubtotal += prorate(minor(item.lineTotal), n, item.quantity);
+  }
+  if (keptUnits === 0) throw fail('lines', 'Nothing was kept: mark the order Returned');
+  if (keptUnits === ordered) throw fail('lines', 'Everything was kept: mark the order Delivered');
   const subtotal = minor(o.subtotal);
   const discount = subtotal > 0 ? prorate(minor(o.discountTotal), keptSubtotal, subtotal) : 0;
   return keptSubtotal - discount + minor(o.shippingTotal) + minor(o.packagingTotal) + minor(o.taxTotal);
@@ -57,14 +68,8 @@ export function settleOutcome(o: OutcomeOrder, input: DeliveryOutcomeInput): Set
       const item = o.items.find((i) => i.id === l.itemId);
       if (!item) throw fail('lines', 'A line does not belong to this order');
       if (kept.has(l.itemId)) throw fail('lines', 'A line is listed twice');
-      if (l.keptQuantity > item.quantity) throw fail('lines', `Kept quantity cannot be more than the ${item.quantity} ordered`);
       kept.set(l.itemId, l.keptQuantity);
     }
-    if (kept.size !== o.items.length) throw fail('lines', 'Give the kept quantity of every line');
-    const keptUnits = [...kept.values()].reduce((s, n) => s + n, 0);
-    const ordered = o.items.reduce((s, i) => s + i.quantity, 0);
-    if (keptUnits === 0) throw fail('lines', 'Nothing was kept: mark the order Returned');
-    if (keptUnits === ordered) throw fail('lines', 'Everything was kept: mark the order Delivered');
     total = partialTotal(o, kept);
   }
   const expected = o.paymentStatus === 'PAID' ? 0 : Math.max(0, total - verifiedTotal(o.advances));

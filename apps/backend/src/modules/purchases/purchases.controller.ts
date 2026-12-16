@@ -27,7 +27,7 @@ export class PurchasesController {
 
   @RequirePermission(P.PURCHASE_MANAGE) @Post('purchases')
   async create(@ZBody(purchaseInputSchema) b: PurchaseInput, @Req() req: AppRequest) {
-    const p = await this.purchases.create(b, req.user!.id);
+    const p = await this.purchases.create(b, req.user!.id, req.user!.permissions.includes(P.PRODUCT_COST));
     await this.audit.log(req.user!.id, 'purchase.create', 'Purchase', p.id, undefined, { number: p.purchaseNumber, supplierId: p.supplierId, total: p.total, paid: p.paid, lines: p.lines.length, issueId: p.issueId }, req.ip);
     return p;
   }
@@ -40,7 +40,7 @@ export class PurchasesController {
   variants(@ZQuery(variantQuery) q: z.infer<typeof variantQuery>) { return this.purchases.variants(q.q); }
 
   @RequirePermission(P.PURCHASE_VIEW) @Get('purchases/:id')
-  detail(@Param('id') id: string) { return this.purchases.detail(id); }
+  detail(@Param('id') id: string, @Req() req: AppRequest) { return this.purchases.detail(id, req.user!.permissions.includes(P.PRODUCT_COST)); }
 
   @RequirePermission(P.PURCHASE_MANAGE) @Post('purchase-issues')
   async recordIssue(@ZBody(purchaseIssueInputSchema) b: PurchaseIssueInput, @Req() req: AppRequest) {
@@ -50,14 +50,14 @@ export class PurchasesController {
   }
 
   @RequirePermission(P.PURCHASE_VIEW) @Get('purchase-issues')
-  issues(@ZQuery(issueQuery) q: z.infer<typeof issueQuery>) { return this.purchases.issues(q, { page: q.page, perPage: q.perPage }); }
+  issues(@ZQuery(issueQuery) q: z.infer<typeof issueQuery>, @Req() req: AppRequest) { return this.purchases.issues(q, req.user!.permissions.includes(P.PRODUCT_COST), { page: q.page, perPage: q.perPage }); }
 
   @RequirePermission(P.PURCHASE_VIEW) @Get('purchase-issues/options')
   issueOptions() { return this.purchases.issueOptions(); }
 
   @RequirePermission(P.PURCHASE_VIEW, P.REPORT_VIEW) @Get('purchase-issues/export.csv')
   async exportIssues(@ZQuery(issueFilters) q: z.infer<typeof issueFilters>, @Req() req: AppRequest, @Res() res: Response) {
-    const { items } = await this.purchases.issues(q);
+    const { items } = await this.purchases.issues(q, req.user!.permissions.includes(P.PRODUCT_COST));
     await this.audit.log(req.user!.id, 'purchase-issue.export', 'PurchaseIssue', null, undefined, { rows: items.length }, req.ip);
     const head = ['Date', 'Employee', 'Supplier', 'Product', 'Variant', 'SKU', 'Requested', 'Available', 'Max unit price', 'Quoted unit price', 'Bought', 'Bought unit price (average)', 'Bought total', 'Purchase', 'Invoice date', 'Note'];
     res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="purchase-issues.csv"', 'Cache-Control': 'no-store' })

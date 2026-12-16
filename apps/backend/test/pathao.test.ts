@@ -171,7 +171,7 @@ describe('Booking a Consignment', () => {
     expect(await t.db.auditLog.count({ where: { action: 'pathao.book' } })).toBeGreaterThan(0);
 
     // The cash to collect is the whole total for an unpaid COD order, and nothing once paid.
-    expect(fake.bookings.get(r.consignmentId!)!.input.amountToCollect).toBe(Math.round(Number(before.grandTotal)));
+    expect(fake.bookings.get(r.consignmentId!)!.input.amountToCollect).toBe(Number(before.grandTotal));
     expect((await consignment(id)).amountToCollect.toFixed(2)).toBe(before.grandTotal.toFixed(2));
     const paid = await bookOne(await packed({ paid: true }));
     expect(fake.bookings.get(paid.consignmentId!)!.input.amountToCollect).toBe(0);
@@ -606,6 +606,11 @@ describe('The Pathao adapter', () => {
     expect(calls[1]).toMatchObject({ method: 'POST', auth: 'Bearer tok1' });
     expect(calls[1].body).toEqual({ store_id: 4242, merchant_order_id: 'RP-1', recipient_name: 'Test Buyer', recipient_phone: '01712345678', recipient_address: 'House 1, Road 2, Mirpur, Dhaka', delivery_type: 48, item_type: 2, item_quantity: 1, item_weight: 0.5, amount_to_collect: 1070 });
     expect(calls[2].body).toMatchObject({ recipient_city: 1, recipient_zone: 10, recipient_area: 100 });
+  });
+
+  it.each(['{"data":', '{}', '{"data":{"consignment_id":"  "}}'])('treats HTTP success without a usable booking as uncertain: %s', async (body) => {
+    stub((c) => c.url.endsWith('/issue-token') ? token(1) : new Response(body, { status: 200 }));
+    await expect(new HttpPathaoAdapter(creds).createOrder(parcel)).rejects.toBeInstanceOf(PathaoTimeoutError);
   });
 
   it('logs in again after a 401, and turns refusals, 5xx and silence into the right errors', async () => {

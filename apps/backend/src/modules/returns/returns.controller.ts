@@ -53,5 +53,5 @@ export class ReturnsController {
   writeOff(@Param('id') id: string, @ZBody(unfitWriteOffSchema) b: z.infer<typeof unfitWriteOffSchema>, @Req() req: AppRequest) { return this.unfit.writeOff(id, b, { id: req.user!.id, canApprove: req.user!.permissions.includes(P.ADJUSTMENT_APPROVE) }, req.ip); }
   /** Send Unfit stock back to the Supplier that sold the Batch; credits their ledger at Batch cost. */
   @RequirePermission(P.RETURN_CHECK, P.SUPPLIER_EDIT) @HttpCode(200) @Post('unfit/:id/supplier-return')
-  supplierReturn(@Param('id') id: string, @ZBody(supplierReturnSchema) b: z.infer<typeof supplierReturnSchema>, @Req() req: AppRequest) { return this.unfit.supplierReturn(id, b, req.user!.id, req.ip); }
+  supplierReturn(@Param('id') id: string, @ZBody(supplierReturnSchema) b: z.infer<typeof supplierReturnSchema>, @Req() req: AppRequest) { return this.unfit.supplierReturn(id, b, req.user!.id, req.user!.permissions.includes(P.PRODUCT_COST), req.ip); }
 }

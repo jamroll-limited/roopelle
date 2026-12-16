@@ -115,7 +115,7 @@ export class AdminCatalogController {
   @RequirePermission(P.PRODUCT_VIEW) @Get('inventory/low-stock')
   lowStock() { return this.stock.lowStock(1000); }
   @RequirePermission(P.PRODUCT_VIEW) @Get('inventory/:variantId/stock-card')
-  stockCard(@Param('variantId') variantId: string) { return this.stock.card(variantId); }
+  stockCard(@Param('variantId') variantId: string, @Req() req: AppRequest) { return this.stock.card(variantId, req.user!.permissions.includes(P.PRODUCT_COST)); }
 
   /* ---------- taxonomy ---------- */
   @RequirePermission(P.PRODUCT_VIEW) @Get('categories') categories() { return this.db.category.findMany({ orderBy: [{ path: 'asc' }] }); }

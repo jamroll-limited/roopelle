@@ -91,6 +91,25 @@ describe('lines can be edited, removed and added by hand', () => {
     expect(ofVariant(await plan(), v.id)[0].quantity).toBe(24);
   });
 
+  it('keeps a shortage dismissed when releasing and retaking a hold still leaves stock low at commit', async () => {
+    const v = await make(1, 2); const line = ofVariant(await plan(), v.id)[0];
+    await admin.delete(`/admin/purchase-plan/lines/${line.id}`).expect(204);
+    await t.db.$transaction([4, 2].map((quantity) => t.db.inventory.update({ where: { variantId: v.id }, data: { quantity } })));
+    expect(ofVariant(await plan(), v.id)).toEqual([]);
+  });
+
+  it('forgets a dismissed shortage when a receipt clears it, even if stock falls before the next plan read', async () => {
+    const v = await make(0, 2); const line = ofVariant(await plan(), v.id)[0];
+    await admin.delete(`/admin/purchase-plan/lines/${line.id}`).expect(204);
+    const s = await supplier();
+    await buy(s.id, [{ variantId: v.id, quantity: 2 }]).expect(201);
+    expect(ofVariant(await plan(), v.id)).toEqual([]);
+    const receipt = (await buy(s.id, [{ variantId: v.id, quantity: 1 }]).expect(201)).body;
+    const [reason] = (await admin.get('/admin/adjustments/reasons').expect(200)).body as string[];
+    await admin.post('/admin/adjustments').field('variantId', v.id).field('batchId', receipt.lines[0].batchId).field('direction', 'MINUS').field('quantity', '1').field('reason', reason).field('note', 'Broken bottle').expect(201);
+    expect(ofVariant(await plan(), v.id)).toMatchObject([{ source: 'AUTO', quantity: 2 }]);
+  });
+
   it('removes a line, and a removed automatic line stays off the plan while its reason lasts', async () => {
     const v = await make(0); const r = await request();
     const lines = await plan();

@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req, Res } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Patch, Post, Put, Req, Res } from '@nestjs/common';
 import { addressSchema, changePasswordSchema, forgotPasswordSchema, loginSchema, registerSchema, resetPasswordSchema, updateProfileSchema, type AddressInput, type SessionUserDTO } from '@roopelle/shared';
 import { otpRequestSchema, otpResetSchema } from '@roopelle/shared';
 import type { Response } from 'express';
@@ -52,7 +52,8 @@ export class AuthController {
   @Get('auth/me') me(@CurrentUser() u?: SessionUserDTO) { return { user: u ?? null }; }
   @HttpCode(202) @Post('auth/request-otp')
   async requestOtp(@ZBody(otpRequestSchema) b: z.infer<typeof otpRequestSchema>, @Req() req: AppRequest) {
-    await this.otp.request(b.phone, b.purpose, req.ip ?? 'unknown');
+    if (b.purpose === 'PHONE_CHANGE' && req.user?.isStaff) throw new ForbiddenException('Only Customers can request a phone change code');
+    await this.otp.request(b.phone, b.purpose, req.ip ?? 'unknown', req.user?.id);
     return { message: 'An SMS code has been sent. It expires in 5 minutes.' };
   }
   @HttpCode(204) @Post('auth/reset-password-otp')
@@ -68,7 +69,14 @@ export class AuthController {
   async password(@ZBody(changePasswordSchema) b: { currentPassword: string; newPassword: string }, @Req() req: AppRequest) { await this.auth.changePassword(req.user!.id, req.sessionId!, b.currentPassword, b.newPassword); }
   @RequireAuth() @Patch('account/profile')
   async profile(@ZBody(updateProfileSchema) b: z.infer<typeof updateProfileSchema>, @CurrentUser() u: SessionUserDTO, @Req() req: AppRequest) {
-    if (b.phone !== undefined) await this.customers.setPhone(u.id, b.phone);
+    if (u.isStaff && b.code !== undefined) throw new BadRequestException('Staff contact changes do not use SMS codes');
+    if (b.phone !== undefined && b.phone !== u.phone) {
+      if (!u.isStaff) {
+        if (!b.code) throw new BadRequestException('Verify the new mobile number with an SMS code');
+        await this.otp.consume(b.phone, 'PHONE_CHANGE', b.code, u.id);
+      }
+      await this.customers.setPhone(u.id, b.phone, u.isStaff ? null : new Date());
+    }
     if (b.name !== undefined) await this.db.user.update({ where: { id: u.id }, data: { name: b.name } });
     if (u.isStaff) await this.audit.log(u.id, 'staff.profile', 'User', u.id, { name: u.name, phone: u.phone }, b, req.ip);
     return this.db.user.findUniqueOrThrow({ where: { id: u.id }, select: { id: true, name: true, email: true, phone: true } });

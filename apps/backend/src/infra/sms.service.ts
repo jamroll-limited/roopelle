@@ -1,5 +1,5 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
-import { normalizeBdPhone } from '@roopelle/shared';
+import { normalizeBdPhone, otpRequestSchema } from '@roopelle/shared';
 import { config } from '../config.js';
 import { PrismaService } from './prisma.service.js';
 
@@ -40,7 +40,7 @@ export class SmsService {
   /** `campaignId` links the SmsLog row to the SMS campaign that sent it, `orderId` to the order it is about. Resolves to whether the gateway accepted the message (only OTP purposes throw on failure). */
   async send(to: string, message: string, purpose = 'GENERAL', campaignId?: string, orderId?: string): Promise<boolean> {
     const phone = normalizeBdPhone(to);
-    const otp = purpose === 'REGISTRATION' || purpose === 'PASSWORD_RESET';
+    const otp = otpRequestSchema.shape.purpose.options.some((p) => p === purpose);
     // Persist only a safe summary: gateway replies can echo the entire OTP message.
     const row = await this.db.smsLog.create({ data: { phone, purpose, message: otp ? message.replace(/\d/g, '*') : message, result: 'PENDING', campaignId, orderId } });
     let failed = false; let gatewayResult = 'Accepted';

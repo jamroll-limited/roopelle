@@ -212,9 +212,13 @@ export class ImportsService implements OnModuleInit {
       const maps = p.id ? await tx.productMigration.findMany({ where: { source: SOURCE, sourceProductId: p.id, product: { deletedAt: null } } }) : [];
       const skus = [p.sku, ...g.variations.map((v) => v.sku)].filter(Boolean);
       const mapped = maps.find((m) => !m.sourceVariationId);
-      const found = mapped ? await tx.product.findUnique({ where: { id: mapped.productId }, include: adminProductInclude })
-        : skus.length ? await tx.product.findFirst({ where: { deletedAt: null, OR: [...(p.sku ? [{ sku: { equals: p.sku, mode: 'insensitive' as const } }] : []), { variants: { some: { sku: { in: skus, mode: 'insensitive' } } } }] }, include: adminProductInclude }) : null;
-      if (found && o.mode === 'create_only') return null;
+      // A miss with adminProductInclude still issues a query for each nested relation.
+      const match = mapped ? { id: mapped.productId } : skus.length ? await tx.product.findFirst({
+        where: { deletedAt: null, OR: [...(p.sku ? [{ sku: { equals: p.sku, mode: 'insensitive' as const } }] : []), { variants: { some: { sku: { in: skus, mode: 'insensitive' } } } }] },
+        select: { id: true },
+      }) : null;
+      if (match && o.mode === 'create_only') return null;
+      const found = match ? await tx.product.findUniqueOrThrow({ where: { id: match.id }, include: adminProductInclude }) : null;
       if (!found && o.mode === 'update_only') return null;
       const can = (f: NonNullable<ImportOptions['updateFields']>[number]) => !o.updateFields?.length || o.updateFields.includes(f);
       /** Name and price are always needed to create a product. */
@@ -275,19 +279,16 @@ export class ImportsService implements OnModuleInit {
         seoTitle: or(can('seo'), p.get('seoTitle'), (v) => v.slice(0, 200), found?.seoTitle ?? null as never), seoDescription: or(can('seo'), p.get('seoDescription'), (v) => v.slice(0, 400), found?.seoDescription ?? null as never),
         lengthMm: mm('length', found?.lengthMm), widthMm: mm('width', found?.widthMm), heightMm: mm('height', found?.heightMm), specs, variants, imageIds: found?.images.map((i) => i.id) ?? [],
       });
-      const id = await this.products.save(input, found?.id ?? null, null, tx);
-      // save() numbers variants in the order given, so the first rows are the ones from the file.
-      const saved = await tx.productVariant.findMany({ where: { productId: id, position: { lt: rows.length }, ...(found ? { OR: [{ id: { in: [...taken] } }, { id: { notIn: found.variants.map((v) => v.id) } }] } : {}) }, orderBy: { position: 'asc' }, include: { inventory: true } });
-      if (saved.length !== rows.length) throw new Error('The saved variations do not match the file');
+      const { id, variantIds } = await this.products.save(input, found?.id ?? null, null, tx);
+      // Staff-only variants follow the file's variants, in the same order passed to save().
       for (const [i, r] of rows.entries()) {
-        const v = saved[i];
-        if (found && can('stock') && !fresh[i] && /^\d+$/.test(r.get('stock')) && v.inventory) await this.stock.importTo(tx, v.id, Number(r.get('stock')), jobId);
+        if (found && can('stock') && !fresh[i] && /^\d+$/.test(r.get('stock'))) await this.stock.importTo(tx, variantIds[i], Number(r.get('stock')), jobId);
         if (p.type === 'VARIABLE') { if (fresh[i]) n.variationsCreated++; else n.variationsUpdated++; }
       }
       if (found) await this.aggregates.refreshProduct(id, tx);
       const map = (sourceVariationId: string, sku: string, variantId: string | null) => tx.productMigration.upsert({ where: { source_sourceProductId_sourceVariationId: { source: SOURCE, sourceProductId: p.id, sourceVariationId } }, create: { source: SOURCE, sourceProductId: p.id, sourceVariationId, sourceSku: sku || null, productId: id, variantId, jobId, lastJobId: jobId }, update: { sourceSku: sku || null, productId: id, variantId, lastJobId: jobId } });
-      if (p.id) { await map('', p.sku, p.type === 'VARIABLE' ? null : saved[0].id); if (p.type === 'VARIABLE') for (const [i, r] of rows.entries()) if (r.id) await map(r.id, r.sku, saved[i].id); }
-      return { id, n, outcome: (found ? 'updated' : 'created') as Outcome, variantIds: saved.map((v) => v.id) };
+      if (p.id) { await map('', p.sku, p.type === 'VARIABLE' ? null : variantIds[0]); if (p.type === 'VARIABLE') for (const [i, r] of rows.entries()) if (r.id) await map(r.id, r.sku, variantIds[i]); }
+      return { id, n, outcome: (found ? 'updated' : 'created') as Outcome, variantIds };
     }, { timeout: 60_000 });
     if (!r) return 'skipped';
     for (const k of Object.keys(total) as (keyof Counts)[]) total[k] += r.n[k];

@@ -104,7 +104,8 @@ describe('Scanning parcels into a Handover', () => {
     const [a, b] = [await man(), await man()];
     const h = await open(a);
     const [cod, paid, third] = [await order(), await order({ paid: true }), await order()];
-    for (const o of [cod, paid, third]) await scan(h, o).expect(200);
+    const store = await staff(['STORE']);
+    for (const o of [cod, paid, third]) await scan(h, o, store.c).expect(200);
     const now = await get(h);
     expect(now.parcels).toBe(3);
     expect(now.cashToCollect).toBe((Number(cod.grandTotal) + Number(third.grandTotal)).toFixed(2));
@@ -112,6 +113,9 @@ describe('Scanning parcels into a Handover', () => {
 
     expect((await admin.delete(`/admin/handovers/${h.id}/items/${third.id}`).expect(200)).body).toMatchObject({ parcels: 2, cashToCollect: cod.grandTotal.toFixed(2) });
     await admin.delete(`/admin/handovers/${h.id}/items/${third.id}`).expect(404);
+    const scans = await t.db.auditLog.findMany({ where: { entityId: h.id, action: 'handover.scan' } });
+    expect(scans).toHaveLength(3);
+    expect(scans).toContainEqual(expect.objectContaining({ actorId: store.id, ip: expect.any(String), after: { orderId: third.id } }));
     await scan(await open(b), third).expect(200);
   });
 
@@ -123,6 +127,7 @@ describe('Scanning parcels into a Handover', () => {
       const res = await Promise.all([scan(h1, o), scan(h2, o)]);
       expect(res.map((r) => r.status).sort()).toEqual([200, 400]);
       expect(await t.db.handoverItem.count({ where: { orderId: o.id, open: true } })).toBe(1);
+      expect(await t.db.auditLog.count({ where: { action: 'handover.scan', after: { path: ['orderId'], equals: o.id } } })).toBe(1);
     }
     // The database says so too, not only the service.
     const o = await order(); await scan(h1, o).expect(200);

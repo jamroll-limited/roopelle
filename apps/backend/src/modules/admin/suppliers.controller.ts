@@ -59,5 +59,5 @@ export class SuppliersController {
   async ledger(@Param('id') id: string) { return this.purchases.ledger(await this.find(id)); }
 
   @RequirePermission(P.LEDGER_VIEW) @Get('supplier-returns/:id')
-  supplierReturn(@Param('id') id: string) { return this.purchases.supplierReturn(id); }
+  supplierReturn(@Param('id') id: string, @Req() req: AppRequest) { return this.purchases.supplierReturn(id, req.user!.permissions.includes(P.PRODUCT_COST)); }
 }

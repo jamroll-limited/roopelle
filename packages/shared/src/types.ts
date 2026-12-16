@@ -184,9 +184,9 @@ export interface PathaoPayoutResultDTO { matched: number; alreadyPosted: number;
 export interface PathaoPayoutIssueDTO {
   id: string; code: string; source: 'WEBHOOK' | 'FILE'; invoiceId: string | null; consignmentId: string | null; orderNumber: string | null; reason: string; createdAt: string;
 }
-/** A delivered Pathao consignment with no payout posted after 7 Bangladesh calendar days. `fee` is null until Pathao reported it; `expected` is collected minus fee. */
+/** Unpaid after the configured delivery age. For partial delivery, collection is unknown until Pathao reports it or return intake confirms the kept sale. Expected requires both collection and fee. */
 export interface PathaoUnpaidDTO {
-  orderId: string; orderNumber: string; consignmentId: string; invoiceId: string | null; deliveredAt: string; ageDays: number; collected: string; fee: string | null; expected: string | null;
+  orderId: string; orderNumber: string; consignmentId: string; invoiceId: string | null; deliveredAt: string; ageDays: number; collected: string | null; fee: string | null; expected: string | null;
 }
 
 /** One order line of a Handed-over (or finished) order as the Delivery man and Store see it. `refused` is `quantity - keptQuantity` once an outcome is set, else 0; `missing` is what Store recorded as not brought back. */
@@ -215,7 +215,7 @@ export interface UnfitItemDTO {
   orderId: string; orderNumber: string; quantity: number; remaining: number; pending: number; available: number; reason: string; createdAt: string;
   supplier: { id: string; name: string } | null; unitCost: string | null;
 }
-export interface SupplierReturnDTO { id: string; supplierId: string; supplierName: string; variantId: string; productName: string; batchCode: string; quantity: number; unitCost: string; amount: string; note: string | null; createdAt: string }
+export interface SupplierReturnDTO { id: string; supplierId: string; supplierName: string; variantId: string; productName: string; batchCode: string; quantity: number; unitCost?: string; amount?: string; note: string | null; createdAt: string }
 
 /** One scanned parcel of a Handover. `cashToCollect` is what the Delivery man takes at the door (0.00 when already paid). */
 export interface HandoverItemDTO {

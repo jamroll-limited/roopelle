@@ -47,8 +47,8 @@ export function SupplierReturnDetail({ id }: { id: string }) {
         <div className="sm:col-span-2"><dt className="label">Product</dt><dd>{[x.productName, x.variantName, x.sku].filter(Boolean).join(' · ')}</dd></div>
         <div><dt className="label">Batch</dt><dd>{can(P.PRODUCT_VIEW) ? <A href={`/stock/${x.variantId}`}>{x.batchCode}</A> : x.batchCode}{x.expiresAt && ` · expires ${day(x.expiresAt)}`}</dd></div>
         <div><dt className="label">Returned units</dt><dd>{x.quantity}</dd></div>
-        <div><dt className="label">Unit cost</dt><dd>{formatBDT(x.unitCost)}</dd></div>
-        <div><dt className="label">Ledger credit</dt><dd className="text-xl font-semibold text-ink">{formatBDT(x.amount)}</dd></div>
+        {x.unitCost && <div><dt className="label">Unit cost</dt><dd>{formatBDT(x.unitCost)}</dd></div>}
+        {x.amount && <div><dt className="label">Ledger credit</dt><dd className="text-xl font-semibold text-ink">{formatBDT(x.amount)}</dd></div>}
         <div className="sm:col-span-3"><dt className="label">Why it was unfit</dt><dd>{x.reason}</dd></div>
         {x.note && <div className="sm:col-span-3"><dt className="label">Return note</dt><dd className="whitespace-pre-wrap">{x.note}</dd></div>}
       </dl>

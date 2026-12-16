@@ -12,6 +12,7 @@ const order = async (o: { phone?: string; quantity?: number; price?: string; nam
 const to = async (id: string, ...s: string[]) => {
   for (const status of s) {
     if (status === 'REJECTED') await admin.post(`/admin/orders/${id}/reject`).send({ reason: 'Customer unreachable' }).expect(200);
+    else if (status === 'HANDED_OVER') await t.handOver(admin, id);
     else await admin.patch(`/admin/orders/${id}/status`).send({ status, notifyCustomer: false }).expect(200);
   }
 };

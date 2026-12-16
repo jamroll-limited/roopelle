@@ -21,6 +21,14 @@ const offer = (supplierId: string, variantId: string, o: Record<string, unknown>
 const openingId = async () => (await admin.get('/admin/suppliers').expect(200)).body.find((s: { isSystem: boolean }) => s.isSystem).id as string;
 
 describe('Purchase save', () => {
+  it('makes a sold-out product available immediately, even on a cached in-stock search', async () => {
+    const p = await make(); const s = await supplier();
+    const query = { ids: p.id, inStock: 'true' };
+    expect((await t.client().get('/products').query(query).expect(200)).body.items).toEqual([]);
+    await buy(s.id, [line(p.variants[0].id)]).expect(201);
+    expect((await t.client().get('/products').query(query).expect(200)).body.items).toMatchObject([{ id: p.id, inStock: true }]);
+  });
+
   it('saves several lines in one transaction: on-hand rises, each line has its own Batch with cost and expiry, and a PURCHASE movement', async () => {
     const s = await supplier(); const a = await make(5); const b = await make(0);
     const va = a.variants[0].id; const vb = b.variants[0].id;
@@ -338,6 +346,28 @@ describe('Purchase issues', () => {
 });
 
 describe('Purchase permissions', () => {
+  it('keeps invoice totals but not line costs or the bought price on linked issues without product.cost', async () => {
+    const buyer = await as([P.PURCHASE_VIEW, P.PURCHASE_MANAGE, P.REPORT_VIEW]);
+    const s = await supplier(); const v = (await make()).variants[0].id;
+    const issue = (await buyer.post('/admin/purchase-issues').send(offer(s.id, v)).expect(201)).body;
+    const created = (await buyer.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: today, issueId: issue.id, lines: [line(v, { quantity: 2, unitCost: '24.12' })] }).expect(201)).body;
+    const path = `/admin/purchases/${created.id}`;
+    for (const purchase of [created, (await buyer.get(path).expect(200)).body]) {
+      expect(purchase).toMatchObject({ total: '48.24', lines: [{ variantId: v, quantity: 2 }] });
+      expect(purchase.lines[0]).not.toHaveProperty('unitCost');
+      expect(purchase.lines[0]).not.toHaveProperty('lineTotal');
+    }
+    expect((await admin.get(path).expect(200)).body.lines[0]).toMatchObject({ unitCost: '24.12', lineTotal: '48.24' });
+    const query = { purchaseId: created.id };
+    const [row] = (await buyer.get('/admin/purchase-issues').query(query).expect(200)).body.items;
+    expect(row.boughtQuantity).toBe(2);
+    expect(row).not.toHaveProperty('boughtUnitPrice');
+    expect(row).not.toHaveProperty('boughtTotal');
+    const csv = (await buyer.get('/admin/purchase-issues/export.csv').query(query).expect(200)).text;
+    expect(csv).toContain(created.purchaseNumber);
+    expect(csv).not.toMatch(/24\.12|48\.24/);
+  });
+
   it('uses purchase.manage to save, purchase.view to read, ledger.view for the ledger and report.view for reports', async () => {
     const s = await supplier(); const p = await make(0); const v = p.variants[0].id;
     const r = (await buy(s.id, [line(v)]).expect(201)).body;

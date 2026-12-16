@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import pg from 'pg';
 import { PERMISSIONS as P } from '@roopelle/shared';
 import { afterAll, describe, expect, it } from 'vitest';
+import { config } from '../src/config.js';
+import { OrdersService } from '../src/modules/orders/orders.service.js';
 import { StockService } from '../src/modules/stock/stock.service.js';
 import { boot, checkoutAddress, productBody, uniq } from './helpers.js';
 
@@ -162,30 +164,66 @@ describe('stock ledger', () => {
     const value = (c: { get: typeof admin.get }, id: string) => c.get('/admin/brands').expect(200).then((r) => r.body.find((b: { id: string }) => b.id === id).stockValue);
     expect(await value(admin, brand.id)).toBe('70.00'); expect(await value(admin, empty.id)).toBe('0.00');
     const viewer = await staff([P.PRODUCT_VIEW]); const costing = await staff([P.PRODUCT_VIEW, P.PRODUCT_COST]); const orders = await staff([P.ORDER_VIEW]);
-    await viewer.get(`/admin/inventory/${v}/stock-card`).expect(200); await orders.get(`/admin/inventory/${v}/stock-card`).expect(403);
+    const path = `/admin/inventory/${v}/stock-card`;
+    const card = (await viewer.get(path).expect(200)).body;
+    expect(card.batches).toHaveLength(2);
+    for (const batch of card.batches) expect(batch).not.toHaveProperty('unitCost');
+    expect((await costing.get(path).expect(200)).body.batches[0]).toHaveProperty('unitCost');
+    await orders.get(path).expect(403);
     await t.client().get(`/admin/inventory/${v}/stock-card`).expect(401);
     expect(await value(viewer, brand.id)).toBeNull(); expect(await value(costing, brand.id)).toBe('70.00');
   });
 });
 
-it('moves existing inventory into one opening Batch per variant without changing on-hand totals', async () => {
+it('keeps opening balances, physical checkout reservations and invoice continuity through upgrade', async () => {
   const url = new URL(process.env.DATABASE_URL!); const name = 'roopelle_t06_scratch';
   const root = new pg.Client({ connectionString: Object.assign(new URL(url), { pathname: '/postgres' }).toString() }); await root.connect();
   await root.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); await root.query(`CREATE DATABASE ${name}`);
-  const c = new pg.Client({ connectionString: Object.assign(new URL(url), { pathname: `/${name}` }).toString() }); await c.connect();
+  const connectionString = Object.assign(new URL(url), { pathname: `/${name}` }).toString();
+  const c = new pg.Client({ connectionString }); await c.connect();
   try {
     const dir = new URL('../prisma/migrations/', import.meta.url);
-    const before = readdirSync(dir).filter((n) => /^\d{14}_/.test(n) && n < '20261214060000').sort();
-    for (const m of before) await c.query(readFileSync(new URL(`${m}/migration.sql`, dir), 'utf8'));
-    await c.query(`INSERT INTO "Product" (id, name, slug, "updatedAt") VALUES ('p1', 'Old product', 'old-product', now())`);
-    const rows: [string, number, boolean][] = [['v1', 7, false], ['v2', 0, false], ['v3', -2, true], ['v4', 120, false]];
+    const capture = '20261214055900_capture_checkout_reservations';
+    const backfill = '20261216000100_checkout_reservations_and_invoices';
+    const migrations = readdirSync(dir).filter((n) => /^\d{14}_/.test(n)).sort();
+    const migrate = (name: string) => c.query(readFileSync(new URL(`${name}/migration.sql`, dir), 'utf8'));
+    for (const m of migrations.filter((n) => n < capture)) await migrate(m);
+    await c.query(`INSERT INTO "Product" (id, name, slug, "salesCount", "updatedAt") VALUES ('p1', 'Old product', 'old-product', 9, now())`);
+    const rows: [string, number, boolean][] = [
+      ['v1', 7, false], ['v2', 0, false], ['v3', -3, true], ['v4', 120, false], ['v5', 0, true], ['v6', 0, false],
+    ];
     for (const [id, qty, backorder] of rows) {
       await c.query(`INSERT INTO "ProductVariant" (id, "productId", sku, "regularPrice", "updatedAt") VALUES ($1, 'p1', $1, 100, now())`, [id]);
       await c.query(`INSERT INTO "Inventory" ("variantId", quantity, "allowBackorder", "updatedAt") VALUES ($1, $2, $3, now())`, [id, qty, backorder]);
     }
+    for (const status of ['PENDING', 'AWAITING_PAYMENT', 'PROCESSING', 'CONFIRMED', 'PACKED', 'CANCELLED', 'DELIVERED']) {
+      await c.query(`INSERT INTO "Order" (id, status, phone, "paymentMethod", subtotal, "grandTotal", "stockReleased", "updatedAt") VALUES ($1, $1::text::"OrderStatus", '01911000001', 'cod', 100, 100, $2, now())`, [status, status === 'CANCELLED']);
+    }
+    await c.query(`UPDATE "Inventory" SET "trackInventory" = false WHERE "variantId" = 'v6'`);
+    await c.query(`INSERT INTO "Order" (id, phone, "paymentMethod", subtotal, "grandTotal", "updatedAt") VALUES ('B', '01911000002', 'cod', 100, 100, now())`);
+    // v3: a receipt covers one more unit of the older order, leaving three units owed.
+    // v5: cancelling A transfers its only physical unit to B, without changing free stock.
+    await c.query(`INSERT INTO "InventoryMovement" (id, "variantId", delta, "quantityAfter", reason, "referenceType", "referenceId", "createdAt") VALUES
+      ('last', 'v2', -1, 0, 'ORDER_PLACED', 'order', 'PENDING', now()),
+      ('partial', 'v3', -4, -2, 'ORDER_PLACED', 'order', 'AWAITING_PAYMENT', now() - interval '2 minutes'),
+      ('backorder', 'v3', -2, -4, 'ORDER_PLACED', 'order', 'PENDING', now() - interval '1 minute'),
+      ('receipt', 'v3', 1, -3, 'ADJUSTMENT', NULL, NULL, now()),
+      ('released', 'v4', -1, 119, 'ORDER_PLACED', 'order', 'CANCELLED', now() - interval '2 minutes'),
+      ('restore', 'v4', 1, 120, 'ORDER_CANCELLED', 'order', 'CANCELLED', now()),
+      ('placed-a', 'v5', -1, 0, 'ORDER_PLACED', 'order', 'CANCELLED', now() - interval '2 minutes'),
+      ('placed-b', 'v5', -1, -1, 'ORDER_PLACED', 'order', 'B', now() - interval '1 minute'),
+      ('cancel-a', 'v5', 1, 0, 'ORDER_CANCELLED', 'order', 'CANCELLED', now())`);
+    await c.query(`INSERT INTO "OrderItem" (id, "orderId", "productId", "variantId", sku, "productName", "unitPrice", "regularPrice", quantity, "lineTotal")
+      SELECT id, "referenceId", 'p1', "variantId", "variantId", 'Old product', 100, 100, -delta, -delta * 100
+      FROM "InventoryMovement" WHERE reason = 'ORDER_PLACED'
+      UNION ALL SELECT 'untracked', 'PENDING', 'p1', 'v6', 'v6', 'Old product', 100, 100, 1, 100`);
+    await c.query(`UPDATE "Order" o SET subtotal = items.total, "grandTotal" = items.total
+      FROM (SELECT "orderId", sum("lineTotal") AS total FROM "OrderItem" GROUP BY "orderId") items WHERE o.id = items."orderId"`);
+    await migrate(capture);
     const total = async (table: string) => Number((await c.query(`SELECT coalesce(sum(quantity), 0) AS n FROM "${table}"`)).rows[0].n);
     const owed = rows.filter(([, q]) => q > 0).reduce((n, [, q]) => n + q, 0);
-    await c.query(readFileSync(new URL('20261214060000_stock_batches/migration.sql', dir), 'utf8'));
+    const batchesMigration = '20261214060000_stock_batches';
+    await migrate(batchesMigration);
     const batches = (await c.query(`SELECT id, "variantId", code, "expiresAt", "unitCost", quantity, "supplierId" FROM "StockBatch" ORDER BY "variantId"`)).rows;
     expect(batches.map((b) => [b.id, b.variantId, b.code, b.quantity, b.supplierId])).toEqual(rows.map(([id, q]) => [`opening_${id}`, id, 'OPENING', Math.max(q, 0), 'supplier_opening_stock']));
     expect(batches.every((b) => b.expiresAt === null && Number(b.unitCost) === 0)).toBe(true);
@@ -193,5 +231,45 @@ it('moves existing inventory into one opening Batch per variant without changing
     expect((await c.query(`SELECT "variantId", kind, quantity FROM "StockMovement" ORDER BY "variantId"`)).rows).toEqual([{ variantId: 'v1', kind: 'OPENING', quantity: 7 }, { variantId: 'v4', kind: 'OPENING', quantity: 120 }]);
     expect((await c.query(`SELECT to_regclass('"InventoryMovement"') AS t`)).rows[0].t).toBeNull();
     await expect(c.query(`UPDATE "StockBatch" SET quantity = -1 WHERE id = 'opening_v1'`)).rejects.toThrow();
+
+    for (const m of migrations.filter((n) => n > batchesMigration && n < backfill)) await migrate(m);
+    await c.query(`UPDATE "Order" SET "invoiceNumber" = 9 WHERE id = 'DELIVERED'; INSERT INTO "Counter" (key, value) VALUES ('invoice', 7)`);
+    await migrate(backfill);
+    expect((await c.query(`SELECT "referenceId", "batchId", quantity FROM "StockMovement" WHERE kind = 'SALE' AND "referenceType" = 'order' ORDER BY "batchId"`)).rows).toEqual([
+      { referenceId: 'PENDING', batchId: 'opening_v2', quantity: -1 },
+      { referenceId: 'AWAITING_PAYMENT', batchId: 'opening_v3', quantity: -3 },
+      { referenceId: 'B', batchId: 'opening_v5', quantity: -1 },
+    ]);
+    expect(await total('Inventory')).toBe(owed); expect(await total('StockBatch')).toBe(owed); expect(await total('StockMovement')).toBe(owed);
+    const invoices = `SELECT id, "invoiceNumber" FROM "Order" WHERE "invoiceNumber" IS NOT NULL ORDER BY "invoiceNumber"`;
+    const assigned = (await c.query(invoices)).rows;
+    expect(assigned.map((o) => [o.id, o.invoiceNumber])).toEqual([['DELIVERED', 9], ['PROCESSING', 10], ['CONFIRMED', 11], ['PACKED', 12]]);
+    expect((await c.query(`SELECT value FROM "Counter" WHERE key = 'invoice'`)).rows[0].value).toBe(12);
+    // Already past the drop: no evidence to restore and no numbers to reassign.
+    await migrate(capture); await migrate(backfill);
+    expect((await c.query(`SELECT id FROM "StockMovement" WHERE kind = 'SALE'`)).rows).toHaveLength(3);
+    expect((await c.query(invoices)).rows).toEqual(assigned);
+
+    for (const m of migrations.filter((n) => n > backfill)) await migrate(m);
+    const original = config.DATABASE_URL;
+    config.DATABASE_URL = connectionString;
+    try {
+      const upgraded = await boot();
+      try {
+        const orders = upgraded.app.get(OrdersService);
+        const balance = `SELECT i.quantity, b.quantity AS batch FROM "Inventory" i JOIN "StockBatch" b USING ("variantId") WHERE i."variantId" = 'v5'`;
+        await orders.transition('B', 'CONFIRMED', null, undefined, false);
+        expect((await c.query(balance)).rows).toEqual([{ quantity: 0, batch: 0 }]);
+        await orders.transition('B', 'CANCELLED', null, undefined, false);
+        expect((await c.query(balance)).rows).toEqual([{ quantity: 1, batch: 1 }]);
+        expect((await c.query(`SELECT kind, quantity FROM "StockMovement" WHERE "referenceId" = 'B' ORDER BY seq`)).rows).toEqual([
+          { kind: 'SALE', quantity: -1 }, { kind: 'CANCEL', quantity: 1 },
+        ]);
+        await orders.transition('PENDING', 'REJECTED', null, undefined, false);
+        expect((await c.query(`SELECT "variantId", quantity FROM "StockMovement" WHERE "referenceId" = 'PENDING' AND kind = 'CANCEL'`)).rows).toEqual([
+          { variantId: 'v2', quantity: 1 },
+        ]);
+      } finally { await upgraded.app.close(); }
+    } finally { config.DATABASE_URL = original; }
   } finally { await c.end(); await root.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); await root.end(); }
 }, 120_000);

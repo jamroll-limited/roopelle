@@ -170,6 +170,7 @@ describe('locations: the one delivery charge lookup', () => {
 
     await patchStation(s1.id, { chargeOverride: '40' }).expect(200);
     const own = await deliver(c, { policeStationId: s1.id }); expect(view(own)).toEqual(['40.00', z.name, 'station']); expect(own.delivery).toMatchObject({ estimatedDays: '2 days', codAllowed: false, isFree: false }); expect(own.grandTotal).toBe('1040.00'); expect(own.freeShippingThreshold).toBe('1500.00');
+    expect(own.deliveryZones.find((zone) => zone.isSelected)).toMatchObject({ cost: '40.00', isFree: false });
     expect(await row(s1.id)).toMatchObject({ chargeOverride: '40.00', effectiveCharge: '40.00', chargeSource: 'station', pricedBy: z.name }); expect(view(await deliver(c, { policeStationId: s2.id }))).toEqual(['95.00', z.name, 'zone']);
     expect(view(await deliver(await shopper('1500'), { policeStationId: s1.id }))).toEqual(['0.00', z.name, 'station']);
 

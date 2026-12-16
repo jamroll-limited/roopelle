@@ -114,6 +114,66 @@ describe('Uploading Pathao\'s paid-invoice file', () => {
     expect(await entries(b.id)).toEqual([['DELIVERY_CHARGE', '-70.00'], ['COD_FEE', '-30.00'], ['PATHAO_PAYOUT', '100.00']]);
   });
 
+  it('counts the collected cash from a matched file once for refunds, even after a later webhook', async () => {
+    const b = await deliver(await booked(), { collected_amount: undefined });
+    const money = async () => (await admin.get(`/admin/orders/${b.id}`).expect(200)).body.money;
+    const refund = (amount: string) => admin.post(`/admin/orders/${b.id}/refunds`).send({ amount, method: 'CASH', reference: 'Returned cash' });
+    expect((await money()).refundable).toBe('0.00');
+    expect((await sent(csv([row(inv(), b.cid, b.total)]))).matched).toBe(1);
+    expect((await money()).refundable).toBe(n2(b.total));
+    await refund(n2(b.total)).expect(201);
+    await hook(evt(b.cid, 'order.delivered', '2026-12-16 12:00:00', { collected_amount: n2(b.total) })).expect(202);
+    expect((await money()).refundable).toBe('0.00');
+    await refund('0.01').expect(400);
+  });
+
+  it('matches only zero collection on a fully returned COD parcel and reconciles the fee-only payout once', async () => {
+    const b = await deliver(await booked(), { collected_amount: undefined }, 'order.returned');
+    const i = inv();
+    const fee = row(i, b.cid, 0, { charge: 70, cod: 0, payout: -70 });
+    const r = await sent(csv([row(i, b.cid, b.total), fee, fee]));
+    expect(r.rows.map((x) => x.status)).toEqual(['UNMATCHED', 'MATCHED', 'ALREADY_POSTED']);
+    expect(await entries(b.id)).toEqual([['DELIVERY_CHARGE', '-70.00'], ['PATHAO_PAYOUT', '70.00']]);
+    const date = b.order.deliveryDate!.toISOString().slice(0, 10);
+    const report = (await admin.get('/admin/reports/pathao').query({ from: date, to: date, day: date }).expect(200)).body as ShipmentReportDTO;
+    expect(report.consignments.find((x) => x.orderId === b.id)).toMatchObject({ collected: '0.00', expectedNet: '-70.00', payout: '-70.00', difference: '0.00' });
+  });
+
+  it('does not post a fee-only payout when the partial delivery reports blank cash instead of zero', async () => {
+    const b = await deliver(await booked({ qty: 2 }), { collected_amount: '  ' }, 'order.partial-delivery');
+    await paidHook(b.cid, inv());
+    expect(await entries(b.id)).toEqual([]);
+    expect((await issues()).find((x) => x.consignmentId === b.cid)).toMatchObject({ code: 'MISSING_AMOUNT' });
+  });
+
+  it('defers a resynced partial payout without event cash until intake establishes the kept sale', async () => {
+    const b = await booked({ qty: 2 }); const i = inv();
+    fake.setStatus(b.cid, 'Partial Delivery', 'Partial_Delivery', '2026-12-15 11:06:00');
+    await pathao.resync();
+    await t.db.consignment.update({ where: { orderId: b.id }, data: { deliveredAt: new Date(Date.now() - 8 * 86_400_000), totalFee: '100' } });
+    const order = async () => (await admin.get(`/admin/orders/${b.id}`).expect(200)).body;
+    const full = row(i, b.cid, b.total);
+    const blocked = await sent(csv([full]));
+    expect(blocked.rows).toMatchObject([{ status: 'UNMATCHED', reason: expect.stringContaining('return intake') }]);
+    expect((await issues()).filter((x) => x.consignmentId === b.cid)).toMatchObject([{ source: 'FILE', code: 'MISSING_AMOUNT', reason: blocked.rows[0].reason }]);
+    expect(await lineCount(b.cid)).toBe(0);
+    expect(await entries(b.id)).toEqual([]);
+    expect((await order()).money.refundable).toBe('0.00');
+    await admin.post(`/admin/orders/${b.id}/refunds`).send({ amount: '0.01', method: 'CASH', reference: 'Returned cash' }).expect(400);
+    expect((await unpaid()).find((x) => x.orderId === b.id)).toMatchObject({ collected: null, fee: '100.00', expected: null });
+
+    const { items } = await order();
+    await admin.post(`/admin/orders/${b.id}/returns`).send({ lines: [{ orderItemId: items[0].id, quantity: 1 }], reason: 'Other' }).expect(200);
+    const kept = b.total - 1000;
+    expect((await order()).money).toMatchObject({ netSale: n2(kept), refundable: '0.00' });
+    expect((await unpaid()).find((x) => x.orderId === b.id)).toMatchObject({ collected: n2(kept), expected: n2(kept - 100) });
+    const r = await sent(csv([full, row(i, b.cid, kept)]));
+    expect(r.rows.map((x) => x.status)).toEqual(['UNMATCHED', 'MATCHED']);
+    expect(await entries(b.id)).toEqual(posted(kept));
+    expect((await issues()).some((x) => x.consignmentId === b.cid)).toBe(false);
+    expect((await order()).money.refundable).toBe(n2(kept));
+  });
+
   it('a partial delivery is matched to what Pathao reported collecting', async () => {
     const b = await booked({ qty: 2 }); await hook(evt(b.cid, 'order.partial-delivery', '2026-12-15 12:00:00', { collected_amount: '400', delivery_fee: '70', total_fee: '100' })).expect(202);
     const r = await sent(csv([row(inv(), b.cid, b.total), row(inv(), b.cid, 400)]));
@@ -215,7 +275,9 @@ describe('Payouts from the webhooks', () => {
   it('posts the payout once the invoice, collected amount and total fee are known', async () => {
     const a = await deliveredOrder();
     expect(await entries(a.id)).toEqual([]); // delivered, no invoice yet
-    await paidHook(a.cid, 'INV-W1');
+    await paidHook(a.cid, '   ', '2026-12-16 08:30:00');
+    expect(await entries(a.id)).toEqual([]);
+    await paidHook(a.cid, ' INV-W1 ');
     expect(await entries(a.id)).toEqual(posted(a.total));
     expect(await t.db.pathaoPayoutLine.findFirstOrThrow({ where: { consignmentId: a.cid } })).toMatchObject({ invoiceId: 'INV-W1', source: 'WEBHOOK', payout: expect.anything() });
     await paidHook(a.cid, 'INV-W1', '2026-12-16 09:30:00'); // Pathao sends it again
@@ -238,6 +300,10 @@ describe('Payouts from the webhooks', () => {
 
   it('Resync finds the invoice of a delivered order whose order.paid was lost, and posts the payout', async () => {
     const a = await deliveredOrder();
+    fake.setStatus(a.cid, 'Delivered', 'Delivered', '2026-12-15 12:00:00', '   ');
+    await pathao.resync();
+    expect(await consignment(a.id)).toMatchObject({ invoiceId: null });
+    expect(await entries(a.id)).toEqual([]);
     fake.setStatus(a.cid, 'Delivered', 'Delivered', '2026-12-15 12:00:00', 'INV-R1');
     await pathao.resync();
     expect(await consignment(a.id)).toMatchObject({ invoiceId: 'INV-R1' });

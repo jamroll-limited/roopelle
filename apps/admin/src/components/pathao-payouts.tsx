@@ -51,7 +51,7 @@ export function PathaoPayouts() {
     </Form>}</Dialog></>;
 }
 
-/** Delivered Pathao orders whose money Pathao has not paid 7 days after delivery. Expected is what was collected minus Pathao's fee, once the fee is known. */
+/** Delivered Pathao orders still unpaid after 7 days. Expected is collection minus Pathao's fee when both are known. */
 export function PathaoUnpaid() {
   const { can } = useAdmin(); const allowed = can(P.LEDGER_VIEW); const r = useData<PathaoUnpaidDTO[]>(allowed ? '/admin/pathao/payouts/unpaid' : null);
   if (!allowed) return <Denied title="Unpaid by Pathao" what="see what Pathao has not paid" />;
@@ -59,6 +59,6 @@ export function PathaoUnpaid() {
     <p className="mb-4">Delivered orders with no payout from Pathao 7 days after delivery, oldest first.</p>
     <State {...r}>{r.data && <Table heads={['Order', 'Consignment', 'Invoice', 'Delivered', 'Waiting', 'Collected', 'Pathao fee', 'Expected from Pathao']} empty="Pathao has paid every order delivered more than 7 days ago.">{r.data.map((x) => <tr key={x.orderId}>
       <td className="whitespace-nowrap"><A href={`/orders/${x.orderId}`}>{x.orderNumber}</A></td><td className="whitespace-nowrap">{x.consignmentId}</td><td className="whitespace-nowrap">{x.invoiceId ?? '—'}</td><td className="whitespace-nowrap">{day(x.deliveredAt)}</td><td className="whitespace-nowrap">{x.ageDays} {x.ageDays === 1 ? 'day' : 'days'}</td>
-      <td className="whitespace-nowrap">{formatBDT(x.collected)}</td><td className="whitespace-nowrap">{x.fee === null ? 'Not reported yet' : formatBDT(x.fee)}</td><td className="whitespace-nowrap font-semibold text-ink">{money(x.expected)}</td>
+      <td className="whitespace-nowrap">{x.collected === null ? 'Unknown' : formatBDT(x.collected)}</td><td className="whitespace-nowrap">{x.fee === null ? 'Not reported yet' : formatBDT(x.fee)}</td><td className="whitespace-nowrap font-semibold text-ink">{money(x.expected)}</td>
     </tr>)}</Table>}</State></>;
 }

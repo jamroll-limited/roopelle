@@ -6,7 +6,7 @@
 
 /** Pathao answered, and the answer was a refusal or an error (bad address, wrong credentials, unknown consignment). */
 export class PathaoError extends Error {}
-/** No usable answer: timeout, network failure or a 5xx. A booking that ends this way may or may not exist at Pathao. */
+/** No usable answer: timeout, network failure, 5xx or unreadable success. A booking that ends this way may or may not exist at Pathao. */
 export class PathaoTimeoutError extends Error {}
 
 export interface PathaoCityRow { id: number; name: string }
@@ -182,11 +182,13 @@ export class HttpPathaoAdapter implements PathaoAdapter {
         ...(i.itemDescription ? { item_description: i.itemDescription } : {}),
       },
     });
-    // A 5xx can come from a gateway after Pathao already created the order: unknown outcome, not a refusal.
+    // Only a refusal permits an immediate retry. A gateway error or unreadable success may hide a real booking.
     if (r.status >= 500) throw new PathaoTimeoutError(`Pathao answered HTTP ${r.status}`);
+    if (r.status < 200 || r.status >= 300) throw new PathaoError(failure(r.status, r.json));
     const d = obj(obj(r.json).data);
-    if (r.status !== 200 || !text(d.consignment_id)) throw new PathaoError(failure(r.status, r.json));
-    return { consignmentId: text(d.consignment_id), deliveryFee: text(d.delivery_fee) || null };
+    const consignmentId = text(d.consignment_id).trim();
+    if (!consignmentId) throw new PathaoTimeoutError('Pathao returned no usable consignment ID');
+    return { consignmentId, deliveryFee: text(d.delivery_fee) || null };
   }
 
   async orderInfo(consignmentId: string): Promise<PathaoOrderInfo> {

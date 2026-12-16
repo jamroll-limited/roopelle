@@ -16,6 +16,10 @@ const advanceInclude = { createdBy: { select: { name: true } }, verifiedBy: { se
 type AdvanceRow = Prisma.AdvanceGetPayload<{ include: typeof advanceInclude }>;
 const refundInclude = { createdBy: { select: { name: true } } } satisfies Prisma.RefundInclude;
 type RefundRow = Prisma.RefundGetPayload<{ include: typeof refundInclude }>;
+const pathaoCash = {
+  consignment: { select: { collectedAmount: true } },
+  pathaoPayoutLines: { select: { collected: true }, take: 1 },
+} satisfies Prisma.OrderInclude;
 
 export const advanceDto = (a: AdvanceRow): AdvanceDTO => ({
   id: a.id, orderId: a.orderId, orderNumber: orderNumber(a.order.number), method: a.method, transactionId: a.transactionId, amount: a.amount.toFixed(2), status: a.status,
@@ -80,6 +84,10 @@ export class AdvancesService {
       if (to === 'VERIFIED') await this.room(tx, found.orderId, o.grandTotal, was.amount.toFixed(2), id);
       const now = new Date();
       const a = await tx.advance.update({ where: { id }, include: advanceInclude, data: to === 'VERIFIED' ? { status: to, verifiedById: actorId, verifiedAt: now } : { status: to, rejectedById: actorId, rejectedAt: now, rejectReason: reason } });
+      if (was.status === 'VERIFIED') {
+        const { paid, refundedMinor } = await this.figures(tx, found.orderId);
+        if (paid < refundedMinor) throw new BadRequestException('Rejecting this Advance would leave less paid than the refunds already recorded');
+      }
       const effects = await this.afterHandover(tx, found.orderId, actorId, `Advance ${a.transactionId} ${to === 'VERIFIED' ? 'verified' : 'rejected'}`);
       const text = `${a.amount.toFixed(2)} by ${a.method} (${a.transactionId}) ${to === 'VERIFIED' ? 'verified' : `rejected: ${reason}`}`;
       await tx.orderLog.create({ data: { orderId: found.orderId, actorId, field: 'advance', fromValue: was.status, toValue: to, note: [text, ...effects].join('. ') } });
@@ -122,12 +130,17 @@ export class AdvancesService {
     return (await this.db.advance.findMany({ where: { status }, include: advanceInclude, orderBy: { createdAt: 'asc' }, take: 200 })).map(advanceDto);
   }
 
+  private async figures(tx: Tx, orderId: string) {
+    return moneyFigures(await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: {
+      advances: { select: { amount: true, status: true } }, refunds: { select: { amount: true } }, ...pathaoCash,
+    } }));
+  }
+
   /** Refund record: money Accounts gave back outside the system. The total given back cannot pass what was paid. */
   async refund(orderId: string, b: RefundInput, actorId: string): Promise<RefundDTO> {
     return this.db.$transaction(async (tx) => {
       await this.lock(tx, orderId);
-      const o = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { advances: true, refunds: true, consignment: { select: { collectedAmount: true } } } });
-      const { refundable } = moneyFigures(o);
+      const { refundable } = await this.figures(tx, orderId);
       if (toMinor(b.amount) > toMinor(refundable)) throw fieldError('amount', `A refund cannot be more than ${refundable}, what was paid less the refunds already recorded`);
       const r = await tx.refund.create({ data: { orderId, amount: b.amount, method: b.method, reference: b.reference, note: b.note || null, createdById: actorId }, include: refundInclude });
       await tx.orderLog.create({ data: { orderId, actorId, field: 'refund', fromValue: null, toValue: r.amount.toFixed(2), note: `Refund by ${r.method} (${r.reference})${r.note ? `: ${r.note}` : ''}` } });
@@ -137,7 +150,7 @@ export class AdvancesService {
 
   /** The order page's money block: every Advance and Refund, the cash still to collect and the net sale. */
   async money(orderId: string): Promise<OrderMoneyDTO> {
-    const o = await this.db.order.findUnique({ where: { id: orderId }, include: { advances: { include: advanceInclude, orderBy: { createdAt: 'asc' } }, refunds: { include: refundInclude, orderBy: { createdAt: 'asc' } }, consignment: { select: { collectedAmount: true } } } });
+    const o = await this.db.order.findUnique({ where: { id: orderId }, include: { advances: { include: advanceInclude, orderBy: { createdAt: 'asc' } }, refunds: { include: refundInclude, orderBy: { createdAt: 'asc' } }, ...pathaoCash } });
     if (!o) throw new NotFoundException('Order not found');
     const { verifiedAdvances: verified, refunded, refundable, netSale } = moneyFigures(o);
     return { advances: o.advances.map(advanceDto), refunds: o.refunds.map(refundDto), cashToCollect: cashToCollect({ ...o, advances: o.advances.filter((a) => a.status === 'VERIFIED') }), netSale, verifiedAdvances: verified, refunded, refundable };

@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
-import { canTransition, fromMinor, normalizeBdPhone, ORDER_SMS_PURPOSE, ORDER_TRANSITIONS, toMinor, type CheckoutInput, type DeliveryOutcomeInput, type ManualOrderInput, type OrderConfirmInput, type OrderStatus } from '@roopelle/shared';
+import { canTransition, fromMinor, isUnpaidOnline, normalizeBdPhone, ORDER_SMS_PURPOSE, ORDER_TRANSITIONS, toMinor, type CheckoutInput, type DeliveryOutcomeInput, type ManualOrderInput, type OrderConfirmInput, type OrderStatus } from '@roopelle/shared';
 import { config } from '../../config.js';
 import { hashToken, newToken, type AppRequest } from '../../common/auth.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -34,8 +34,6 @@ const fieldError = (path: string, message: string) => new BadRequestException({ 
 /** A calendar day in Bangladesh, `offsetDays` from today, as YYYY-MM-DD. */
 const dhakaDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
 const money = (d: Prisma.Decimal) => toMinor(d.toFixed(2));
-/** An online-payment order the gateway has not confirmed. Pending in status, but held out of the staff queue (and out of Confirm) until it is paid. */
-export const isUnpaidOnline = (o: { status: string; paymentMethod: string; paymentStatus: string }) => o.status === 'PENDING' && o.paymentMethod !== 'cod' && o.paymentStatus !== 'PAID';
 
 /** Customer-facing view: no internal costs, stock references, staff IDs, request metadata or token hash. */
 export function orderDto(o: OrderRow) {
@@ -74,7 +72,9 @@ export class OrdersService implements OnModuleInit {
       const station = await tx.policeStation.findFirst({ where: { id: input.shippingAddress.policeStationId, isActive: true }, select: { id: true, district: { select: { name: true } } } });
       if (!station) throw fieldError('shippingAddress.policeStationId', 'This Police station is not available. Please choose another.');
       if (station.district.name.toLowerCase() !== input.shippingAddress.district.trim().toLowerCase()) throw fieldError('shippingAddress.policeStationId', 'This Police station is not in the district you chose');
-      const q = await this.carts.quote({ ...cart, district: station.district.name, policeStationId: station.id, packagingOptionId: input.packagingOptionId ?? cart.packagingOptionId }, { userId: req.user?.id, email: input.email, phone }, tx);
+      // A guest order belongs to the Customer with that phone (created without a password when there is none).
+      const userId = req.user?.id ?? (await this.customers.forGuestOrder(tx, phone, input.shippingAddress.fullName));
+      const q = await this.carts.quote({ ...cart, district: station.district.name, policeStationId: station.id, packagingOptionId: input.packagingOptionId ?? cart.packagingOptionId }, { userId: userId ?? undefined, email: input.email, phone }, tx);
       if (q.issues.length) throw new ConflictException({ message: 'Some items in your cart changed', errors: q.issues.map((message) => ({ path: 'cart', message })) });
       if (q.coupon && !q.coupon.ok) throw new ConflictException(q.coupon.error);
       const charge = q.charge;
@@ -83,8 +83,6 @@ export class OrdersService implements OnModuleInit {
       if (input.packagingOptionId && q.packaging?.id !== input.packagingOptionId) throw new ConflictException('This packaging is no longer available. Please choose another.');
       if (input.expectedTotal && toMinor(input.expectedTotal) !== q.total) throw new ConflictException('Prices have changed. Please review your order total.');
 
-      // A guest order belongs to the Customer with that phone (created without a password when there is none).
-      const userId = req.user?.id ?? (await this.customers.forGuestOrder(tx, phone, input.shippingAddress.fullName));
       const addr = (a: NonNullable<CheckoutInput['billingAddress']>, type: 'SHIPPING' | 'BILLING', policeStationId: string | null) => ({ type, fullName: a.fullName, phone: normalizeBdPhone(a.phone), line1: a.line1, line2: a.line2, area: a.area, city: a.city, district: a.district, postcode: a.postcode, country: a.country, policeStationId });
       const status: OrderStatus = 'PENDING'; // an unpaid online order waits here too: its payment state keeps it out of the queue
       const created = await tx.order.create({
@@ -261,7 +259,7 @@ export class OrdersService implements OnModuleInit {
     // The gateway (or the customer) ends an unpaid online order that never reached the queue: the one move the table does not list. Staff cannot ask for it.
     if (to === 'CANCELLED' && isUnpaidOnline(order)) return;
     if (!canTransition(order.status, to)) throw new BadRequestException(`Cannot change order from ${order.status} to ${to}. Allowed: ${ORDER_TRANSITIONS[order.status].join(', ') || 'none'}`);
-    if (to === 'CONFIRMED' && order.paymentMethod !== 'cod' && order.paymentStatus !== 'PAID') throw new BadRequestException('This order has not been paid');
+    if ((to === 'CONFIRMED' || to === 'REJECTED') && isUnpaidOnline(order)) throw new BadRequestException('This order has not been paid');
   }
 
   /** What an order holds in stock now, per variant: Sale movements net of Cancel movements. An order placed before Confirm took stock holds it from checkout. */
@@ -291,11 +289,8 @@ export class OrdersService implements OnModuleInit {
     if (paid) await tx.payment.updateMany({ where: { orderId, provider: 'cod' }, data: { status: 'PAID', ...(kept ? { amount: kept } : {}) } });
     if (endsUnpaid) await tx.payment.updateMany({ where: { orderId, status: { in: ['UNPAID', 'PENDING'] } }, data: { status: 'FAILED' } });
     if (release) {
-      // A new order that was never confirmed holds nothing (restore() would otherwise fall back to the opening Batch); an older one holds its checkout Sale.
-      const held = await this.heldStock(tx, orderId);
-      const neverTook = !order.confirmedAt && (order.status === 'PENDING' || order.status === 'CONFIRMED'); // CONFIRMED without confirmedAt: an old Processing order
       for (const i of [...order.items].sort((a, b) => (a.variantId ?? '').localeCompare(b.variantId ?? ''))) {
-        if (i.variantId && (!neverTook || held.has(i.variantId))) await this.stock.restore(tx, { variantId: i.variantId, orderId, placedAt: order.placedAt, quantity: i.quantity, actorId });
+        if (i.variantId) await this.stock.restore(tx, { variantId: i.variantId, orderId, actorId });
         if (i.productId) await tx.product.updateMany({ where: { id: i.productId }, data: { salesCount: { decrement: i.quantity } } });
       }
       const usage = await tx.couponUsage.findUnique({ where: { orderId } });
@@ -310,6 +305,7 @@ export class OrdersService implements OnModuleInit {
 
   /** Single and bulk staff actions share this gate. Pathao (no staff actor) settles from its own events. */
   async transition(orderId: string, to: OrderStatus, actorId: string | null, note?: string, notify = true) {
+    if (to === 'HANDED_OVER') throw new BadRequestException('Handed over requires an accepted Handover or a successful Pathao booking');
     if (actorId !== null && to === 'REJECTED') throw fieldError('reason', 'Use Reject order and choose a listed reason');
     if (actorId !== null && OUTCOME_STATUSES.includes(to)) throw new BadRequestException('Use the delivery outcome form to record kept items and cash collected');
     if (to === 'CONFIRMED') return this.confirm(orderId, actorId, { note }, notify);
@@ -566,7 +562,7 @@ export class OrdersService implements OnModuleInit {
       for (const [variantId, n] of variants) {
         const h = held.get(variantId) ?? 0;
         if (n > h) await this.stock.take(tx, { variantId, quantity: n - h, ...ref });
-        else if (n < h) { await this.stock.restore(tx, { variantId, orderId, placedAt: order.placedAt, quantity: h, actorId }); await this.stock.take(tx, { variantId, quantity: n, ...ref }); }
+        else if (n < h) { await this.stock.restore(tx, { variantId, orderId, actorId }); await this.stock.take(tx, { variantId, quantity: n, ...ref }); }
       }
 
       // Each line's Batch and cost: from the order's net movements, first-expiry-first-out. Several Batches: the first, and the quantity-weighted average cost.

@@ -12,7 +12,8 @@ export const verifiedTotal = (advances?: { amount: Money }[]) => (advances ?? []
 
 export interface MoneyOrder {
   status: string; paymentStatus: string; paymentMethod: string; grandTotal: Money; outcomeTotal: Money | null; cashCollected: Money | null;
-  consignment?: { collectedAmount: Money | null } | null;
+  consignment: { collectedAmount: Money | null } | null;
+  pathaoPayoutLines: { collected: Money }[];
   advances: { status: string; amount: Money }[];
   refunds: { amount: Money }[];
 }
@@ -25,7 +26,8 @@ export interface MoneyOrder {
 export function moneyFigures(o: MoneyOrder) {
   const advances = verifiedTotal(o.advances.filter((a) => a.status === 'VERIFIED'));
   const online = o.paymentMethod !== 'cod' && o.paymentStatus === 'PAID' ? minor(o.grandTotal) : 0;
-  const cash = o.paymentMethod === 'cod' ? (o.cashCollected ?? o.consignment?.collectedAmount ?? null) : null;
+  // One collection, not two: prefer the posted figure over the event, as in the shipment report.
+  const cash = o.paymentMethod === 'cod' ? (o.cashCollected ?? o.pathaoPayoutLines[0]?.collected ?? o.consignment?.collectedAmount) : null;
   const paid = advances + online + (cash ? minor(cash) : 0);
   const refunded = verifiedTotal(o.refunds);
   const sale = ['RETURNED', 'CANCELLED', 'REJECTED'].includes(o.status) ? 0 : minor(o.outcomeTotal ?? o.grandTotal);

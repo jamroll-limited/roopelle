@@ -200,7 +200,10 @@ function Returns({ p, info, canSettings, save, refresh, close }: { p: Admin; inf
     <fieldset className="grid gap-2"><legend className="label">Apply to</legend>{radio('product', 'This product only', own ? 'This product has its own text.' : 'This product uses the store’s text now.')}{radio('store', 'Every product', canSettings ? 'Changes the store setting. Products with their own text keep it.' : 'You need permission to change store settings.', !canSettings)}</fieldset>
     <Form key={scope} onSubmit={async (v) => {
       if (scope === 'product') { await save({ returnWindow: v.returnWindow ?? null, returnRules: v.returnRules ?? null }, 'Returns saved for this product'); return; }
-      await api('/admin/settings/store.returnWindow', 'PUT', { value: v.returnWindow ?? '' }); await api('/admin/settings/store.returnRules', 'PUT', { value: v.returnRules ?? '' });
+      const patch: Record<string, string> = {};
+      if ((v.returnWindow ?? '') !== info.storeWindow) patch['store.returnWindow'] = v.returnWindow ?? '';
+      if ((v.returnRules ?? '') !== info.storeRules) patch['store.returnRules'] = v.returnRules ?? '';
+      if (Object.keys(patch).length) await api('/admin/settings', 'PATCH', patch);
       if (await refresh(['content'])) notify('Returns saved for every product'); close();
     }}>{({ busy, error }) => <>
       <Field name="returnWindow" label="Product returns" optional={scope === 'product'} defaultValue={scope === 'product' ? (p.returnWindow ?? '') : info.storeWindow} placeholder={scope === 'product' ? info.storeWindow : undefined} hint={scope === 'product' ? 'Shown next to “Product Returns:”. Leave empty to use the store’s text.' : 'Shown next to “Product Returns:”.'} />

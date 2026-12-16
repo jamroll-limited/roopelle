@@ -34,6 +34,9 @@ export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
 /** Confirming and rejecting are decisions for staff with Confirm orders, whichever endpoint they use. */
 export const needsConfirmPermission = (to: OrderStatus) => to === 'CONFIRMED' || to === 'REJECTED';
 
+/** Pending online orders stay out of the staff queue until the gateway confirms payment. */
+export const isUnpaidOnline = (o: { status: string; paymentMethod: string; paymentStatus: string }) => o.status === 'PENDING' && o.paymentMethod !== 'cod' && o.paymentStatus !== 'PAID';
+
 /** Where an order came from: the website checkout, or staff entering a phone or Facebook order. */
 export const ORDER_SOURCES = ['WEBSITE', 'PHONE', 'FACEBOOK'] as const;
 export type OrderSource = (typeof ORDER_SOURCES)[number];

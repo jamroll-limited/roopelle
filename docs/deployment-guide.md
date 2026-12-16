@@ -20,6 +20,16 @@ With `STORAGE_DRIVER=local`, API and worker must share the upload directory (a v
 - The migration `lock_down_public_api` enables row level security and removes the Data API roles' (`anon`, `authenticated`) access. Keep it that way: the shop never uses the Data API.
 - Apply schema changes with `prisma migrate deploy`. Create them with `prisma migrate dev` against a local database only, because it can offer to reset the database it is connected to.
 
+## Upgrading a populated shop
+
+Stop API and worker writes, take a restorable database backup and rehearse on a copy. Apply the migrations in timestamp order. `20261214055900_capture_checkout_reservations` must run **before** `stock_batches` drops `InventoryMovement`. It applies receipts and cancellations through the closing inventory balance, allocating any remaining backorder deficit to the newest outstanding checkout deductions first. The forward migration pairs covered units with opening stock without changing on-hand, assigns missing Confirmed and Packed invoice numbers and advances the counter.
+
+If `stock_batches` already dropped the table, **do not deploy over outstanding legacy orders without reconciliation**. Restore the pre-upgrade backup offline, run the capture SQL there, reconcile `_LegacyCheckoutReservation` against current orders and movements, and copy the reviewed table to the target before `migrate deploy`. Without the old evidence, reconcile physically; order quantities alone cannot distinguish backorders or untracked goods.
+
+The partial-delivery migration corrects the sale, COD payment and customer spending once for booked Pathao orders with a complete, valid split and no `outcomeTotal`. Check unresolved partials against returns and receipts; all-kept or all-returned orders need an outcome correction. Previously posted payouts and refunds are not rewritten.
+
+Before resuming writes, compare per-variant balances, check invoice/barcode continuity and confirm then cancel a reserved last unit on the rehearsal copy. If reconciliation fails, keep writes stopped and restore the database and application together.
+
 ## Steps
 1. Set production variables (`apps/*/.env.example`): `NODE_ENV=production`, `COOKIE_SECURE=true`, `ALLOWED_ORIGINS` (both sites), `STOREFRONT_URL`, `PUBLIC_API_URL`, `MAIL_DRIVER=smtp`, `SMTP_URL`, `TRUST_PROXY`, a random `REVALIDATE_SECRET` (API and storefront).
 2. `API_INTERNAL_URL` and `NEXT_PUBLIC_SITE_URL` are read when the Next.js apps are **built**.

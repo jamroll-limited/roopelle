@@ -104,22 +104,12 @@ export class StockService {
     await this.post(tx, m.variantId, m.batchId, m.quantity, { ...m, kind: 'ADJUSTMENT', referenceType: 'adjustment' });
   }
 
-  /**
-   * Gives back what an order took, to the Batches it came from (backordered quantity was never taken, so it is not
-   * given back). An order placed before the ledger existed has no sale movements and predates the variant's opening
-   * Batch: its stock goes back to that Batch.
-   */
-  async restore(tx: Tx, o: { variantId: string; orderId: string; placedAt: Date; quantity: number; actorId?: string | null }) {
-    const [inv] = await this.lock(tx, [o.variantId]);
-    if (!inv?.trackInventory) return;
+  /** Return only units actually taken, including migrated checkout reservations, never backorders. */
+  async restore(tx: Tx, o: { variantId: string; orderId: string; actorId?: string | null }) {
+    await this.lock(tx, [o.variantId]);
     const m = { referenceType: 'order', referenceId: o.orderId, actorId: o.actorId, kind: 'CANCEL' as const };
     const net = await tx.stockMovement.groupBy({ by: ['batchId'], where: { variantId: o.variantId, referenceType: 'order', referenceId: o.orderId, kind: { in: ['SALE', 'CANCEL'] } }, _sum: { quantity: true } });
-    if (net.length) {
-      for (const n of net) if ((n._sum.quantity ?? 0) < 0) await this.post(tx, o.variantId, n.batchId, -(n._sum.quantity ?? 0), m);
-      return;
-    }
-    const opening = await tx.stockBatch.findFirst({ where: { variantId: o.variantId, code: 'OPENING', receivedAt: { gt: o.placedAt } }, orderBy: { receivedAt: 'asc' } });
-    if (opening) await this.post(tx, o.variantId, opening.id, o.quantity, m);
+    for (const n of net) if ((n._sum.quantity ?? 0) < 0) await this.post(tx, o.variantId, n.batchId, -(n._sum.quantity ?? 0), m);
   }
 
   /**
@@ -184,8 +174,8 @@ export class StockService {
   }
 
   /** Every movement of a variant, oldest first, each with the balance after it; the last balance is the on-hand total. */
-  async card(variantId: string) {
-    const variant = await this.db.productVariant.findUnique({ where: { id: variantId }, select: { id: true, sku: true, name: true, product: { select: { id: true, name: true } }, inventory: { select: { quantity: true } }, stockBatches: { orderBy: [{ expiresAt: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }], select: { id: true, code: true, expiresAt: true, unitCost: true, quantity: true, receivedAt: true, supplier: { select: { name: true } } } } } });
+  async card(variantId: string, showCost: boolean) {
+    const variant = await this.db.productVariant.findUnique({ where: { id: variantId }, select: { id: true, sku: true, name: true, product: { select: { id: true, name: true } }, inventory: { select: { quantity: true } }, stockBatches: { orderBy: [{ expiresAt: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }], select: { id: true, code: true, expiresAt: true, unitCost: showCost, quantity: true, receivedAt: true, supplier: { select: { name: true } } } } } });
     if (!variant) throw new NotFoundException('Variant not found');
     const rows = await this.db.stockMovement.findMany({ where: { variantId }, orderBy: { seq: 'asc' }, include: { batch: { select: { code: true, expiresAt: true } }, actor: { select: { name: true } } } });
     const orders = await this.db.order.findMany({ where: { id: { in: rows.filter((r) => r.referenceType === 'order' && r.referenceId).map((r) => r.referenceId!) } }, select: { id: true, number: true } });

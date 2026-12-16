@@ -45,3 +45,11 @@ Not done: measurement on real hosting, real product photos, concurrent-load test
 ## After the Home v2 design (2026-11-30)
 
 Same method. Home: LCP 72 ms desktop, 796 ms on simulated mobile 4G (672 before); CLS 0; 420 KB on mobile (263 before, the difference is the design's images). Mobile `load` event 2.3 s.
+
+## Admin upgrade: queued product import
+
+The 1,600 simple-product fixture uses BullMQ, Redis and local containerized PostgreSQL, without remote image downloads. The original job finished all rows in 166.9 s, after the test's 120 s deadline. A sampled product took 44 SQL statements; database execution accounted for only a small part of elapsed time. Removing redundant lookups, empty relation deletes and the variant re-read reduced standalone job time to 131.1 s on the same workstation.
+
+The final full-suite run with PostgreSQL driver pipelining enabled recorded 66.966 s between the job's start and finish, with 1,600 created and zero failed. Workstation load varied between runs, so the timing difference is not a measurement of pipelining alone.
+
+The integration check requires 1,600 created, no failures and correct category totals within 240 s, with no 30 s gap in worker progress. These are local regression limits, not a hosted throughput guarantee.

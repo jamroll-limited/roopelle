@@ -143,6 +143,14 @@ describe('order SMS failures', () => {
 });
 
 describe('order SMS templates', () => {
+  it('keeps the whole settings change out when a template or mandatory choice fails validation', async () => {
+    const original = (await admin.get('/admin/settings').expect(200)).body;
+    for (const invalid of [{ 'sms.template.placed': '{unknown}' }, { 'order.rejectReasons': [] }, { 'order.cancelReasons': [' '] }, { 'adjustment.reasons': [] }, { 'drop.callOutcomes': [] }]) {
+      await admin.patch('/admin/settings').send({ 'store.name': 'Should not save', ...invalid }).expect(400);
+    }
+    expect((await admin.get('/admin/settings').expect(200)).body).toEqual(expect.arrayContaining(original));
+  });
+
   it('saves a template with its own placeholders, refuses unknown ones, and uses the saved wording', async () => {
     const put = (event: string, value: unknown) => admin.put(`/admin/settings/sms.template.${event}`).send({ value });
     const bad = await put('placed', 'Hi {name}, {nope}').expect(400);

@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { registerCustomer } from './register';
+import { registerCustomer, smsCode } from './register';
 const unique = () => `e2e${Date.now()}${Math.floor(Math.random() * 1e6)}@test.local`;
 const addFirst = async (page: Page) => { await page.goto('/shop?inStock=true'); await page.getByRole('button', { name: /^Add to cart: / }).first().click(); await expect(page.getByRole('dialog', { name: 'Shopping cart' })).toBeVisible(); };
 
@@ -81,6 +81,24 @@ test('register, order history, logout, login; cart survives login', async ({ pag
   await page.goto('/account'); await page.getByRole('button', { name: 'Log out' }).click(); await expect(page.getByRole('link', { name: /^Login$|Account/ }).first()).toBeVisible();
   await page.goto('/my-account'); const log = page.locator('section', { hasText: 'Remember me' }); await log.getByLabel('Email').fill(email); await log.getByLabel('Password').fill('wrongpass1'); await log.getByRole('button', { name: 'Log in' }).click(); await expect(log.getByRole('alert')).toBeVisible();
   await log.getByLabel('Password').fill('Password1'); await log.getByRole('button', { name: 'Log in' }).click(); await expect(page).toHaveURL(/\/account$/);
+});
+test('a customer changes their mobile number with a replacement SMS code', async ({ page }) => {
+  await registerCustomer(page, { name: 'Phone Change', email: unique() });
+  const details = page.getByRole('button', { name: 'Account details' });
+  await details.click();
+  const phone = `018${Math.floor(1e7 + Math.random() * 9e7)}`;
+  await page.getByLabel('Mobile number').fill(`+88${phone}`);
+  await page.getByRole('button', { name: 'Send SMS code', exact: true }).click();
+  await page.getByLabel('SMS code').fill('000000');
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect(page.getByText(/SMS code is incorrect/)).toBeVisible();
+  await page.getByRole('button', { name: 'Resend SMS code' }).click();
+  await expect(page.getByLabel('SMS code')).toHaveValue('');
+  await page.getByLabel('SMS code').fill(await smsCode(phone, 'phone change', 2));
+  await page.getByRole('button', { name: 'Save details' }).click();
+  await expect(page.getByLabel('SMS code')).toHaveCount(0);
+  await page.reload(); await details.click();
+  await expect(page.getByLabel('Mobile number')).toHaveValue(phone);
 });
 test('SEO: server HTML, canonical, schema, 404, noindex on filters', async ({ request }) => {
   const h = await (await request.get('/product/fixture-5')).text();

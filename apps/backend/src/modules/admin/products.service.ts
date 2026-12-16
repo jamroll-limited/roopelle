@@ -52,7 +52,7 @@ export class ProductsService {
   }
 
   /** Create or update in one transaction. Variants missing from the input are deactivated (kept for order history). */
-  async save(input: ProductInput, id: string | null, actorId: string | null, tx: Tx): Promise<string> {
+  async save(input: ProductInput, id: string | null, actorId: string | null, tx: Tx) {
     const existing = id ? await tx.product.findFirst({ where: { id, deletedAt: null }, include: { variants: true } }) : null;
     if (id && !existing) throw new NotFoundException('Product not found');
     const slug = input.slug ?? existing?.slug ?? (await this.uniqueSlug(tx, input.name));
@@ -66,17 +66,17 @@ export class ProductsService {
     };
     const p = existing ? await tx.product.update({ where: { id: existing.id }, data }) : await tx.product.create({ data });
 
-    await tx.productCategory.deleteMany({ where: { productId: p.id } });
+    if (existing) await tx.productCategory.deleteMany({ where: { productId: p.id } });
     if (input.categoryIds.length) await tx.productCategory.createMany({ data: [...new Set(input.categoryIds)].map((categoryId, i) => ({ productId: p.id, categoryId, isPrimary: input.primaryCategoryId ? categoryId === input.primaryCategoryId : i === 0 })) });
-    await tx.productTag.deleteMany({ where: { productId: p.id } });
+    if (existing) await tx.productTag.deleteMany({ where: { productId: p.id } });
     for (const name of new Set(input.tags)) {
       const tag = await tx.tag.upsert({ where: { slug: slugify(name) }, create: { name, slug: slugify(name) }, update: {} });
       await tx.productTag.upsert({ where: { productId_tagId: { productId: p.id, tagId: tag.id } }, create: { productId: p.id, tagId: tag.id }, update: {} });
     }
-    await tx.productImage.updateMany({ where: { productId: p.id, id: { notIn: input.imageIds } }, data: { position: 999 } });
+    if (existing) await tx.productImage.updateMany({ where: { productId: p.id, id: { notIn: input.imageIds } }, data: { position: 999 } });
     for (const [position, imageId] of input.imageIds.entries()) await tx.productImage.updateMany({ where: { id: imageId, productId: p.id }, data: { position } });
 
-    await tx.productAttributeAssignment.deleteMany({ where: { productId: p.id } });
+    if (existing) await tx.productAttributeAssignment.deleteMany({ where: { productId: p.id } });
     const valueOf = async (attr: string, value: string) => {
       const v = await tx.productAttributeValue.findFirst({ where: { slug: value, attribute: { slug: attr } } });
       if (!v) throw new BadRequestException(`Unknown attribute value ${attr}=${value}`);
@@ -92,7 +92,7 @@ export class ProductsService {
       if (new Set(combos).size !== combos.length) throw new BadRequestException('Two variations have the same attribute combination');
     }
     // Clear the default first: a partial unique index allows only one per product.
-    await tx.productVariant.updateMany({ where: { productId: p.id }, data: { isDefault: false } });
+    if (existing) await tx.productVariant.updateMany({ where: { productId: p.id }, data: { isDefault: false } });
     const kept: string[] = [];
     for (const [position, v] of input.variants.entries()) {
       const match = existing?.variants.find((x) => (v.id ? x.id === v.id : !!v.sku && x.sku?.toLowerCase() === v.sku.toLowerCase()));
@@ -102,20 +102,20 @@ export class ProductsService {
       const row = match ? await tx.productVariant.update({ where: { id: match.id }, data: vd }) : await tx.productVariant.create({ data: { ...vd, productId: p.id } });
       kept.push(row.id);
       const inv = { trackInventory: v.trackInventory, allowBackorder: v.allowBackorder, lowStockThreshold: v.lowStockThreshold ?? null };
-      const before = await tx.inventory.findUnique({ where: { variantId: row.id } });
+      const before = match && await tx.inventory.findUnique({ where: { variantId: row.id }, select: { variantId: true } });
       await tx.inventory.upsert({ where: { variantId: row.id }, create: { variantId: row.id, ...inv, stockStatus: v.trackInventory ? 'OUT_OF_STOCK' : 'IN_STOCK' }, update: inv });
       // Stock is only seeded here, as an opening Batch. It changes later only through the stock ledger, so saving a stale form cannot overwrite sales.
       if (!before && v.stockQuantity) await this.stock.receive(tx, { variantId: row.id, quantity: v.stockQuantity, kind: 'OPENING', code: 'OPENING', supplierId: OPENING_SUPPLIER_ID, actorId });
-      await tx.productVariantAttribute.deleteMany({ where: { variantId: row.id } });
+      if (match) await tx.productVariantAttribute.deleteMany({ where: { variantId: row.id } });
       for (const [attr, value] of Object.entries(v.attributes)) {
         const av = await valueOf(attr, value);
         await tx.productVariantAttribute.create({ data: { variantId: row.id, attributeId: av.attributeId, valueId: av.id } });
         await assign(av.attributeId, av.id, true);
       }
     }
-    await tx.productVariant.updateMany({ where: { productId: p.id, id: { notIn: kept } }, data: { isActive: false } });
+    if (existing) await tx.productVariant.updateMany({ where: { productId: p.id, id: { notIn: kept } }, data: { isActive: false } });
     await this.aggregates.refreshProduct(p.id, tx);
-    return p.id;
+    return { id: p.id, variantIds: kept };
   }
 
   /** The saved product with a change applied: unsent fields keep their saved values. Checked by the same rules as a full save. */
@@ -158,9 +158,9 @@ export class ProductsService {
   saveAndPublish(input: ProductInput, id: string | null, actorId: string) {
     return this.publish((tx) => this.save(input, id, actorId, tx));
   }
-  private async publish(run: (tx: Tx) => Promise<string>) {
+  private async publish(run: (tx: Tx) => Promise<{ id: string }>) {
     try {
-      const pid = await this.db.$transaction(run, { timeout: 60_000 });
+      const { id: pid } = await this.db.$transaction(run, { timeout: 60_000 });
       await this.changed();
       return this.db.product.findUniqueOrThrow({ where: { id: pid }, include: adminProductInclude });
     } catch (e) {
