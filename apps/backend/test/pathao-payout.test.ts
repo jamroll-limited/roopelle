@@ -269,6 +269,19 @@ describe('Rows that cannot be posted are listed for a person', () => {
     expect(await entries(a.id)).toEqual(posted(a.total));
     expect((await issues()).filter((x) => x.consignmentId === a.cid)).toMatchObject([{ code: 'DIFFERENCE', source: 'WEBHOOK' }]);
   });
+
+  it('refuses a file row whose invoice disagrees with an unposted invoice already linked to the consignment', async () => {
+    const a = await deliver(await booked(), { total_fee: undefined });
+    const linked = inv(); const other = inv();
+    await paidHook(a.cid, linked);
+    const r = await sent(csv([row(other, a.cid, a.total)]));
+    expect(r).toMatchObject({ matched: 0, alreadyPosted: 0, differences: 1 });
+    expect(r.rows[0].reason).toContain(`Already linked to invoice ${linked}`);
+    expect(await entries(a.id)).toEqual([]);
+    expect(await lineCount(a.cid)).toBe(0);
+    expect(await consignment(a.id)).toMatchObject({ invoiceId: linked });
+    expect((await issues()).filter((x) => x.consignmentId === a.cid).map((x) => [x.code, x.source]).sort()).toEqual([['DIFFERENCE', 'FILE'], ['MISSING_AMOUNT', 'WEBHOOK']]);
+  });
 });
 
 describe('Payouts from the webhooks', () => {

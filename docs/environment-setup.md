@@ -1,6 +1,6 @@
 # Environment setup
 
-Needs Node 22 (`.nvmrc`), pnpm 10 (`corepack enable`), PostgreSQL 16, Redis 7+. Without local services: `docker compose -f infrastructure/docker/docker-compose.yml up -d`.
+Needs Node 22 (`.nvmrc`), pnpm 10 (`corepack enable`), PostgreSQL 16, Redis 7+ (or Docker: run `docker compose -f infrastructure/docker/docker-compose.yml up -d` for first-time database setup; after that `pnpm dev` starts and stops the dev containers automatically).
 
 ```bash
 pnpm install
@@ -10,7 +10,7 @@ cp apps/storefront/.env.example apps/storefront/.env.local
 cp apps/admin/.env.example apps/admin/.env.local
 pnpm --filter @roopelle/shared build
 cd apps/backend && npx prisma migrate deploy && pnpm seed && cd ../..
-pnpm dev            # API :4000, storefront :3000, admin :3001
+pnpm dev            # starts dev containers + API :4200, storefront :3200, admin :3201; stops all on exit
 ```
 
 The seed creates roles, the first Admin, Bangladesh delivery zones (৳80 / ৳120, free over ৳2,000), five menu categories and the homepage sections. **It creates no products**: import them in the admin.

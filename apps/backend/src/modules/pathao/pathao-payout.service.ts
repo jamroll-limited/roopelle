@@ -24,7 +24,7 @@ export const UNPAID_AFTER_DAYS = 7;
 /** One consignment's amounts in minor units. `deliveryCharge + codFee` is Pathao's whole fee. */
 interface Parts { collected: number; deliveryCharge: number; codFee: number; payout: number }
 interface Outcome { status: PathaoPayoutRowStatus; code?: string; reason?: string }
-interface Target { id: string; consignmentId: string; orderId: string; invoiceId: string | null; orderNumber: string }
+interface Target { id: string; consignmentId: string; orderId: string; orderNumber: string }
 
 const minor = (d: Prisma.Decimal) => toMinor(d.toFixed(2));
 const payoutInclude = { order: { select: { number: true, status: true, grandTotal: true, outcomeTotal: true } } } satisfies Prisma.ConsignmentInclude;
@@ -75,7 +75,7 @@ export class PathaoPayoutService {
   async fromConsignment(id: string): Promise<Outcome | null> {
     const c = await this.db.consignment.findUnique({ where: { id }, include: { order: { select: { number: true } } } });
     if (!c?.consignmentId || !c.invoiceId) return null;
-    const t: Target = { id: c.id, consignmentId: c.consignmentId, orderId: c.orderId, invoiceId: c.invoiceId, orderNumber: orderNumber(c.order.number) };
+    const t: Target = { id: c.id, consignmentId: c.consignmentId, orderId: c.orderId, orderNumber: orderNumber(c.order.number) };
     if (c.collectedAmount === null || c.totalFee === null) {
       if (await this.db.pathaoPayoutLine.count({ where: { consignmentId: t.consignmentId } })) return { status: 'ALREADY_POSTED' };
       const missing = [c.collectedAmount === null && 'collected amount', c.totalFee === null && 'total fee'].filter(Boolean).join(' and ');
@@ -131,7 +131,7 @@ export class PathaoPayoutService {
         } else if (p.collected !== expected) {
           o = { status: 'UNMATCHED', code: 'AMOUNT_MISMATCH', reason: `Collected ${fromMinor(p.collected)} but the amount to collect on ${number} is ${fromMinor(expected)}` };
         } else {
-          o = await this.settle('FILE', { id: c.id, consignmentId, orderId: c.orderId, invoiceId: c.invoiceId, orderNumber: number }, invoiceId, p, actorId);
+          o = await this.settle('FILE', { id: c.id, consignmentId, orderId: c.orderId, orderNumber: number }, invoiceId, p, actorId);
         }
         if (o.status === 'DIFFERENCE' || o.status === 'UNMATCHED') await this.raise('FILE', o, invoiceId, consignmentId, raw);
       }
@@ -152,12 +152,16 @@ export class PathaoPayoutService {
     let o: Outcome;
     try {
       o = await this.db.$transaction(async (tx) => {
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM "Consignment" WHERE id = ${t.id} FOR UPDATE`);
+        const [locked] = await tx.$queryRaw<{ invoiceId: string | null }[]>(Prisma.sql`SELECT "invoiceId" FROM "Consignment" WHERE id = ${t.id} FOR UPDATE`);
+        const currentInvoiceId = locked?.invoiceId ?? null;
         const seen = judge(await tx.pathaoPayoutLine.findMany({ where: { consignmentId: t.consignmentId } }), invoiceId, p);
         if (seen) return seen;
+        if (currentInvoiceId && currentInvoiceId !== invoiceId) {
+          return { status: 'DIFFERENCE', code: 'DIFFERENCE', reason: `Already linked to invoice ${currentInvoiceId}; this is invoice ${invoiceId} (${describe(p)})` };
+        }
         await tx.pathaoPayoutLine.create({ data: { invoiceId, consignmentId: t.consignmentId, orderId: t.orderId, source, collected: fromMinor(p.collected), deliveryCharge: fromMinor(p.deliveryCharge), codFee: fromMinor(p.codFee), payout: fromMinor(p.payout), createdById: actorId } });
         await postPathaoPayout(tx, { partnerId: partner.id, orderId: t.orderId, orderNumber: t.orderNumber, invoiceId, ...p, actorId });
-        if (!t.invoiceId) await tx.consignment.update({ where: { id: t.id }, data: { invoiceId } });
+        if (!currentInvoiceId) await tx.consignment.update({ where: { id: t.id }, data: { invoiceId } });
         return { status: 'MATCHED' };
       });
     } catch (e) {
