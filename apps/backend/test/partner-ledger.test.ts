@@ -283,6 +283,27 @@ describe('Receivable report', () => {
   });
 });
 
+describe('Aging and the filtered ledger', () => {
+  it('sorts what is unpaid by age and marks a partner overdue after the Dashboard setting', async () => {
+    const m = await man(); const os = await handedOver(m, [[[vA, 1]], [[vA, 1]], [[vA, 1]], [[vA, 1]]]);
+    for (const o of os) await deliver(m, o);
+    for (const [i, days] of [0, 3, 7, 8].entries()) await t.db.order.update({ where: { id: os[i]!.id }, data: { outcomeAt: new Date(Date.now() - days * 86_400_000) } });
+    expect(await rowOf(m)).toMatchObject({ aging: os.map((o) => fm(total(o))), overdue: true, oldestDays: 8 });
+    const rep = await report(); expect(rep.aging.reduce((n, v) => n + c(v), 0)).toBe(c(rep.totals.owed));
+    await receive(m, fm(total(os[3]!) + total(os[2]!) + total(os[1]!))).expect(201); expect(await rowOf(m)).toMatchObject({ overdue: false, oldestDays: 0 });
+  });
+
+  it('shows a filter without changing a balance', async () => {
+    const m = await man(); const [o] = await handedOver(m); await deliver(m, o!); await receive(m, '100').expect(201);
+    const get = async (q: object) => (await admin.get(`/admin/partner-ledger/${m.partner.id}`).query(q).expect(200)).body;
+    const all = await get({}); expect(all).toMatchObject({ opening: '0.00', added: fm(total(o!)), taken: '100.00', closing: fm(total(o!) - 10000), balance: fm(total(o!) - 10000), total: 2 });
+    const pay = await get({ kind: 'PAYMENT' }); expect(pay).toMatchObject({ total: 1, added: '0.00', closing: all.closing }); expect(pay.lines[0].balance).toBe(all.closing);
+    expect((await get({ q: orderNumber(o!.number) })).total).toBe(1);
+    const later = new Date(Date.now() + 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' }); expect(await get({ from: later })).toMatchObject({ total: 0, opening: all.closing, closing: all.closing });
+    expect((await admin.get(`/admin/partner-ledger/${m.partner.id}/export.csv`).expect(200)).text).toContain('Closing balance'); await admin.get('/admin/partner-ledger/nope').expect(404); await m.c.get(`/admin/partner-ledger/${m.partner.id}`).expect(403);
+  });
+});
+
 describe('Permissions', () => {
   it('lets a Delivery man read only his own ledger and nothing of the office routes', async () => {
     const [a, b] = [await man(), await man()];

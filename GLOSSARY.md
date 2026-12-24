@@ -173,6 +173,13 @@ _Avoid_: Shipping zone (when meaning a location group)
 The smallest location a Customer picks; it decides Zone, delivery charge, default Delivery partner and area-wise sales.
 _Avoid_: Thana, area, upazila
 
+**Wallet**:
+A place where Roopelle's own money sits: a cash drawer, a bank account, a mobile banking account or the payment gateway. Its balance is its opening balance plus the money that moved since.
+_Avoid_: Financial account (in UI text), customer wallet
+
+**Cashbook**:
+Every line of money in and out of the Wallets, in date order; a mistake is corrected with an opposite line, never by editing.
+
 ## Follow-up
 
 **Drop customer**:

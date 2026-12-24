@@ -36,3 +36,31 @@ export function SalesChart({ points, range }: { points: SalesPoint[]; range: 'ye
     {hasBefore && <p className="mt-1 flex flex-wrap gap-4 text-sm"><span className="flex items-center gap-2"><i className="size-2.5 rounded-full bg-c1" />{range === 'year' ? 'This year' : 'Last 30 days'}</span><span className="flex items-center gap-2"><i className="size-2.5 rounded-full bg-[#a8989e]" />{was}</span></p>}
     <details className="mt-2 text-sm"><summary className="w-fit font-semibold text-brand hover:text-brand-dark">Show as table</summary><div className="mt-2 max-h-72 overflow-y-auto"><Table heads={[range === 'year' ? 'Month' : 'Day', 'Sales', 'Orders', was]} empty="">{points.map((p) => <tr key={p.date}><td>{name(p, true)}</td><td>{p.future ? '—' : formatBDT(p.revenue)}</td><td>{p.future ? '—' : p.orders}</td><td>{formatBDT(p.previous)}</td></tr>)}</Table></div></details></figure>;
 }
+
+export interface TrendPoint { month: string; netSale: string; grossProfit: string; netProfit: string }
+const SERIES = [['netSale', 'Net sale', 'var(--color-c2)'], ['netProfit', 'Net profit', 'var(--color-c1)']] as const;
+/** Net sale beside net profit, month by month. A loss hangs below the zero line; every figure is also in the table. */
+export function TrendChart({ points, name }: { points: TrendPoint[]; name: (month: string) => string }) {
+  const box = useRef<HTMLDivElement>(null); const [w, setW] = useState(720); const [at, setAt] = useState<number | null>(null); const H = 240, L = 56, R = 8, T = 12, B = 30;
+  useEffect(() => { const e = box.current; if (!e) return; const o = new ResizeObserver(() => setW(Math.max(280, e.clientWidth))); o.observe(e); return () => o.disconnect(); }, []);
+  const all = points.flatMap((p) => SERIES.map(([k]) => Number(p[k]))); const low = Math.min(0, ...all); const high = Math.max(0, ...all);
+  // One round step for both sides of zero, so zero is always a gridline and a large loss does not crowd the labels.
+  const step = niceMax(Math.max(high, -low)) / 4; const max = Math.ceil(high / step) * step || (low < 0 ? 0 : step * 4); const min = -Math.ceil(-low / step) * step;
+  const y = (v: number) => T + ((max - v) / (max - min)) * (H - T - B); const slot = (w - L - R) / Math.max(1, points.length); const bar = Math.min(24, slot * 0.32); const ticks = Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
+  const short = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }); const cur = at === null ? null : points[at];
+  /** A bar square at the zero line and rounded at its far end. */
+  const shape = (x: number, v: number) => { const z = y(0); const e = y(v); const r = Math.min(4, Math.abs(z - e)); const s = v < 0 ? -1 : 1; return `M${x} ${z}V${e + s * r}Q${x} ${e} ${x + r} ${e}H${x + bar - r}Q${x + bar} ${e} ${x + bar} ${e + s * r}V${z}Z`; };
+  const axis = (v: number) => (v < 0 ? `−${compact(-v)}` : compact(v));
+  return <figure><p className="mb-2 flex flex-wrap gap-4 text-sm">{SERIES.map(([k, l, c]) => <span key={k} className="flex items-center gap-2"><i className="size-2.5 rounded-[3px]" style={{ background: c }} />{l}</span>)}</p>
+    <div ref={box} role="group" tabIndex={0} aria-label="Net sale and net profit by month. Use the left and right arrow keys to read values, or open the table below." className="relative rounded-lg" onPointerMove={(e) => { const r = box.current!.getBoundingClientRect(); setAt(Math.max(0, Math.min(points.length - 1, Math.floor((e.clientX - r.left - L) / slot)))); }} onPointerLeave={() => setAt(null)} onBlur={() => setAt(null)}
+      onKeyDown={(e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); setAt((v) => Math.max(0, Math.min(points.length - 1, (v ?? -1) + (e.key === 'ArrowRight' ? 1 : -1)))); } }}>
+      <svg width={w} height={H} viewBox={`0 0 ${w} ${H}`} aria-hidden className="block max-w-full">
+        {at !== null && <rect x={L + at * slot} y={T} width={slot} height={H - T - B} fill="var(--color-tint)" />}
+        {ticks.map((v) => <g key={v}><line x1={L} x2={w - R} y1={y(v)} y2={y(v)} stroke={Math.abs(v) < 1e-6 ? 'var(--color-edge)' : 'var(--color-line)'} /><text x={L - 8} y={y(v) + 4} textAnchor="end" fontSize="12" fill="var(--color-body)">{axis(v)}</text></g>)}
+        {points.map((p, i) => <g key={p.month}>{SERIES.map(([k, , c], j) => Number(p[k]) !== 0 && <path key={k} d={shape(L + (i + 0.5) * slot + (j ? 1 : -bar - 1), Number(p[k]))} fill={c} />)}<text x={L + (i + 0.5) * slot} y={H - 8} textAnchor="middle" fontSize="12" fill="var(--color-body)">{short(p.month)}</text></g>)}
+      </svg>
+      {cur && at !== null && <div aria-hidden data-tip className="pointer-events-none absolute top-1 z-10 w-max max-w-56 -translate-x-1/2 rounded-xl bg-night px-3.5 py-2 text-sm text-white shadow-lg" style={{ left: Math.max(110, Math.min(w - 110, L + (at + 0.5) * slot)) }}><p className="font-semibold">{name(cur.month)}</p>{SERIES.map(([k, l]) => <p key={k}>{l}: {formatBDT(cur[k])}</p>)}</div>}
+      <p aria-live="polite" className="sr-only">{cur ? `${name(cur.month)}: ${SERIES.map(([k, l]) => `${l} ${formatBDT(cur[k])}`).join(', ')}` : ''}</p>
+    </div>
+    <details className="mt-2 text-sm"><summary className="w-fit font-semibold text-brand hover:text-brand-dark">Show as table</summary><div className="mt-2"><Table heads={['Month', 'Net sale', 'Gross profit', 'Net profit']} empty="">{points.map((p) => <tr key={p.month}><td>{name(p.month)}</td><td>{formatBDT(p.netSale)}</td><td>{formatBDT(p.grossProfit)}</td><td>{formatBDT(p.netProfit)}</td></tr>)}</Table></div></details></figure>;
+}

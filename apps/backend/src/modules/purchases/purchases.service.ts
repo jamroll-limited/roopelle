@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, HttpException, Injectable, NotF
 import { fromMinor, toMinor, type PurchaseInput, type PurchaseIssueInput } from '@roopelle/shared';
 import { Prisma, type Supplier } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
+import { postAccountTx } from '../accounts/post.js';
 import { RedisService } from '../../infra/redis.service.js';
 import { AggregateService } from '../catalog/aggregate.service.js';
 import { dhakaStart } from '../dashboard/order-filters.js';
@@ -75,7 +76,11 @@ export class PurchasesService {
           throw e;
         }
       }
-      if (paid > 0) await tx.supplierPayment.create({ data: { supplierId: supplier.id, purchaseId: p.id, amount: fromMinor(paid), method: b.paymentMethod, reference: b.paymentReference || null, note: `Paid with ${purchaseNumber(p.number)}`, createdById: actorId } });
+      if (paid > 0) {
+        const pay = await tx.supplierPayment.create({ data: { supplierId: supplier.id, purchaseId: p.id, amount: fromMinor(paid), method: b.paymentMethod, reference: b.paymentReference || null, note: `Paid with ${purchaseNumber(p.number)}`, createdById: actorId } });
+        const posted = await postAccountTx(tx, { accountId: b.accountId, method: b.paymentMethod, direction: 'OUT', category: 'SUPPLIER_PAYMENT', amount: paid, referenceType: 'supplier-payment', referenceId: pay.id, referenceNumber: purchaseNumber(p.number), note: `To ${supplier.name}`, occurredAt: pay.paidAt, actorId });
+        if (posted) await tx.supplierPayment.update({ where: { id: pay.id }, data: { accountId: posted.accountId } });
+      }
       if (b.planLineIds?.length) await this.plan.settle(tx, b.planLineIds, { id: p.id, label: purchaseNumber(p.number), variantIds: [...have] }, actorId);
       return p.id;
     }, { timeout: 60_000 });

@@ -506,3 +506,55 @@ describe('Pathao shipments by delivery date', () => {
     await admin.get(`${route}/export.csv`).query({ from: to, to: from }).expect(400);
   });
 });
+
+describe('Which wallet Pathao paid into', () => {
+  const wallet = async () => (await admin.post('/admin/accounts/wallets').send({ name: uniq('PTP Wallet '), type: 'BANK', openingBalance: '0', openingDate: '2026-01-01' }).expect(201)).body.id as string;
+  const balance = async (id: string) => (await admin.get(`/admin/accounts/wallets/${id}`).expect(200)).body.balance as string;
+  const into = async (buf: Buffer, accountId: string) => (await upload(buf).field('accountId', accountId).expect(200)).body as PathaoPayoutResultDTO;
+  const history = async (q: object) => (await admin.get('/admin/pathao/payouts/history').query(q).expect(200)).body;
+
+  it('one row per invoice for what the file agrees with, also when a webhook posted it first, and never twice', async () => {
+    const w = await wallet(); const [a, b, c] = [await deliveredOrder(), await deliveredOrder(), await deliveredOrder()]; const i = inv();
+    await paidHook(a.cid, i); // posted before the file
+    const file = csv([row(i, a.cid, a.total), row(i, b.cid, b.total), row(i, c.cid, c.total + 1)]);
+    const r = await into(file, w);
+    expect(r).toMatchObject({ matched: 1, alreadyPosted: 1, unmatched: 1, depositProblems: [], deposits: [{ invoiceId: i, amount: n2(a.total + b.total - 200) }] });
+    expect(await balance(w)).toBe(n2(a.total + b.total - 200));
+    expect((await into(file, w)).deposits).toEqual([]); expect(await balance(w)).toBe(n2(a.total + b.total - 200));
+    const h = await history({ q: i });
+    expect(h).toMatchObject({ total: 1, totals: { waiting: '0.00' } });
+    expect(h.items[0]).toMatchObject({ invoiceId: i, orders: 2, collected: n2(a.total + b.total), deliveryCharge: '140.00', codFee: '60.00', payout: n2(a.total + b.total - 200), waitingOrders: 0, deposits: [{ account: { id: w } }] });
+  });
+
+  it('can be said later, taken back with a reason, and said again', async () => {
+    const [w, x] = [await wallet(), await wallet()]; const a = await deliveredOrder(); const i = inv(); await sent(csv([row(i, a.cid, a.total)]));
+    expect((await history({ q: `RP-${a.order.number}`, waiting: 1 })).items[0]).toMatchObject({ invoiceId: i, waiting: n2(a.total - 100), deposits: [] });
+    const go = (accountId: string) => admin.post(`/admin/pathao/payouts/history/${i}/deposit`).send({ accountId });
+    const both = await Promise.all([go(w), go(w)]); expect(both.map((r) => r.status).sort()).toEqual([201, 400]); expect(await balance(w)).toBe(n2(a.total - 100));
+    const id = both.find((r) => r.status === 201)!.body.id as string;
+    await admin.post(`/admin/pathao/payouts/deposits/${id}/reverse`).send({}).expect(400);
+    await admin.post(`/admin/pathao/payouts/deposits/${id}/reverse`).send({ note: 'Wrong bank' }).expect(201); await admin.post(`/admin/pathao/payouts/deposits/${id}/reverse`).send({ note: 'x' }).expect(409);
+    expect(await balance(w)).toBe('0.00'); await go(x).expect(201); expect(await balance(x)).toBe(n2(a.total - 100));
+    expect(await entries(a.id)).toEqual(posted(a.total)); // the Pathao ledger never moved
+    expect((await admin.get(`/admin/pathao/payouts/history/${i}`).expect(200)).body).toMatchObject([{ orderId: a.id, deposited: true }]);
+    expect((await admin.get('/admin/pathao/payouts/history/export.csv').query({ q: i }).expect(200)).text).toContain(i);
+    await admin.get('/admin/pathao/payouts/history/none').expect(404); await go('nope').expect(400);
+  });
+
+  it('a payout that only charges fees leaves the wallet', async () => {
+    const w = await wallet(); const b = await booked({ paid: true }); await deliver(b, { collected_amount: '0' });
+    await into(csv([row(inv(), b.cid, 0)]), w); expect(await balance(w)).toBe('-100.00');
+  });
+
+  it('an unknown wallet stops the upload before anything is posted', async () => {
+    const a = await deliveredOrder(); await upload(csv([row(inv(), a.cid, a.total)])).field('accountId', 'nope').expect(400); expect(await lineCount(a.cid)).toBe(0);
+  });
+
+  it('the unpaid list takes the days to wait', async () => {
+    const a = await deliveredOrder(); const get = async (days?: number) => ((await admin.get('/admin/pathao/payouts/unpaid').query({ days }).expect(200)).body as PathaoUnpaidDTO[]).some((x) => x.orderId === a.id);
+    await t.db.consignment.update({ where: { orderId: a.id }, data: { deliveredAt: new Date(Date.now() - 4 * 86_400_000) } });
+    expect([await get(), await get(0), await get(3), await get(5)]).toEqual([false, true, true, false]);
+    expect((await admin.get('/admin/pathao/payouts/unpaid/export.csv').query({ days: 3 }).expect(200)).text).toContain(a.cid);
+    await (await staff([P.ORDER_VIEW])).get('/admin/pathao/payouts/history').expect(403);
+  });
+});

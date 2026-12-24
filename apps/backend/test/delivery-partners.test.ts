@@ -180,7 +180,9 @@ describe('Delivery partners', () => {
     const unguarded = routes.filter((r) => r.path.startsWith('/admin') && !r.guarded).map((r) => `${r.verb} ${r.path}`);
     expect(unguarded).toEqual([]);
     expect(routes.filter((r) => r.guarded).length).toBeGreaterThan(100);
-    const answers = await Promise.all(routes.filter((r) => r.guarded).map(async (r) => [`${r.verb.toUpperCase()} ${r.path}`, (await mine[r.verb](r.path)).status] as const));
+    // In batches: several hundred connections at once are reset by the operating system on some machines.
+    const guarded = routes.filter((r) => r.guarded); const answers: (readonly [string, number])[] = [];
+    for (let i = 0; i < guarded.length; i += 25) answers.push(...await Promise.all(guarded.slice(i, i + 25).map(async (r) => [`${r.verb.toUpperCase()} ${r.path}`, (await mine[r.verb](r.path)).status] as const)));
     // His own pages: the lists, one Handover to read and accept (404 for an id that is not his), reporting an outcome (400 for the empty body; his own order only, else 404),
     // and receiving a Return on an order he carried (ticket 23; 404 for an order that is not his) with the Return reasons it must pick from (ticket 33).
     expect(answers.filter(([, status]) => status !== 403).map(([route, status]) => `${route} ${status}`).sort()).toEqual(['GET /admin/me/handovers 200', 'GET /admin/me/handovers/x 404', 'GET /admin/me/ledger 200', 'GET /admin/me/orders 200', 'GET /admin/orders/x/returns 404', 'GET /admin/returns/reasons 200', 'POST /admin/me/handovers/x/accept 404', 'POST /admin/me/orders/x/outcome 400', 'POST /admin/orders/x/returns 400']);

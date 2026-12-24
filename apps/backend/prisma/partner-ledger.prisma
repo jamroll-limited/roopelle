@@ -55,6 +55,13 @@ model PartnerPayment {
   partnerId    String
   /// Positive for the receipt, negative for its reversal (CHECK `PartnerPayment_amount_nonzero`).
   amount       Decimal  @db.Decimal(12, 2)
+  method       MoneyMethod @default(CASH)
+  /// The wallet it was put in; null for one that reached no wallet.
+  accountId    String?
+  /// Bank or bKash transaction number; required unless cash.
+  reference    String?
+  /// When the money was received; `createdAt` is when it was entered.
+  receivedAt   DateTime    @default(now()) @db.Timestamptz(3)
   note         String?
   reversalOfId String?  @unique
   createdById  String?
@@ -64,10 +71,12 @@ model PartnerPayment {
   createdBy   User?                      @relation("PartnerPaymentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   reversalOf  PartnerPayment?            @relation("PartnerPaymentReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
   reversedBy  PartnerPayment?            @relation("PartnerPaymentReversal")
+  account     FinancialAccount?          @relation(fields: [accountId], references: [id], onDelete: Restrict)
   allocations PartnerPaymentAllocation[]
   entries     PartnerLedgerEntry[]
 
   @@index([partnerId, createdAt])
+  @@index([receivedAt])
 }
 
 /// How much of a Payment paid off which order (oldest unpaid order first, the last one part-paid); a reversal row mirrors them with negative amounts.

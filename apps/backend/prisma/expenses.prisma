@@ -1,8 +1,16 @@
 /**
  * ===================================================== expenses (ticket 28)
  * Money the shop spends that is not stock: rent, salary, ads, packaging, fuel, utility. Entered by Accounts (and Managers, who may only add), edited and
- * deleted by `expense.manage` while the Expense's date is in the open month (the current Bangladesh calendar month). Written only by ExpensesService.
+ * deleted by `expense.manage` while the Expense's date is in an open month (the current Bangladesh calendar month unless ExpenseMonth says otherwise). Written
+ * only by ExpensesService. An Expense above the `expenses.approvalThreshold` setting waits as PENDING_APPROVAL: until it is approved it is in no report and no
+ * wallet. Deleting keeps the row (`deletedAt`) and puts the wallet money back with an opposite row.
  */
+enum ExpenseStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+}
+
 model Expense {
   id          String   @id @default(cuid())
   /// One of the `expense.categories` setting when it was saved; kept as text so editing the list never rewrites history.
@@ -16,6 +24,20 @@ model Expense {
   note        String?
   /// Storage key of the optional receipt photo; served only to staff.
   receiptKey  String?
+  paymentMethod  MoneyMethod?
+  /// The wallet it was paid from. While it waits for approval, the wallet somebody asked for.
+  accountId      String?
+  status         ExpenseStatus @default(APPROVED)
+  /// Who approved or rejected it; null when it was under the threshold.
+  decidedById    String?
+  decidedAt      DateTime?     @db.Timestamptz(3)
+  rejectReason   String?
+  /// The template and month (YYYY-MM) that made it; unique together, so a month's rent is made once even when it was deleted afterwards.
+  recurringId    String?
+  recurringMonth String?
+  deletedById    String?
+  deletedAt      DateTime?     @db.Timestamptz(3)
+  deleteReason   String?
   createdById String?
   updatedById String?
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
@@ -23,6 +45,53 @@ model Expense {
 
   createdBy User? @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   updatedBy User? @relation("ExpenseUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  decidedBy User? @relation("ExpenseDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  deletedBy User? @relation("ExpenseDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  account   FinancialAccount? @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  recurring RecurringExpense? @relation(fields: [recurringId], references: [id], onDelete: SetNull)
 
+  @@unique([recurringId, recurringMonth])
   @@index([date])
+  @@index([status, date])
+}
+
+/// Something paid every month (rent, internet). "Generate" makes this month's Expense from each active one that is due.
+model RecurringExpense {
+  id            String       @id @default(cuid())
+  category      String
+  defaultAmount Decimal      @db.Decimal(12, 2)
+  paymentMethod MoneyMethod?
+  accountId     String?
+  /// 1 to 31; a shorter month uses its last day.
+  dayOfMonth    Int
+  paidBy        String
+  note          String?
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @db.Timestamptz(3)
+
+  account  FinancialAccount? @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  expenses Expense[]
+}
+
+/// What may be spent on a category in a month (YYYY-MM). It warns; it never stops an Expense.
+model ExpenseBudget {
+  id          String   @id @default(cuid())
+  month       String   @db.Char(7)
+  category    String
+  limitAmount Decimal  @db.Decimal(12, 2)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([month, category])
+}
+
+/// A month closed or reopened by hand. Without a row only the current Bangladesh month is open. Who did it and why is also in the audit log.
+model ExpenseMonth {
+  month       String   @id @db.Char(7)
+  isOpen      Boolean
+  reason      String?
+  changedById String?
+  changedAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  changedBy User? @relation("ExpenseMonthChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
 }

@@ -1,6 +1,6 @@
 'use client';
 import { formatBDT } from '@roopelle/shared/money';
-import type { DashboardAlertName, DashboardFiguresDTO } from '@roopelle/shared';
+import type { BudgetMonthDTO, DashboardAlertName, DashboardFiguresDTO } from '@roopelle/shared';
 import { PERMISSIONS as P } from '@roopelle/shared/enums';
 import { Award, Boxes, LayoutGrid, Package, TrendingDown, TrendingUp, Users, type LucideIcon } from 'lucide-react';
 import Image from 'next/image';
@@ -82,6 +82,12 @@ function Figures() {
     {Object.keys(d.alerts).length > 0 && <Card><h2 className="text-base font-semibold text-ink">Alerts</h2><ul className="mt-2 grid gap-1">{(Object.keys(ALERTS) as DashboardAlertName[]).filter((k) => d.alerts[k] !== undefined).map((k) => <Item key={k} label={ALERTS[k][0]} sub={ALERTS[k][2](d.thresholds)} value={d.alerts[k]!} href={ALERTS[k][1]} />)}</ul></Card>}
   </div>}</State></>;
 }
+/** Expense categories near or over this month's budget. Its own request, because the figures above are cached and count other things. */
+function BudgetAlerts() {
+  const { can } = useAdmin(); const d = useData<BudgetMonthDTO>(can(P.REPORT_VIEW) || can(P.EXPENSE_MANAGE) ? '/admin/expenses/budgets' : null).data; const rows = d?.rows.filter((x) => x.level === 'warn' || x.level === 'over') ?? [];
+  if (!rows.length) return null;
+  return <Card><h2 className="text-base font-semibold text-ink"><Link href="/expense-report" className="hover:text-brand">Expense budgets to watch</Link></h2><ul className="mt-2 grid gap-1 sm:grid-cols-2 sm:gap-x-8">{rows.map((x) => <li key={x.category} className="flex min-h-10 items-center justify-between gap-3"><span>{x.category}<span className="block text-xs">{formatBDT(x.spent)} of {formatBDT(x.limit!)}</span></span><Badge value={x.level === 'over' ? 'Over budget' : `${x.percent}% used`} tone={x.level === 'over' ? 'bad' : 'warn'} /></li>)}</ul></Card>;
+}
 const METHOD: Record<string, string> = { cod: 'Cash on delivery', sslcommerz: 'SSL Commerz' };
 export function Dashboard() {
   const { user, can, overview: o, overviewError, reloadOverview } = useAdmin(); useTitle('Dashboard'); const reports = can(P.REPORT_VIEW); const r = useData<D>(can(P.ORDER_VIEW) ? '/admin/dashboard' : null); const pay = o?.payments ?? []; const hourBD = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Asia/Dhaka' })); const all = pay.reduce((s, p) => s + Number(p.revenue), 0); const orders = pay.reduce((s, p) => s + p.orders, 0);
@@ -92,6 +98,7 @@ export function Dashboard() {
     <div className="grid grid-cols-1 gap-4">
       <TargetBar />
       <Figures />
+      <BudgetAlerts />
       <State data={o} error={overviewError} reload={reloadOverview}>{o && <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat icon={Users} title="Total customers" value={o.customers.total} href={can(P.CUSTOMER_VIEW) ? '/customers' : undefined}><Row label="New in 30 days"><Pill>{n(o.customers.recent)}</Pill></Row>{!!o.customers.top?.length && <div className="flex items-center gap-2"><span className="sr-only">Top customers: {o.customers.top.map((c) => c.name).join(', ')}</span><span aria-hidden className="text-sm">Top customers</span><span aria-hidden className="flex -space-x-2">{o.customers.top.map((c, i) => <span key={i} title={`${c.name}, ${c.orders} orders`} className="grid size-8 place-items-center rounded-full border-2 border-white bg-soft text-xs font-semibold text-brand-dark">{initials(c.name)}</span>)}</span></div>}</Stat>
         <Stat icon={Package} title="Total products" value={o.products.active + o.products.drafts} href={can(P.PRODUCT_VIEW) ? '/products' : undefined}><Row label="Active"><Pill>{n(o.products.active)}</Pill></Row><Row label="Drafts"><Pill dark>{n(o.products.drafts)}</Pill></Row></Stat>

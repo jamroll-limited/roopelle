@@ -135,7 +135,7 @@ describe('Roles and Employees', () => {
 });
 
 /** Keys later migrations add: this test runs only the catalogue migration, so they are not granted yet. */
-const LATER: string[] = [P.ORDER_OUTCOME_CHANGE];
+const LATER: string[] = [P.ORDER_OUTCOME_CHANGE, P.ACCOUNT_VIEW, P.ACCOUNT_MANAGE];
 
 it('migrates all legacy keys, custom grants and old-role Employees without stranding accounts', async () => {
   const c = new pg.Client({ connectionString: process.env.DATABASE_URL }); await c.connect(); await c.query('BEGIN');

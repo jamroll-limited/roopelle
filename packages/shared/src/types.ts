@@ -1,4 +1,4 @@
-import type { DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, PartnerKind, PartnerSource, SHIPMENT_STATUSES } from './enums';
+import type { AccountCategory, AccountType, DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, MoneyMethod, PartnerKind, PartnerSource, RefundStatus, SHIPMENT_STATUSES } from './enums';
 /** API response shapes shared by backend, storefront and admin. Money is always a 2-decimal string. */
 export interface Paginated<T> {
   items: T[];
@@ -163,12 +163,21 @@ export interface CashReceiptDTO {
   id: string; voucherNumber: string | null; partner: PartnerRefDTO & { phone: string | null }; amount: string; note: string | null; createdAt: string; createdByName: string | null;
   orders: { orderId: string; orderNumber: string; amount: string }[]; unallocated: string; balanceAfter: string;
   reversalOfId: string | null; reversalOfVoucher: string | null; reversedBy: { id: string; createdAt: string; note: string | null } | null;
+  method: string; reference: string | null; receivedAt: string; account: { id: string; name: string } | null;
+}
+/** One row of the Cash receipts history; a reversal is its own row with a negative amount. */
+export interface CashReceiptRowDTO {
+  id: string; voucherNumber: string | null; partner: { id: string; name: string }; amount: string; method: string; reference: string | null; note: string | null; receivedAt: string; createdAt: string; createdBy: string | null;
+  account: { id: string; name: string } | null; reversalOfId: string | null; reversalOfVoucher: string | null; reversed: boolean;
 }
 /** A Delivery partner in the Cash receipt picker, with what he holds now and how many unpaid orders that covers. */
 export interface CashReceiptPartnerDTO { id: string; name: string; kind: PartnerKind; phone: string | null; balance: string; unpaidOrders: number }
 /** The receivable report: per partner the unpaid orders oldest first. `owed` is the sum of the partner's unpaid orders, `credit` his unallocated cash, and `balance` = owed - credit = his ledger balance. */
-export interface ReceivablePartnerDTO { id: string; name: string; kind: PartnerKind; phone: string | null; owed: string; credit: string; balance: string; oldestDays: number; orders: PartnerUnpaidOrderDTO[] }
-export interface ReceivableReportDTO { rows: ReceivablePartnerDTO[]; totals: { partners: number; orders: number; owed: string; credit: string; balance: string } }
+/** `aging` is what is unpaid by age (AGING_BUCKETS); `overdue` when the oldest order is older than the Dashboard's cash alert (`overdueAfterDays`). */
+export interface ReceivablePartnerDTO { aging: string[]; overdue: boolean; id: string; name: string; kind: PartnerKind; phone: string | null; owed: string; credit: string; balance: string; oldestDays: number; orders: PartnerUnpaidOrderDTO[] }
+/** A Delivery partner's ledger for some days: the balance before them, the lines (each with the balance right after it, whatever is filtered) and the balance after them. */
+export interface PartnerStatementDTO { partner: PartnerRefDTO; balance: string; opening: string; added: string; taken: string; closing: string; total: number; lines: PartnerLedgerLineDTO[] }
+export interface ReceivableReportDTO { overdueAfterDays: number; overduePartners: number; aging: string[]; rows: ReceivablePartnerDTO[]; totals: { partners: number; orders: number; owed: string; credit: string; balance: string } }
 
 /**
  * Pathao payouts (ticket 21). A payout file row is matched by Pathao's consignment ID: MATCHED posted now, ALREADY_POSTED was posted before (a webhook or an
@@ -179,7 +188,10 @@ export interface PathaoPayoutRowDTO {
   row: number; status: PathaoPayoutRowStatus; invoiceId: string; consignmentId: string; orderNumber: string | null;
   collected: string | null; deliveryCharge: string | null; codFee: string | null; payout: string | null; reason: string | null;
 }
-export interface PathaoPayoutResultDTO { matched: number; alreadyPosted: number; unmatched: number; differences: number; rows: PathaoPayoutRowDTO[] }
+export interface PathaoPayoutResultDTO { matched: number; alreadyPosted: number; unmatched: number; differences: number; rows: PathaoPayoutRowDTO[]; /** What this upload put in the chosen wallet, one per invoice. */ deposits: { invoiceId: string; amount: string }[]; depositProblems: string[] }
+/** A posted Pathao invoice. `waiting` is the part of `payout` not in any wallet yet. */
+export interface PathaoInvoiceDTO { invoiceId: string; orders: number; collected: string; deliveryCharge: string; codFee: string; payout: string; postedAt: string; waiting: string; waitingOrders: number; deposits: { id: string; amount: string; at: string; account: { id: string; name: string } }[] }
+export interface PathaoInvoiceLineDTO { orderId: string; orderNumber: string; consignmentId: string; source: 'WEBHOOK' | 'FILE'; collected: string; deliveryCharge: string; codFee: string; payout: string; postedAt: string; deposited: boolean }
 /** Something in a payout that was not posted and needs a person. `source` says whether it came from a webhook or a file. */
 export interface PathaoPayoutIssueDTO {
   id: string; code: string; source: 'WEBHOOK' | 'FILE'; invoiceId: string | null; consignmentId: string | null; orderNumber: string | null; reason: string; createdAt: string;
@@ -232,13 +244,55 @@ export interface HandoverDTO extends HandoverRowDTO { items: HandoverItemDTO[] }
 /** A scan's answer. `warning` is set when the order's Police station is assigned to a different Delivery partner than this Handover's; the parcel was still added. */
 export interface HandoverScanDTO extends HandoverDTO { warning?: { assignedPartner: { id: string; name: string }; message: string } }
 
+/** A wallet by name only, for pickers: anyone who records money may see these, never the balance. */
+export interface AccountOptionDTO { id: string; name: string; type: AccountType; defaultForMethod: MoneyMethod | null }
+/** `locked`: money has moved, so the opening balance and date can no longer be edited. `closedThrough`: the last closed Bangladesh day. */
+export interface FinancialAccountDTO extends AccountOptionDTO {
+  provider: string | null; accountNumber: string | null; openingBalance: string; openingDate: string; isActive: boolean; balance: string; locked: boolean; closedThrough: string | null;
+}
+/** One line of a wallet statement or of the cashbook. `balance` runs over every line of the wallets asked for, so a filter never changes it. `kind` OPENING is a wallet's opening balance. */
+export interface AccountLineDTO {
+  id: string; kind: 'OPENING' | 'ENTRY'; accountId: string; accountName: string; occurredAt: string; direction: 'IN' | 'OUT'; amount: string; balance: string; category: AccountCategory | null;
+  referenceType: string | null; referenceId: string | null; referenceNumber: string | null; note: string | null; isReversal: boolean; reversed: boolean; createdBy: string | null;
+}
+/** `opening + opened + moneyIn - moneyOut = closing` for the days and wallets asked for; `opened` is the opening balance of wallets that start inside the days. `filtered` covers only the lines the filters keep. */
+export interface CashbookDTO extends Paginated<AccountLineDTO> {
+  from: string; to: string; opening: string; opened: string; moneyIn: string; moneyOut: string; closing: string; filtered: { moneyIn: string; moneyOut: string };
+}
+export interface AccountTransferDTO {
+  id: string; from: { id: string; name: string }; to: { id: string; name: string }; amount: string; fee: string; reference: string | null; note: string | null; transferredAt: string; createdBy: string | null;
+  reversalOfId: string | null; reversedById: string | null;
+}
+export interface CashClosingDTO {
+  id: string; accountId: string; accountName: string; day: string; expectedBalance: string; countedBalance: string; difference: string; posted: boolean; note: string | null; closedBy: string | null; closedAt: string;
+  reopenedBy: string | null; reopenedAt: string | null; reopenReason: string | null;
+}
+
+/** The Accounts landing page. A part is missing when the Role may not see it. `margin` is a percent with one decimal, null when nothing was sold. */
+export interface AccountsOverviewDTO {
+  day: string; monthFrom: string; wallets: FinancialAccountDTO[]; walletTotal: string;
+  receivables?: { partners: string; pathao: string; pathaoOrders: number; /** Orders whose expected payout Pathao has not made known; not in the total. */ pathaoUnknown: number; total: string };
+  payables?: { toPay: string; advance: string; suppliers: number };
+  pendingAdvances: { count: number; amount: string };
+  pendingRefunds: { count: number; amount: string };
+  expenses?: { spent: string; /** Null when the month has no budget. */ budget: string | null; overBudget: string[] };
+  /** Records since the wallets were opened that are in none of them. */ unplaced: number;
+  profit?: { netSale: string; netProfit: string; margin: string | null };
+}
+
 /** An Advance as the order page and the Accounts list show it. */
 export interface AdvanceDTO {
   id: string; orderId: string; orderNumber: string; method: string; transactionId: string; amount: string; status: 'PENDING' | 'VERIFIED' | 'REJECTED';
   createdBy: string | null; createdAt: string; verifiedBy: string | null; verifiedAt: string | null; rejectedBy: string | null; rejectedAt: string | null; rejectReason: string | null;
+  senderPhone: string | null; /** File name of the payment screenshot, served by `/admin/advances/image/:file`. */ proof: string | null; account: { id: string; name: string } | null;
 }
-/** A Refund record: money Accounts gave back outside the system. */
-export interface RefundDTO { id: string; orderId: string; amount: string; method: string; reference: string; note: string | null; createdBy: string | null; createdAt: string }
+/** A list page with the total of every row the filters keep, not only this page. */
+export interface MoneyPage<T> extends Paginated<T> { totalAmount: string }
+/** A Refund record: money Accounts gave back outside the system, or (PENDING) still has to. */
+export interface RefundDTO {
+  id: string; orderId: string; orderNumber: string; amount: string; method: string; reference: string | null; note: string | null; createdBy: string | null; createdAt: string; status: RefundStatus; account: { id: string; name: string } | null;
+  paidBy: string | null; paidAt: string | null; cancelledBy: string | null; cancelledAt: string | null; cancelReason: string | null;
+}
 /** What the order page shows for money: the verified Advances, the Refund records, the cash still to collect and the net sale. */
 export interface OrderMoneyDTO { advances: AdvanceDTO[]; refunds: RefundDTO[]; cashToCollect: string; netSale: string; verifiedAdvances: string; refunded: string; refundable: string }
 
@@ -349,3 +403,36 @@ export interface TargetProgressDTO {
   target: { total?: TargetFiguresDTO; splits: TargetSplitDTO[]; splitsTotal?: string; difference?: string; updatedAt: string } | null;
   candidates?: TargetCandidateDTO[];
 }
+
+/** One row of the Supplier payments history; a reversal is its own row with a negative amount. */
+export interface SupplierPaymentRowDTO {
+  id: string; supplier: { id: string; name: string }; purchase: { id: string; purchaseNumber: string } | null; amount: string; method: string; reference: string | null; note: string | null; paidAt: string; createdBy: string | null;
+  account: { id: string; name: string } | null; reversalOfId: string | null; reversed: boolean;
+}
+/** What is still owed on one Purchase (or the opening balance, `purchaseId` null) when payments and returns pay the oldest first. `dueInDays` below zero is overdue; null without a credit term. */
+export interface OpenPayableDTO { purchaseId: string | null; label: string; invoiceNo: string | null; date: string; ageDays: number; total: string; remaining: string; dueInDays: number | null }
+
+export interface RecurringExpenseDTO { id: string; category: string; defaultAmount: string; paymentMethod: string | null; account: { id: string; name: string } | null; dayOfMonth: number; paidBy: string; note: string | null; isActive: boolean; /** This month's date for it, and whether its Expense was already made. */ dueOn: string; due: boolean; made: boolean }
+/** One category of a month: `spent` is approved Expenses, `waiting` those not approved yet. `percent` is whole percent of the limit. */
+export interface BudgetRowDTO { category: string; limit: string | null; spent: string; waiting: string; percent: number | null; level: 'none' | 'ok' | 'warn' | 'over' }
+export interface BudgetMonthDTO { month: string; rows: BudgetRowDTO[]; totals: { limit: string; spent: string } }
+export interface ExpenseMonthDTO { month: string; open: boolean; changedBy: string | null; changedAt: string | null; reason: string | null }
+
+/** A Net profit statement in 2-place strings. `courier` and `gateway` come from Pathao's payouts and the payment gateway, never from hand-entered Expenses. */
+export interface ProfitFiguresDTO {
+  from: string; to: string; sales: string; returns: string; refunds: string; netSale: string; cogs: string; grossProfit: string; grossMargin: string | null;
+  courierDelivery: string; courierCod: string; gatewayFees: string; transferFees: string; expenses: string; adjustmentLoss: string; netProfit: string; netMargin: string | null;
+}
+export interface ProfitExtrasDTO {
+  /** Pathao orders of these days whose fee, and online payments whose gateway fee, nobody has reported. */
+  unknown: { courier: number; gateway: number };
+  /** Delivery charged to the Customers of Pathao orders against what Pathao took for them. */
+  delivery: { orders: number; charged: string; cost: string; result: string };
+  /** Hand-entered Expenses in a courier category: they may count Pathao's fee a second time. */
+  courierExpenses: string;
+  previous: ProfitFiguresDTO;
+  /** Percent change against `previous`; null when that was zero. */
+  change: Record<'netSale' | 'grossProfit' | 'expenses' | 'netProfit', string | null>;
+}
+export interface ProfitTrendDTO { month: string; netSale: string; grossProfit: string; netProfit: string }
+export interface UnplacedDTO { type: 'advance' | 'refund' | 'cash-receipt' | 'supplier-payment' | 'expense' | 'payment'; id: string; label: string; href: string; direction: 'IN' | 'OUT'; method: string | null; amount: string; at: string }

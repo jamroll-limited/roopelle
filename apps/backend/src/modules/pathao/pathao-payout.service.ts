@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { fromMinor, toMinor, type PathaoPayoutIssueDTO, type PathaoPayoutResultDTO, type PathaoPayoutRowDTO, type PathaoPayoutRowStatus, type PathaoUnpaidDTO } from '@roopelle/shared';
+import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { fromMinor, toMinor, type Paginated, type PathaoDepositInput, type PathaoInvoiceDTO, type PathaoInvoiceLineDTO, type PathaoPayoutIssueDTO, type PathaoPayoutResultDTO, type PathaoPayoutRowDTO, type PathaoPayoutRowStatus, type PathaoUnpaidDTO } from '@roopelle/shared';
 import { parse } from 'csv-parse/sync';
 import { Prisma, type PathaoPayoutLine, type PathaoPayoutSource } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
+import { momentOf, postAccountTx, reverseAccountTx } from '../accounts/post.js';
 import { postPathaoPayout } from '../delivery/partner-ledger.js';
 import { ageDays } from '../delivery/partner-ledger.service.js';
 import { orderNumber } from '../orders/orders.service.js';
+import { dhakaDay, fieldError } from '../purchases/purchases.service.js';
+import { dhakaBetween, orderNumberIn, paged, type ListFilter, type Paging } from '../reports/range.js';
 
 /**
  * The column names of a Pathao paid-invoice CSV, matched case-insensitively. Pathao's real export is not public (research/pathao-api.md section 4): these are
@@ -91,8 +94,12 @@ export class PathaoPayoutService {
     return o;
   }
 
-  /** The upload path: one row per consignment, each posted (or listed) on its own, so a bad row never stops the others. */
-  async upload(buf: Buffer, actorId: string): Promise<PathaoPayoutResultDTO> {
+  /**
+   * The upload path: one row per consignment, each posted (or listed) on its own, so a bad row never stops the others. With `into`, the payouts the file agrees
+   * with also go into that wallet, one wallet row per invoice, unless they already did (the webhook often posts a payout before its file is uploaded).
+   */
+  async upload(buf: Buffer, actorId: string, into?: PathaoDepositInput): Promise<PathaoPayoutResultDTO> {
+    if (into) await this.depositable(into);
     let table: { record: string[]; info: { lines: number } }[];
     try {
       table = parse(buf, { bom: true, skip_empty_lines: true, relax_column_count: true, trim: true, info: true }) as unknown as typeof table;
@@ -139,7 +146,50 @@ export class PathaoPayoutService {
       rows.push({ row: info.lines, status: o.status, invoiceId, consignmentId, orderNumber: c ? orderNumber(c.order.number) : null, collected: show(nums.collected), deliveryCharge: show(nums.deliveryCharge), codFee: show(nums.codFee), payout: show(nums.payout), reason: o.reason ?? null });
     }
     const n = (s: PathaoPayoutRowStatus) => rows.filter((r) => r.status === s).length;
-    return { matched: n('MATCHED'), alreadyPosted: n('ALREADY_POSTED'), unmatched: n('UNMATCHED'), differences: n('DIFFERENCE'), rows };
+    const deposits: { invoiceId: string; amount: string }[] = []; const depositProblems: string[] = [];
+    if (into) {
+      const agreed = rows.filter((r) => r.status === 'MATCHED' || r.status === 'ALREADY_POSTED');
+      for (const invoiceId of new Set(agreed.map((r) => r.invoiceId))) {
+        try {
+          const d = await this.deposit(invoiceId, into, actorId, agreed.filter((r) => r.invoiceId === invoiceId).map((r) => r.consignmentId));
+          if (d) deposits.push({ invoiceId, amount: d.amount });
+        } catch (e) {
+          if (!(e instanceof HttpException)) throw e;
+          depositProblems.push(`${invoiceId}: ${e.message}`);
+        }
+      }
+    }
+    return { deposits, depositProblems, matched: n('MATCHED'), alreadyPosted: n('ALREADY_POSTED'), unmatched: n('UNMATCHED'), differences: n('DIFFERENCE'), rows };
+  }
+
+  private async depositable(b: PathaoDepositInput) {
+    if (b.receivedAt && b.receivedAt > dhakaDay(new Date())) throw fieldError('receivedAt', 'The date cannot be in the future');
+    if (!(await this.db.financialAccount.count({ where: { id: b.accountId, isActive: true } }))) throw fieldError('accountId', 'Choose an active wallet');
+  }
+
+  /** Puts the payouts of an invoice that are in no wallet yet into one, as a single row. Null when there was nothing left to put anywhere. */
+  async deposit(invoiceId: string, b: PathaoDepositInput, actorId: string, consignmentIds?: string[]): Promise<{ id: string; amount: string; orders: number } | null> {
+    await this.depositable(b);
+    return this.db.$transaction(async (tx) => {
+      const only = consignmentIds ? Prisma.sql`AND "consignmentId" IN (${Prisma.join(consignmentIds)})` : Prisma.empty;
+      const lines = await tx.$queryRaw<{ id: string; payout: Prisma.Decimal }[]>(Prisma.sql`SELECT id, payout FROM "PathaoPayoutLine" WHERE "invoiceId" = ${invoiceId} AND "depositTransactionId" IS NULL ${only} ORDER BY id FOR UPDATE`);
+      const total = lines.reduce((n, l) => n + toMinor(l.payout.toString()), 0);
+      if (total === 0) return null;
+      const posted = (await postAccountTx(tx, { accountId: b.accountId, direction: total > 0 ? 'IN' : 'OUT', category: 'PATHAO_PAYOUT', amount: Math.abs(total), referenceType: 'pathao-invoice', referenceId: invoiceId, referenceNumber: invoiceId, note: `Pathao payout, ${lines.length} ${lines.length === 1 ? 'order' : 'orders'}`, occurredAt: momentOf(b.receivedAt), actorId }))!;
+      await tx.pathaoPayoutLine.updateMany({ where: { id: { in: lines.map((l) => l.id) } }, data: { depositTransactionId: posted.id } });
+      return { id: posted.id, amount: fromMinor(total), orders: lines.length };
+    });
+  }
+
+  /** Takes a deposit back (a wrong wallet or day) with a linked opposite row; its payouts can then be deposited again. */
+  async reverseDeposit(id: string, note: string, actorId: string) {
+    return this.db.$transaction(async (tx) => {
+      const lines = await tx.$queryRaw<{ id: string; invoiceId: string }[]>(Prisma.sql`SELECT id, "invoiceId" FROM "PathaoPayoutLine" WHERE "depositTransactionId" = ${id} ORDER BY id FOR UPDATE`);
+      if (!lines[0]) throw new ConflictException('This deposit was already reversed');
+      await reverseAccountTx(tx, { referenceType: 'pathao-invoice', referenceId: lines[0].invoiceId, id, note: `Pathao deposit reversed: ${note}`, actorId });
+      await tx.pathaoPayoutLine.updateMany({ where: { id: { in: lines.map((l) => l.id) } }, data: { depositTransactionId: null } });
+      return { id, invoiceId: lines[0].invoiceId };
+    });
   }
 
   /**
@@ -193,6 +243,35 @@ export class PathaoPayoutService {
     const r = await this.db.pathaoPayoutIssue.updateMany({ where: { id, resolvedAt: null }, data: { resolvedAt: new Date(), resolvedById: actorId, resolveNote: note } });
     if (!r.count) throw new NotFoundException('No open issue with this id');
     return { id };
+  }
+
+  /** Posted payouts by Pathao invoice, last posted first. `from`/`to` are the days they were posted; `waiting` keeps invoices with money in no wallet yet. */
+  async history(f: ListFilter & { waiting?: boolean }, p: Paging | null): Promise<Paginated<PathaoInvoiceDTO> & { totals: { payout: string; waiting: string } }> {
+    const n = orderNumberIn(f.q); const at = dhakaBetween(f.from, f.to);
+    const hits = f.q ? (await this.db.pathaoPayoutLine.findMany({ where: { OR: [{ invoiceId: { contains: f.q, mode: 'insensitive' } }, { consignmentId: { contains: f.q, mode: 'insensitive' } }, ...(n === null ? [] : [{ order: { number: n } }])] }, distinct: ['invoiceId'], select: { invoiceId: true } })).map((x) => x.invoiceId) : null;
+    if (hits && !hits.length) return { ...paged([], 0, p), totals: { payout: '0.00', waiting: '0.00' } };
+    interface Row { invoiceId: string; orders: number; collected: string; deliveryCharge: string; codFee: string; payout: string; postedAt: Date; waiting: string; waitingOrders: number }
+    const grouped = Prisma.sql`SELECT l."invoiceId", count(*)::int AS orders, sum(l.collected)::text AS collected, sum(l."deliveryCharge")::text AS "deliveryCharge", sum(l."codFee")::text AS "codFee", sum(l.payout)::text AS payout, max(l."createdAt") AS "postedAt",
+        COALESCE(sum(l.payout) FILTER (WHERE l."depositTransactionId" IS NULL), 0)::text AS waiting, (count(*) FILTER (WHERE l."depositTransactionId" IS NULL))::int AS "waitingOrders"
+      FROM "PathaoPayoutLine" l ${hits ? Prisma.sql`WHERE l."invoiceId" IN (${Prisma.join(hits)})` : Prisma.empty} GROUP BY l."invoiceId"
+      HAVING true ${at?.gte ? Prisma.sql`AND max(l."createdAt") >= ${at.gte}` : Prisma.empty} ${at?.lt ? Prisma.sql`AND max(l."createdAt") < ${at.lt}` : Prisma.empty} ${f.waiting ? Prisma.sql`AND COALESCE(sum(l.payout) FILTER (WHERE l."depositTransactionId" IS NULL), 0) <> 0` : Prisma.empty}`;
+    const [[sum], rows] = await Promise.all([
+      this.db.$queryRaw<{ total: number; payout: string; waiting: string }[]>(Prisma.sql`SELECT count(*)::int AS total, COALESCE(sum(payout::numeric), 0)::text AS payout, COALESCE(sum(waiting::numeric), 0)::text AS waiting FROM (${grouped}) g`),
+      this.db.$queryRaw<Row[]>(Prisma.sql`${grouped} ORDER BY "postedAt" DESC, l."invoiceId" DESC ${p ? Prisma.sql`LIMIT ${p.perPage} OFFSET ${(p.page - 1) * p.perPage}` : Prisma.empty}`),
+    ]);
+    const deposits = await this.db.accountTransaction.findMany({ where: { payoutLines: { some: { invoiceId: { in: rows.map((r) => r.invoiceId) } } } }, orderBy: { seq: 'asc' }, select: { id: true, referenceId: true, direction: true, amount: true, occurredAt: true, account: { select: { id: true, name: true } } } });
+    const cash = (v: string) => fromMinor(toMinor(v));
+    const items = rows.map((r) => ({
+      ...r, collected: cash(r.collected), deliveryCharge: cash(r.deliveryCharge), codFee: cash(r.codFee), payout: cash(r.payout), waiting: cash(r.waiting), postedAt: r.postedAt.toISOString(),
+      deposits: deposits.filter((d) => d.referenceId === r.invoiceId).map((d) => ({ id: d.id, amount: `${d.direction === 'OUT' ? '-' : ''}${d.amount.toFixed(2)}`, at: d.occurredAt.toISOString(), account: d.account })),
+    }));
+    return { ...paged(items, sum!.total, p), totals: { payout: cash(sum!.payout), waiting: cash(sum!.waiting) } };
+  }
+
+  async invoiceLines(invoiceId: string): Promise<PathaoInvoiceLineDTO[]> {
+    const rows = await this.db.pathaoPayoutLine.findMany({ where: { invoiceId }, orderBy: { createdAt: 'asc' }, include: { order: { select: { number: true } } } });
+    if (!rows.length) throw new NotFoundException('No payout was posted for this invoice');
+    return rows.map((l) => ({ orderId: l.orderId, orderNumber: orderNumber(l.order.number), consignmentId: l.consignmentId, source: l.source, collected: l.collected.toFixed(2), deliveryCharge: l.deliveryCharge.toFixed(2), codFee: l.codFee.toFixed(2), payout: l.payout.toFixed(2), postedAt: l.createdAt.toISOString(), deposited: !!l.depositTransactionId }));
   }
 
   /** Delivered or Partial delivery Pathao consignments with no payout line `days` or more Bangladesh calendar days after delivery (7 unless the Dashboard alert setting says otherwise), oldest first. */

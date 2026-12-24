@@ -7,6 +7,8 @@ model Supplier {
   address        String?
   /// What Roopelle already owed this Supplier at go-live; the first line of its ledger.
   openingBalance Decimal  @default(0) @db.Decimal(12, 2)
+  /// Days after the invoice date a Purchase falls due; null means no agreed term, so nothing is ever overdue.
+  creditDays     Int?
   isActive       Boolean  @default(true)
   isSystem       Boolean  @default(false)
   createdAt      DateTime @default(now()) @db.Timestamptz(3)

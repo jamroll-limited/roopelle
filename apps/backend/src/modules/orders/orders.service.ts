@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import { canTransition, fromMinor, isUnpaidOnline, normalizeBdPhone, ORDER_SMS_PURPOSE, ORDER_TRANSITIONS, toMinor, type CheckoutInput, type DeliveryOutcomeInput, type ManualOrderInput, type OrderConfirmInput, type OrderStatus } from '@roopelle/shared';
+import { postOnlinePayment } from '../accounts/post.js';
 import { config } from '../../config.js';
 import { hashToken, newToken, type AppRequest } from '../../common/auth.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -229,7 +230,9 @@ export class OrdersService implements OnModuleInit {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`);
       const won = await tx.payment.updateMany({ where: { id: paymentId, status: { not: 'PAID' } }, data: { status: 'PAID' } });
       if (!won.count) return false;
-      const order = await tx.order.update({ where: { id: orderId }, data: { paymentStatus: 'PAID' }, select: { status: true } });
+      const order = await tx.order.update({ where: { id: orderId }, data: { paymentStatus: 'PAID' }, select: { status: true, number: true } });
+      // The money came in even when the order was cancelled meanwhile; giving it back is a Refund.
+      await postOnlinePayment(tx, { paymentId, orderNumber: orderNumber(order.number), amount: v.amountMinor, storeAmount: v.raw.store_amount });
       if (order.status !== 'PENDING') {
         await tx.orderNote.create({ data: { orderId, body: `Payment received while order was ${order.status}. Refund or review required.` } });
         return false;

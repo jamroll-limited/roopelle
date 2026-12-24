@@ -109,12 +109,17 @@ model PathaoPayoutLine {
   deliveryCharge Decimal            @db.Decimal(12, 2)
   codFee         Decimal            @db.Decimal(12, 2)
   payout         Decimal            @db.Decimal(12, 2)
+  /// The wallet row this payout arrived with (one row per invoice deposit); null until Accounts says which wallet Pathao paid into.
+  depositTransactionId String?
   createdById    String?
   createdAt      DateTime           @default(now()) @db.Timestamptz(3)
   order          Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  deposit              AccountTransaction? @relation(fields: [depositTransactionId], references: [id], onDelete: Restrict)
   createdBy      User?              @relation("PathaoPayoutLineCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@unique([invoiceId, consignmentId])
+  @@index([depositTransactionId])
+  @@index([createdAt])
   @@index([consignmentId])
   @@index([orderId])
 }

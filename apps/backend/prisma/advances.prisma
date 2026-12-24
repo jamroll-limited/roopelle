@@ -37,31 +37,57 @@ model Advance {
   rejectedAt    DateTime?     @db.Timestamptz(3)
   /// Required with REJECTED (CHECK `Advance_status_fields`, see the migration).
   rejectReason  String?
+  /// The number the Customer sent the money from; optional.
+  senderPhone   String?
+  /// Storage key of the optional payment screenshot; served only to staff.
+  proofKey      String?
+  /// The wallet it went to when it was verified; null for one that reached no wallet (and for all from before wallets).
+  accountId     String?
   createdAt     DateTime      @default(now()) @db.Timestamptz(3)
 
   order      Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
   createdBy  User? @relation("AdvanceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   verifiedBy User? @relation("AdvanceVerifiedBy", fields: [verifiedById], references: [id], onDelete: SetNull)
   rejectedBy User? @relation("AdvanceRejectedBy", fields: [rejectedById], references: [id], onDelete: SetNull)
+  account    FinancialAccount? @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
   @@index([orderId])
   @@index([status, createdAt])
 }
 
-/// Money given back to a Customer outside the system. `reference` is the transfer or voucher number.
+/// PENDING is promised: it holds its part of the refundable amount but lowers no sale. PAID is given back. CANCELLED counts for nothing.
+enum RefundStatus {
+  PENDING
+  PAID
+  CANCELLED
+}
+
+/// Money given back to a Customer outside the system. `reference` is the transfer or voucher number, required once PAID (CHECK `Refund_status_fields`).
 model Refund {
   id          String      @id @default(cuid())
   orderId     String
   /// Above zero (CHECK `Refund_amount_positive`, see the migration).
   amount      Decimal     @db.Decimal(12, 2)
   method      MoneyMethod
-  reference   String
+  reference     String?
   note        String?
+  status        RefundStatus @default(PAID)
+  /// The wallet it was paid from.
+  accountId     String?
+  paidById      String?
+  paidAt        DateTime?    @db.Timestamptz(3)
+  cancelledById String?
+  cancelledAt   DateTime?    @db.Timestamptz(3)
+  cancelReason  String?
   createdById String?
   createdAt   DateTime    @default(now()) @db.Timestamptz(3)
 
   order     Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
   createdBy User? @relation("RefundCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  paidBy      User?             @relation("RefundPaidBy", fields: [paidById], references: [id], onDelete: SetNull)
+  cancelledBy User?             @relation("RefundCancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+  account     FinancialAccount? @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
   @@index([orderId])
+  @@index([status, createdAt])
 }

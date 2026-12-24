@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BD_PHONE_REGEX, normalizeBdPhone } from './bd';
-import { BANNER_LINK_TYPES, BANNER_PLACEMENTS, CUSTOMER_TAGS, HOMEPAGE_SECTION_TYPES, MONEY_METHODS, ORDER_SOURCES, ORDER_STATUSES, PARTNER_KINDS, PRODUCT_COLLECTION_SOURCES, PRODUCT_SORTS, SUPPLIER_PAYMENT_METHODS } from './enums';
+import { ACCOUNT_TYPES, BANNER_LINK_TYPES, BANNER_PLACEMENTS, CUSTOMER_TAGS, HOMEPAGE_SECTION_TYPES, MONEY_METHODS, ORDER_SOURCES, ORDER_STATUSES, PARTNER_KINDS, PRODUCT_COLLECTION_SOURCES, PRODUCT_SORTS, SUPPLIER_PAYMENT_METHODS } from './enums';
 
 /* ---------- primitives ---------- */
 const trimmed = (max = 255) => z.string().trim().max(max);
@@ -28,6 +28,8 @@ export const passwordSchema = z
   .max(128)
   .refine((v) => /[A-Za-z]/.test(v) && /\d/.test(v), 'Use letters and numbers');
 export const idSchema = z.string().min(1).max(64);
+/** The wallet money goes to or comes from. Left out or empty: the default wallet of the payment method, if one is set. */
+export const walletId = z.union([idSchema, z.literal('')]).nullish().transform((v) => v || undefined);
 
 /* ---------- auth ---------- */
 export const otpRequestSchema = z.object({ phone: phoneSchema, purpose: z.enum(['REGISTRATION', 'PASSWORD_RESET', 'PHONE_CHANGE', 'LOGIN']) });
@@ -308,6 +310,8 @@ export const supplierInputSchema = z.object({
   phone: phoneSchema.transform(normalizeBdPhone).optional().nullable(),
   address: trimmed(500).optional().nullable(),
   openingBalance: moneySchema.default('0'),
+  /** Days after the invoice date a Purchase is due; blank for no agreed term. */
+  creditDays: z.preprocess((v) => (v === '' ? null : typeof v === 'string' ? Number(v) : v), z.number().int('Use a whole number').min(0).max(365).nullish()),
   isActive: z.boolean().default(true),
 });
 export type SupplierInput = z.infer<typeof supplierInputSchema>;
@@ -343,6 +347,8 @@ export const purchaseInputSchema = z.object({
   paidNow: moneySchema.default('0'),
   paymentMethod: z.enum(SUPPLIER_PAYMENT_METHODS).default('CASH'),
   paymentReference: trimmed(120).optional().nullable(),
+  /** The wallet `paidNow` leaves. */
+  accountId: walletId,
   lines: z.array(z.object({
     variantId: idSchema,
     quantity: z.number().int().min(1).max(1_000_000),
@@ -356,24 +362,68 @@ export const purchaseInputSchema = z.object({
   issueId: idSchema.optional(),
 });
 export type PurchaseInput = z.infer<typeof purchaseInputSchema>;
+const aboveZero = moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero');
+/** A balance: like money, but it may be below zero (a bank overdraft). */
+const balanceSchema = z.union([z.string(), z.number()]).transform((v) => String(v).replace(/,/g, '').trim()).refine((v) => /^-?\d{1,10}(\.\d{1,2})?$/.test(v), 'Enter an amount with at most 2 decimals');
+/** Every reversal, reopening and cancellation says why. */
+export const reasonSchema = z.object({ note: trimmed(500).min(1, 'Say why') });
+/** A wallet. The opening balance is what was counted at the start of the opening date; both are locked once money has moved. */
+export const financialAccountInputSchema = z.object({
+  name: trimmed(80).min(1, 'Enter a name'),
+  type: z.enum(ACCOUNT_TYPES),
+  provider: trimmed(80).nullish().transform((v) => v || null),
+  accountNumber: trimmed(60).nullish().transform((v) => v || null),
+  openingBalance: balanceSchema.default('0'),
+  openingDate: dayText,
+  defaultForMethod: z.union([z.enum(MONEY_METHODS), z.literal('')]).nullish().transform((v) => v || null),
+  isActive: z.boolean().default(true),
+});
+export type FinancialAccountInput = z.infer<typeof financialAccountInputSchema>;
+/** Money moved between two wallets. `amount` arrives; `fee` is taken from the sender on top of it. */
+export const accountTransferInputSchema = z.object({
+  fromAccountId: idSchema,
+  toAccountId: idSchema,
+  amount: aboveZero,
+  fee: moneySchema.default('0'),
+  reference: trimmed(120).nullish(),
+  note: trimmed(500).nullish(),
+  /** The Bangladesh day it was moved; today when left out. */
+  transferredAt: dayText.nullish(),
+}).refine((v) => v.fromAccountId !== v.toAccountId, { path: ['toAccountId'], message: 'Choose two different wallets' });
+export type AccountTransferInput = z.infer<typeof accountTransferInputSchema>;
+/** Corrects a locked opening balance: a signed amount and why. */
+export const openingAdjustmentSchema = z.object({ amount: balanceSchema.refine((v) => /[1-9]/.test(v), 'Enter an amount other than zero'), note: trimmed(500).min(1, 'Say why the opening balance was wrong') });
+export type OpeningAdjustmentInput = z.infer<typeof openingAdjustmentSchema>;
+/** The count at the end of a day. A difference needs a note; `postDifference` also moves the wallet to what was counted. */
+export const cashClosingInputSchema = z.object({ accountId: idSchema, day: dayText, countedBalance: balanceSchema, note: trimmed(500).nullish(), postDifference: z.boolean().default(false) });
+export type CashClosingInput = z.infer<typeof cashClosingInputSchema>;
 /** Money paid to a Supplier outside a Purchase. Paying more than the balance needs `confirmAdvance`; BANK and BKASH need a reference. */
 export const supplierPaymentInputSchema = z.object({
   amount: moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero'),
   method: z.enum(SUPPLIER_PAYMENT_METHODS),
+  accountId: walletId,
   reference: trimmed(120).optional().nullable(),
   note: trimmed(500).optional().nullable(),
   /** The calendar day it was paid (Bangladesh time); today when left out. */
   paidAt: dayText.optional().nullable(),
   confirmAdvance: z.boolean().default(false),
-}).refine((v) => v.method === 'CASH' || !!v.reference, { path: ['reference'], message: 'Enter the bank or bKash reference' });
+}).refine((v) => v.method === 'CASH' || !!v.reference, { path: ['reference'], message: 'Enter the bank or mobile banking reference' });
 export type SupplierPaymentInput = z.infer<typeof supplierPaymentInputSchema>;
 /** A wrong payment is cancelled by a second row, never edited or deleted, so the reason is required. */
 export const supplierPaymentReversalSchema = z.object({ note: trimmed(500).min(1, 'Say why this payment is reversed') });
+/** Puts one Pathao invoice's payout in the wallet Pathao paid into. */
+export const pathaoDepositSchema = z.object({ accountId: idSchema, receivedAt: dayText.optional().nullable() });
+export type PathaoDepositInput = z.infer<typeof pathaoDepositSchema>;
 /** Cash a Delivery man hands to the office. Paid off against his oldest unpaid orders first; whatever is left stays as his credit. */
 export const cashReceiptInputSchema = z.object({
   amount: moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero'),
   note: trimmed(500).optional().nullable(),
-});
+  method: z.enum(MONEY_METHODS).default('CASH'),
+  accountId: walletId,
+  reference: trimmed(120).optional().nullable(),
+  /** The Bangladesh day it was received; today when left out. */
+  receivedAt: dayText.optional().nullable(),
+}).refine((v) => v.method === 'CASH' || !!v.reference, { path: ['reference'], message: 'Enter the bank or mobile banking reference' });
 export type CashReceiptInput = z.infer<typeof cashReceiptInputSchema>;
 /** A wrong Cash receipt is cancelled by a second row, never edited or deleted, so the reason is required. */
 export const cashReceiptReversalSchema = z.object({ note: trimmed(500).min(1, 'Say why this cash receipt is reversed') });
@@ -382,17 +432,27 @@ export const advanceInputSchema = z.object({
   method: z.enum(MONEY_METHODS),
   transactionId: trimmed(120).min(1, 'Enter the transaction ID'),
   amount: moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero'),
+  senderPhone: z.union([z.literal(''), phoneSchema]).nullish().transform((v) => (v ? normalizeBdPhone(v) : null)),
 });
 export type AdvanceInput = z.infer<typeof advanceInputSchema>;
+/** Verifying puts the money in a wallet. */
+export const advanceVerifySchema = z.object({ accountId: walletId });
+export const advanceBulkVerifySchema = z.object({ ids: z.array(idSchema).min(1, 'Choose at least one Advance').max(100), accountId: walletId });
 /** Rejecting an Advance needs the reason, which goes to the Order log. */
 export const advanceRejectSchema = z.object({ reason: trimmed(500).min(1, 'Say why this Advance is rejected') });
 /** Money given back to a Customer outside the system. `reference` is the transfer or voucher number. */
 export const refundInputSchema = z.object({
   amount: moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero'),
   method: z.enum(MONEY_METHODS),
-  reference: trimmed(120).min(1, 'Enter the transfer or voucher reference'),
+  reference: trimmed(120).optional().nullable(),
   note: trimmed(500).optional().nullable(),
-});
+  /** PENDING records a refund still to be paid. */
+  status: z.enum(['PENDING', 'PAID']).default('PAID'),
+  accountId: walletId,
+}).refine((v) => v.status === 'PENDING' || !!v.reference, { path: ['reference'], message: 'Enter the transfer or voucher reference' });
+/** Pays a pending Refund. */
+export const refundPaySchema = z.object({ method: z.enum(MONEY_METHODS), reference: trimmed(120).min(1, 'Enter the transfer or voucher reference'), accountId: walletId });
+export type RefundPayInput = z.infer<typeof refundPaySchema>;
 export type RefundInput = z.infer<typeof refundInputSchema>;
 /** A hand-added Purchase plan line: a variant, or free text for something not in the catalog. Lines for Product requests come from the requests themselves. */
 export const purchasePlanLineInputSchema = z.object({
@@ -645,3 +705,30 @@ export const importOptionsSchema = z.object({
   confirmOverwrite: z.boolean().default(false),
 });
 export type ImportOptions = z.infer<typeof importOptionsSchema>;
+
+/* ---------- expenses: templates, budgets, months, policy ---------- */
+export const recurringExpenseSchema = z.object({
+  category: trimmed(80).min(1, 'Choose a category'),
+  defaultAmount: moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero'),
+  paymentMethod: z.preprocess((v) => v || null, z.enum(MONEY_METHODS).nullable()),
+  accountId: walletId,
+  dayOfMonth: z.coerce.number().int('Use a whole number').min(1).max(31),
+  paidBy: trimmed(120).min(1, 'Enter who pays'),
+  note: trimmed(500).nullish().transform((v) => v || null),
+  isActive: z.boolean().default(true),
+});
+export type RecurringExpenseInput = z.infer<typeof recurringExpenseSchema>;
+/** A month's budgets, replacing the ones it had. */
+export const expenseBudgetsSchema = z.object({
+  month: monthSchema,
+  items: z.array(z.object({ category: trimmed(80).min(1), limitAmount: moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero') })).max(60).refine((l) => new Set(l.map((x) => x.category)).size === l.length, 'A category is listed twice'),
+});
+export const expensePolicySchema = z.object({
+  /** Expenses above it wait for approval; null for none. */
+  approvalThreshold: z.preprocess((v) => (v === '' ? null : v), moneySchema.nullable()),
+  courierCategories: z.array(trimmed(60).min(1)).max(30),
+});
+export const expenseMonthSchema = z.object({ month: monthSchema, open: z.boolean(), note: trimmed(500).nullish() }).refine((v) => !v.open || !!v.note, { path: ['note'], message: 'Say why the month is reopened' });
+/** Puts a record that reached no wallet into one. */
+export const placeInWalletSchema = z.object({ type: z.enum(['advance', 'refund', 'cash-receipt', 'supplier-payment', 'expense', 'payment']), id: idSchema, accountId: idSchema });
+export type PlaceInWalletInput = z.infer<typeof placeInWalletSchema>;

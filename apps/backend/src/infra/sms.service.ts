@@ -35,7 +35,12 @@ export class SmsService {
   private readonly log = new Logger('Sms');
   readonly driver = config.SMS_DRIVER === 'memory' ? new MemorySmsDriver()
     : new MuthofunDriver({ apiKey: config.MUTHOFUN_API_KEY ?? '', apiUrl: config.MUTHOFUN_API_URL, senderId: config.MUTHOFUN_SENDER_ID });
-  constructor(private readonly db: PrismaService) {}
+  constructor(private readonly db: PrismaService) {
+    // Said once at startup, so a missing key is seen before a customer waits for a code that only went to this console.
+    if (config.SMS_DRIVER === 'memory') this.log.log('SMS: kept in memory (tests)');
+    else if (config.MUTHOFUN_API_KEY) this.log.log('SMS: sending through Muthofun');
+    else this.log.warn(`SMS: MUTHOFUN_API_KEY is not set, so messages are ${config.NODE_ENV === 'production' ? 'refused' : 'only printed to this console'}`);
+  }
 
   /** `campaignId` links the SmsLog row to the SMS campaign that sent it, `orderId` to the order it is about. Resolves to whether the gateway accepted the message (only OTP purposes throw on failure). */
   async send(to: string, message: string, purpose = 'GENERAL', campaignId?: string, orderId?: string): Promise<boolean> {

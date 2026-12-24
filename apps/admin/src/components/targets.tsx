@@ -4,7 +4,7 @@ import { formatBDT } from '@roopelle/shared/money';
 import type { TargetCandidateDTO, TargetFiguresDTO, TargetProgressDTO } from '@roopelle/shared';
 import Link from 'next/link';
 import { api } from '@/lib/client';
-import { monthName } from './expenses';
+import { monthName } from './expense-setup';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
 import { Denied } from './supplier-payments';

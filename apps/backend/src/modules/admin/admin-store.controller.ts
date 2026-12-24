@@ -17,7 +17,7 @@ import { orderInclude, OrdersService, orderNumber } from '../orders/orders.servi
 import { rates } from '../customers/customers.controller.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { DashboardService } from '../dashboard/dashboard.service.js';
-import { CATEGORIES_KEY, expenseCategoriesSchema } from '../expenses/expenses.service.js';
+import { CATEGORIES_KEY, COURIER_KEY, expenseCategoriesSchema, THRESHOLD_KEY } from '../expenses/expenses.service.js';
 import { dup, pageQuery, type PageQuery } from './admin-catalog.controller.js';
 import { cleanHtml } from './products.service.js';
 
@@ -26,8 +26,9 @@ const pageSchema = z.object({ slug: slugSchema, title: z.string().trim().min(1).
 const settingSchema = z.object({ value: z.json() });
 const settingsPatch = z.record(z.string(), z.json());
 const choices = (max: number) => z.array(z.string().trim().min(1).max(max).regex(/^[^\r\n]+$/)).min(1, 'Keep at least one choice');
-const choiceSchemas = new Map([
+const choiceSchemas = new Map<string, z.ZodType>([
   [CATEGORIES_KEY, expenseCategoriesSchema], ['adjustment.reasons', choices(80)], ['returns.reasons', choices(80)],
+  [COURIER_KEY, z.array(z.string().trim().min(1).max(60)).max(30)], [THRESHOLD_KEY, z.union([z.literal(''), moneySchema])],
   ['drop.callOutcomes', choices(80)], ['order.rejectReasons', choices(120)], ['order.cancelReasons', choices(120)],
 ]);
 const staffSelect = { id: true, name: true, email: true, phone: true, joiningDate: true, status: true, lastLoginAt: true, roles: { select: { role: { select: { name: true } } } } } as const;

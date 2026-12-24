@@ -36,7 +36,7 @@ export const sslcommerz = {
     const r = await fetch(`${this.base()}/validator/api/validationserverAPI.php?${qs}`, { signal: AbortSignal.timeout(15_000) });
     const j = (await r.json()) as Record<string, string>;
     const ok = j.status === 'VALID' || j.status === 'VALIDATED';
-    return { valid: ok, amountMinor: ok ? toMinor(j.currency_amount || j.amount) : 0, currency: j.currency_type || j.currency || '', transactionId: j.tran_id ?? '', raw: { status: j.status, bank_tran_id: j.bank_tran_id, amount: j.amount, currency: j.currency, card_type: j.card_type, risk_level: j.risk_level } };
+    return { valid: ok, amountMinor: ok ? toMinor(j.currency_amount || j.amount) : 0, currency: j.currency_type || j.currency || '', transactionId: j.tran_id ?? '', raw: { store_amount: j.store_amount, status: j.status, bank_tran_id: j.bank_tran_id, amount: j.amount, currency: j.currency, card_type: j.card_type, risk_level: j.risk_level } };
   },
 };
 /** In the design, but not integrated: its API documentation and credentials are needed first. */

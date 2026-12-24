@@ -201,3 +201,37 @@ describe('Permissions', () => {
     await anon.get('/admin/reports/payable/export.csv').expect(401);
   });
 });
+
+describe('Wallets, terms and history', () => {
+  const at = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
+  const wallet = async () => (await admin.post('/admin/accounts/wallets').send({ name: uniq('T22 Wallet '), type: 'BANK', openingBalance: '1000', openingDate: at(-90) }).expect(201)).body.id as string;
+  const balance = async (id: string) => (await admin.get(`/admin/accounts/wallets/${id}`).expect(200)).body.balance as string;
+  const rowOf = async (id: string) => (await admin.get('/admin/reports/payable').expect(200)).body.rows.find((r: { id: string }) => r.id === id);
+
+  it('a payment and the paid-now of a Purchase leave the chosen wallet; a reversal returns the money', async () => {
+    const w = await wallet(); const { s } = await owing('500', { paidNow: '150', paymentMethod: 'NAGAD', paymentReference: 'N1', accountId: w });
+    expect(await balance(w)).toBe('850.00');
+    const r = (await pay(s.id, { amount: '50.50', method: 'NAGAD', reference: 'N2', accountId: w }).expect(201)).body; expect(r.account.id).toBe(w); expect(await balance(w)).toBe('799.50');
+    await pay(s.id, { amount: '1', accountId: 'nope' }).expect(400);
+    await admin.post(`/admin/supplier-payments/${r.id}/reverse`).send({ note: 'Bounced' }).expect(201); expect(await balance(w)).toBe('850.00');
+    const get = async (q: object) => (await admin.get('/admin/supplier-payments').query({ supplierId: s.id, ...q }).expect(200)).body;
+    expect(await get({})).toMatchObject({ total: 3, totalAmount: '150.00' }); expect(await get({ q: 'N2', method: 'NAGAD', accountId: w })).toMatchObject({ total: 2, totalAmount: '0.00' });
+    expect((await get({ to: at(-1) })).total).toBe(0);
+    expect((await admin.get('/admin/supplier-payments/export.csv').query({ supplierId: s.id }).expect(200)).text).toContain('Payment (reversed)');
+    await (await as([P.PRODUCT_VIEW])).get('/admin/supplier-payments').expect(403);
+  });
+
+  it('pays the oldest invoice first when it says how old the debt is and what is overdue', async () => {
+    const s = await supplier({ creditDays: 15 }); const p = (await admin.post('/admin/products').send(productBody({}, { stockQuantity: 0 })).expect(201)).body;
+    const buy = (purchasedAt: string, unitCost: string) => admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt, lines: [{ variantId: p.variants[0].id, quantity: 1, unitCost, batchCode: uniq('B') }] }).expect(201);
+    await buy(at(-40), '300'); await buy(at(-20), '200'); await buy(at(-5), '100');
+    expect(await rowOf(s.id)).toMatchObject({ balance: '600.00', oldestDays: 40, overdue: '500.00', creditDays: 15 });
+    await pay(s.id, { amount: '350' }).expect(201);
+    const r = await rowOf(s.id);
+    expect(r).toMatchObject({ balance: '250.00', oldestDays: 20, overdue: '150.00' });
+    expect(r.open.map((o: { remaining: string; dueInDays: number }) => [o.remaining, o.dueInDays])).toEqual([['150.00', -5], ['100.00', 10]]);
+    await admin.put(`/admin/suppliers/${s.id}`).send({ name: s.name, creditDays: null }).expect(200); expect(await rowOf(s.id)).toMatchObject({ overdue: '0.00', creditDays: null });
+    expect((await admin.get('/admin/reports/payable/invoices.csv').expect(200)).text).toContain(s.name);
+    await admin.put(`/admin/suppliers/${s.id}`).send({ name: s.name, creditDays: 400 }).expect(400);
+  });
+});

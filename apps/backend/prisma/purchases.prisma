@@ -75,6 +75,7 @@ enum SupplierPaymentMethod {
   CASH
   BANK
   BKASH
+  NAGAD
 }
 
 /// Money paid to a Supplier: a payment lowers the amount owed. Paid-now on a Purchase creates one linked to it (`purchaseId`);
@@ -86,6 +87,8 @@ model SupplierPayment {
   purchaseId   String?
   amount       Decimal               @db.Decimal(12, 2)
   method       SupplierPaymentMethod @default(CASH)
+  /// The wallet it was paid from; null for a payment from before wallets, or when none was set up.
+  accountId    String?
   reference    String?
   note         String?
   /// Set on the row that cancels another payment (its amount is the negative of that payment's).
@@ -99,6 +102,8 @@ model SupplierPayment {
   createdBy  User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
   reversalOf SupplierPayment? @relation("PaymentReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
   reversedBy SupplierPayment? @relation("PaymentReversal")
+  account    FinancialAccount? @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
   @@index([supplierId, paidAt])
+  @@index([paidAt])
 }

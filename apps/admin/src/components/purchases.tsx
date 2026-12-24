@@ -6,6 +6,7 @@ import { Download, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
+import { WalletField } from './accounts';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
 import { A, day, Dialog, Find, Head, label, Pager, Pick, State, SyncInput, Table, useData, useListState } from './ui';
@@ -179,13 +180,13 @@ export function PurchaseForm() {
   const sup = (suppliers.data ?? []).find((x) => x.id === d.supplierId); const system = !!sup?.isSystem;
   const total = d.lines.reduce((n, l) => n + money(l.unitCost) * (Number(l.quantity) || 0), 0); const paid = system ? 0 : money(d.paidNow);
   const units = d.lines.reduce((n, l) => n + (Number(l.quantity) || 0), 0);
-  const save = async () => {
+  const save = async (v: Record<string, string>) => {
     const x = dr.current; const at = x.lines.findIndex((l) => !l.variantId); const planLineIds = x.lines.flatMap((l) => (l.planLineId ? [l.planLineId] : []));
     if (at >= 0) throw new RequestError(400, `Line ${at + 1}: choose a product`);
     const p = await api<{ id: string; purchaseNumber: string }>('/admin/purchases', 'POST', {
       supplierId: x.supplierId, invoiceNo: x.invoiceNo || undefined, purchasedAt: x.purchasedAt, note: x.note || undefined,
       issueId: x.offer?.id,
-      ...(!system && x.paidNow.trim() ? { paidNow: x.paidNow, paymentMethod: x.paymentMethod, paymentReference: x.paymentReference || undefined } : {}),
+      ...(!system && x.paidNow.trim() ? { paidNow: x.paidNow, paymentMethod: x.paymentMethod, paymentReference: x.paymentReference || undefined, accountId: v.accountId } : {}),
       lines: x.lines.map((l) => ({ variantId: l.variantId, quantity: Number(l.quantity), unitCost: l.unitCost, batchCode: l.batchCode, expiresAt: l.expiresAt || undefined })),
       ...(planLineIds.length ? { planLineIds } : {}),
     });
@@ -220,7 +221,7 @@ export function PurchaseForm() {
       <section className="panel grid gap-4 sm:grid-cols-3">
         {system ? <p className="sm:col-span-3">Nothing is owed to Opening stock, so there is nothing to pay. The stock is added to your Batches only.</p> : <>
           <Field name="paidNow" label="Paid now" optional inputMode="decimal" placeholder="0.00" hint="Leave empty if nothing was paid. The rest stays owed to the supplier." value={d.paidNow} onChange={(e) => set({ paidNow: e.target.value })} />
-          {paid > 0 && <><Field name="paymentMethod" label="Paid by" as="select" value={d.paymentMethod} onChange={(e) => set({ paymentMethod: e.target.value })}>{SUPPLIER_PAYMENT_METHODS.map((m) => <option key={m} value={m}>{label(m)}</option>)}</Field><Field name="paymentReference" label="Payment reference" optional value={d.paymentReference} onChange={(e) => set({ paymentReference: e.target.value })} /></>}
+          {paid > 0 && <><Field name="paymentMethod" label="Paid by" as="select" value={d.paymentMethod} onChange={(e) => set({ paymentMethod: e.target.value })}>{SUPPLIER_PAYMENT_METHODS.map((m) => <option key={m} value={m}>{label(m)}</option>)}</Field><Field name="paymentReference" label="Payment reference" optional value={d.paymentReference} onChange={(e) => set({ paymentReference: e.target.value })} /><WalletField method={d.paymentMethod} label="Paid from" /></>}
         </>}
       </section>
       <section className="panel flex flex-wrap items-end justify-between gap-4">

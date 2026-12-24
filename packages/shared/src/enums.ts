@@ -62,12 +62,32 @@ export const DASHBOARD_ALERT_DEFAULTS = { pendingHours: 2, cashDays: 1, pathaoDa
 export const DASHBOARD_ALERTS = ['pending', 'handovers', 'cash', 'pathao', 'lowStock', 'expiry', 'belowCost'] as const;
 export type DashboardAlertName = (typeof DASHBOARD_ALERTS)[number];
 /** How a Supplier was paid. */
-export const SUPPLIER_PAYMENT_METHODS = ['CASH', 'BANK', 'BKASH'] as const;
+export const SUPPLIER_PAYMENT_METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD'] as const;
+/** Days a Delivery partner has held an order's cash, or a Supplier has waited: 0-1, 2-3, 4-7, 8 and more. */
+export const AGING_BUCKETS = ['0-1', '2-3', '4-7', '8+'] as const;
+export const agingBucket = (days: number) => (days <= 1 ? 0 : days <= 3 ? 1 : days <= 7 ? 2 : 3);
 export type SupplierPaymentMethod = (typeof SUPPLIER_PAYMENT_METHODS)[number];
+/** Where Roopelle's own money sits. */
+export const ACCOUNT_TYPES = ['CASH', 'BANK', 'MFS', 'GATEWAY'] as const;
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = { CASH: 'Cash', BANK: 'Bank', MFS: 'Mobile banking', GATEWAY: 'Payment gateway' };
+/** An Expense above the approval limit waits: it is in no wallet and no report until somebody with `expense.manage` approves it. */
+export const EXPENSE_STATUSES = ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'] as const;
+export type ExpenseStatus = (typeof EXPENSE_STATUSES)[number];
+/** Categories nobody may enter by hand: Net profit already takes Pathao's fees from its payouts. Kept in the `expense.courierCategories` setting. */
+export const COURIER_CATEGORY_DEFAULTS = ['Courier', 'Pathao'];
+/** A budget warns from this percent of its limit. */
+export const BUDGET_WARN_PERCENT = 90;
+/** Why money moved in or out of a wallet. */
+export const ACCOUNT_CATEGORIES = ['ADVANCE', 'CASH_RECEIPT', 'PATHAO_PAYOUT', 'ONLINE_PAYMENT', 'SUPPLIER_PAYMENT', 'EXPENSE', 'REFUND', 'TRANSFER_IN', 'TRANSFER_OUT', 'TRANSFER_FEE', 'GATEWAY_FEE', 'OPENING_ADJUSTMENT', 'CASH_DIFFERENCE'] as const;
+export type AccountCategory = (typeof ACCOUNT_CATEGORIES)[number];
 /** How a Customer sent an Advance, or got a Refund back. */
 export const MONEY_METHODS = ['BKASH', 'NAGAD', 'BANK', 'CASH'] as const;
 export type MoneyMethod = (typeof MONEY_METHODS)[number];
 export const ADVANCE_STATUSES = ['PENDING', 'VERIFIED', 'REJECTED'] as const;
+/** A Refund record promised, paid, or called off. */
+export const REFUND_STATUSES = ['PENDING', 'PAID', 'CANCELLED'] as const;
+export type RefundStatus = (typeof REFUND_STATUSES)[number];
 export type AdvanceStatus = (typeof ADVANCE_STATUSES)[number];
 
 export const PRODUCT_SORTS = ['default', 'popularity', 'rating', 'latest', 'price-asc', 'price-desc', 'relevance'] as const;
@@ -135,6 +155,8 @@ export const PERMISSIONS = {
   LEDGER_RECEIVE: 'ledger.receive', // Cash receipts, Pathao payouts, reversals
   LEDGER_PAY: 'ledger.pay', // Supplier payments, reversals
   LEDGER_OWN: 'ledger.own', // Delivery man: own Partner ledger
+  ACCOUNT_VIEW: 'account.view', // wallets with balances, cashbook, accounts overview
+  ACCOUNT_MANAGE: 'account.manage', // wallets, transfers, daily closing
   EXPENSE_CREATE: 'expense.create',
   EXPENSE_MANAGE: 'expense.manage', // edit, delete, categories
   REPORT_VIEW: 'report.view',
@@ -172,7 +194,7 @@ export const DEFAULT_ROLES: Record<string, { description: string; permissions: P
     permissions: [
       P.DASHBOARD_VIEW, P.TARGET_MANAGE, P.ORDER_VIEW, P.ORDER_CREATE, P.ORDER_EDIT, P.ORDER_CONFIRM, P.ORDER_CANCEL, P.ORDER_OUTCOME_CHANGE, P.ADVANCE_CREATE,
       P.DROP_ASSIGN, P.PACK_MANAGE, P.HANDOVER_MANAGE, P.DELIVERY_VIEW, P.PURCHASE_VIEW, P.PURCHASE_MANAGE, P.RETURN_CREATE, P.RETURN_CHECK,
-      P.ADJUSTMENT_CREATE, P.ADJUSTMENT_APPROVE, P.LEDGER_VIEW, P.EXPENSE_CREATE, P.REPORT_VIEW, P.REPORT_AREA, P.CUSTOMER_VIEW, P.CUSTOMER_EDIT,
+      P.ADJUSTMENT_CREATE, P.ADJUSTMENT_APPROVE, P.LEDGER_VIEW, P.ACCOUNT_VIEW, P.EXPENSE_CREATE, P.REPORT_VIEW, P.REPORT_AREA, P.CUSTOMER_VIEW, P.CUSTOMER_EDIT,
       P.PRODUCT_VIEW, P.PRODUCT_EDIT, P.PRODUCT_DELETE, P.PRODUCT_COST, P.CATALOG_EDIT, P.SUPPLIER_EDIT, P.IMPORT_RUN, P.PROMOTION_EDIT,
       P.CONTENT_EDIT, P.BANNER_MANAGE, P.REQUEST_MANAGE, P.SMS_VIEW, P.SMS_CAMPAIGN,
     ],
@@ -195,7 +217,7 @@ export const DEFAULT_ROLES: Record<string, { description: string; permissions: P
     description: 'Ledgers, Cash receipts, Supplier payments, Expenses and reports',
     permissions: [
       P.DASHBOARD_VIEW, P.ORDER_VIEW, P.ORDER_REFUND, P.ADVANCE_VERIFY, P.DELIVERY_VIEW, P.PURCHASE_VIEW, P.LEDGER_VIEW, P.LEDGER_RECEIVE,
-      P.LEDGER_PAY, P.EXPENSE_CREATE, P.EXPENSE_MANAGE, P.REPORT_VIEW, P.REPORT_AREA, P.CUSTOMER_VIEW, P.PRODUCT_VIEW, P.PRODUCT_COST,
+      P.LEDGER_PAY, P.ACCOUNT_VIEW, P.ACCOUNT_MANAGE, P.EXPENSE_CREATE, P.EXPENSE_MANAGE, P.REPORT_VIEW, P.REPORT_AREA, P.CUSTOMER_VIEW, P.PRODUCT_VIEW, P.PRODUCT_COST,
     ],
   },
   DELIVERY_MAN: {

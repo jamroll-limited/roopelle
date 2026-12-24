@@ -1,0 +1,144 @@
+/**
+ * ===================================================== wallets (financial accounts)
+ * Where Roopelle's own money sits: cash drawers, bank accounts, bKash / Nagad and the payment gateway. A wallet's balance is always
+ * `openingBalance` plus its IN rows minus its OUT rows; it is never stored. AccountTransaction rows are written only by src/modules/accounts/post.ts, inside
+ * the transaction of the record they belong to, and are never edited or deleted: a correction is one opposite row with `reversalOfId` set.
+ * Records from before wallets existed have no rows here: a wallet starts from the balance counted on its `openingDate`.
+ */
+
+enum AccountType {
+  CASH
+  BANK
+  MFS
+  GATEWAY
+}
+
+enum AccountDirection {
+  IN
+  OUT
+}
+
+enum AccountCategory {
+  ADVANCE
+  CASH_RECEIPT
+  PATHAO_PAYOUT
+  SUPPLIER_PAYMENT
+  EXPENSE
+  REFUND
+  TRANSFER_IN
+  TRANSFER_OUT
+  TRANSFER_FEE
+  OPENING_ADJUSTMENT
+  CASH_DIFFERENCE
+  ONLINE_PAYMENT
+  GATEWAY_FEE
+}
+
+model FinancialAccount {
+  id               String       @id @default(cuid())
+  name             String       @unique
+  type             AccountType
+  /// bKash, Nagad, DBBL and so on; free text.
+  provider         String?
+  accountNumber    String?
+  /// Counted at the start of `openingDate`. May be below zero (a bank overdraft). Locked once the wallet has a transaction.
+  openingBalance   Decimal      @default(0) @db.Decimal(12, 2)
+  openingDate      DateTime     @db.Date
+  /// The payment method that goes to this wallet when nobody picks one; one wallet per method.
+  defaultForMethod MoneyMethod? @unique
+  isActive         Boolean      @default(true)
+  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
+
+  transactions     AccountTransaction[]
+  transfersOut     AccountTransfer[]    @relation("AccountTransferFrom")
+  transfersIn      AccountTransfer[]    @relation("AccountTransferTo")
+  closings         DailyCashClosing[]
+  advances         Advance[]
+  refunds          Refund[]
+  receipts         PartnerPayment[]
+  supplierPayments SupplierPayment[]
+  expenses     Expense[]
+  recurringExpenses RecurringExpense[]
+}
+
+model AccountTransaction {
+  id              String           @id @default(cuid())
+  accountId       String
+  direction       AccountDirection
+  /// Above zero (CHECK `AccountTransaction_amount_positive`); `direction` carries the sign.
+  amount          Decimal          @db.Decimal(12, 2)
+  category        AccountCategory
+  /// The record this row belongs to: 'advance', 'refund', 'cash-receipt', 'supplier-payment', 'expense', 'transfer', 'pathao-invoice', 'closing', 'wallet' or 'payment'.
+  referenceType   String
+  referenceId     String
+  /// What a person calls that record (CR-12, RP-100001).
+  referenceNumber String?
+  note            String?
+  occurredAt      DateTime         @db.Timestamptz(3)
+  /// Set on the row that cancels another one; unique, so a row is reversed once.
+  reversalOfId    String?          @unique
+  createdById     String?
+  /// Order of writing: rows of one transaction can share a timestamp.
+  seq             Int              @unique @default(autoincrement())
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+
+  account     FinancialAccount    @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  reversalOf  AccountTransaction? @relation("AccountTransactionReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy  AccountTransaction? @relation("AccountTransactionReversal")
+  payoutLines PathaoPayoutLine[]
+  createdBy   User?               @relation("AccountTransactionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([accountId, occurredAt])
+  @@index([occurredAt])
+  @@index([referenceType, referenceId])
+}
+
+/// Money moved between two wallets. Reversing adds a second row with the wallets swapped and `reversalOfId` set.
+model AccountTransfer {
+  id            String   @id @default(cuid())
+  fromAccountId String
+  toAccountId   String
+  /// What arrives in the receiving wallet.
+  amount        Decimal  @db.Decimal(12, 2)
+  /// Taken from the sending wallet on top of `amount`; a cost in Net profit.
+  fee           Decimal  @default(0) @db.Decimal(12, 2)
+  reference     String?
+  note          String?
+  transferredAt DateTime @db.Timestamptz(3)
+  reversalOfId  String?  @unique
+  createdById   String?
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  fromAccount FinancialAccount @relation("AccountTransferFrom", fields: [fromAccountId], references: [id], onDelete: Restrict)
+  toAccount   FinancialAccount @relation("AccountTransferTo", fields: [toAccountId], references: [id], onDelete: Restrict)
+  reversalOf  AccountTransfer? @relation("AccountTransferReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy  AccountTransfer? @relation("AccountTransferReversal")
+  createdBy   User?            @relation("AccountTransferCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([transferredAt])
+}
+
+/// What a person counted in a wallet at the end of a Bangladesh day against what the ledger says. A closed day takes no more rows until it is reopened.
+/// A reopened closing stays as history; one closing per wallet and day can be in force (partial unique index, see the migration).
+model DailyCashClosing {
+  id              String    @id @default(cuid())
+  accountId       String
+  day             DateTime  @db.Date
+  expectedBalance Decimal   @db.Decimal(12, 2)
+  countedBalance  Decimal   @db.Decimal(12, 2)
+  /// counted - expected.
+  difference      Decimal   @db.Decimal(12, 2)
+  note            String?
+  closedById      String?
+  closedAt        DateTime  @default(now()) @db.Timestamptz(3)
+  reopenedById    String?
+  reopenedAt      DateTime? @db.Timestamptz(3)
+  reopenReason    String?
+
+  account    FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  closedBy   User?            @relation("DailyCashClosingClosedBy", fields: [closedById], references: [id], onDelete: SetNull)
+  reopenedBy User?            @relation("DailyCashClosingReopenedBy", fields: [reopenedById], references: [id], onDelete: SetNull)
+
+  @@index([accountId, day])
+}
