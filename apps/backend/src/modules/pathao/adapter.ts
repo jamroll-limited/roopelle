@@ -54,7 +54,13 @@ export interface PathaoAdapter {
   createOrder(input: PathaoOrderInput): Promise<PathaoOrderResult>;
   /** `GET /orders/{consignment_id}/info`. */
   orderInfo(consignmentId: string): Promise<PathaoOrderInfo>;
+  /** Pathao's record of a recipient phone across every merchant. An undocumented merchant-panel endpoint, so it may change without notice. */
+  customerSuccess(phone: string): Promise<PathaoCustomerSuccess>;
 }
+/** Parcels Pathao has finished for one phone number: `delivered` out of `total`, and Pathao's own verdict, e.g. `excellent_customer`. */
+export interface PathaoCustomerSuccess { total: number; delivered: number; rating: string | null }
+/** The merchant panel's own API: it has the customer success check that the documented API lacks. */
+export const PATHAO_PANEL_URL = 'https://merchant.pathao.com/api/v1';
 
 /**
  * The page a Customer opens with the SMS link: Pathao's public tracking page takes the consignment ID and the recipient's phone.
@@ -196,5 +202,42 @@ export class HttpPathaoAdapter implements PathaoAdapter {
     const d = obj(obj(r.json).data);
     if (r.status !== 200 || !text(d.consignment_id)) throw new PathaoError(r.status === 404 ? 'Pathao does not know this consignment' : failure(r.status, r.json));
     return { consignmentId: text(d.consignment_id), status: text(d.order_status), statusSlug: text(d.order_status_slug), updatedAt: text(d.updated_at), invoiceId: text(d.invoice_id) || null };
+  }
+
+  /* ---------- merchant panel: customer success ---------- */
+  // Not in Pathao's docs; shapes as observed live on 2026-12-23 [OBSERVED]: login `{username, password}` answers
+  // `{token_type, expires_in, access_token, refresh_token}`; `POST /user/success {phone}` answers
+  // `{data: {customer_rating, customer: {total_delivery, successful_delivery}}}`.
+  private panel?: { access: string; expiresAt: number };
+  private panelPending?: Promise<string>;
+  private async panelSend(path: string, body: unknown, token?: string) {
+    let res: Response;
+    try {
+      res = await fetch(`${PATHAO_PANEL_URL}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
+    } catch (e) {
+      const timedOut = (e as Error).name === 'TimeoutError' || (e as Error).name === 'AbortError';
+      throw new PathaoTimeoutError(timedOut ? 'Pathao did not answer within 10 seconds' : `Could not reach Pathao: ${(e as Error).message}`);
+    }
+    return { status: res.status, json: (await res.json().catch(() => null)) as unknown };
+  }
+  private panelToken(): Promise<string> {
+    if (this.panel && this.panel.expiresAt - 60_000 > Date.now()) return Promise.resolve(this.panel.access);
+    return (this.panelPending ??= (async () => {
+      const c = this.need();
+      const r = await this.panelSend('/login', { username: c.username, password: c.password });
+      const j = obj(r.json); const access = text(j.access_token) || text(obj(j.data).access_token);
+      if (r.status !== 200 || !access) throw new PathaoError(`Pathao refused the merchant panel login: ${failure(r.status, r.json)}`);
+      const seconds = Number(j.expires_in ?? obj(j.data).expires_in);
+      this.panel = { access, expiresAt: Date.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds : 3600) * 1000 };
+      return access;
+    })().finally(() => { this.panelPending = undefined; }));
+  }
+  async customerSuccess(phone: string): Promise<PathaoCustomerSuccess> {
+    let r = await this.panelSend('/user/success', { phone }, await this.panelToken());
+    if (r.status === 401) { this.panel = undefined; r = await this.panelSend('/user/success', { phone }, await this.panelToken()); }
+    const d = obj(obj(r.json).data); const c = obj(d.customer ?? d);
+    const total = Number(c.total_delivery); const delivered = Number(c.successful_delivery);
+    if (r.status !== 200 || !Number.isInteger(total) || !Number.isInteger(delivered) || total < 0 || delivered < 0) throw new PathaoError(`Pathao gave no success rate: ${failure(r.status, r.json)}`);
+    return { total, delivered: Math.min(delivered, total), rating: text(d.customer_rating).trim().toLowerCase().slice(0, 40) || null };
   }
 }

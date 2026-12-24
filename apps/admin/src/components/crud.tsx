@@ -2,6 +2,7 @@
 import type { MerchandiseReportDTO } from '@roopelle/shared';
 import { BANNER_LINK_TYPES, BANNER_PLACEMENTS, PERMISSIONS as P } from '@roopelle/shared/enums';
 import { formatBDT } from '@roopelle/shared/money';
+import { ImagePlus } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -17,9 +18,16 @@ export interface FieldDef { name: string; label: string; kind?: 'text' | 'textar
 export interface Resource { title: string; noun: string; path: string; perm: string; columns: [string, (r: Row) => React.ReactNode][]; fields: FieldDef[]; canDelete?: boolean; deleteNote?: string; /** Rows that show no Edit or Delete, such as built-in ones. */ locked?: (r: Row) => boolean; fromRow?: (r: Row) => Row; toBody?: (b: Record<string, unknown>, row: Row | null) => Record<string, unknown> }
 
 function ImageField({ d, value }: { d: FieldDef; value: string }) {
-  const [url, setUrl] = useState(value); const [err, setErr] = useState('');
-  return <div><Field name={d.name} label={d.label} optional={d.optional} value={url} onChange={(e) => setUrl(e.target.value)} hint={d.hint} /><label className="mt-2 block text-sm"><span className="font-semibold text-ink">Upload an image</span><input type="file" accept="image/jpeg,image/png,image/webp,image/avif" className="mt-1 block" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const fd = new FormData(); fd.append('image', f); try { setUrl((await api<{ url: string }>('/admin/media', 'POST', fd)).url); setErr(''); } catch (x) { setErr((x as Error).message); } }} /></label>{err && <p role="alert" className="mt-1 text-sm text-brand">{err}</p>}</div>;
+  const [url, setUrl] = useState(value); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const upload = async (f: File) => { const fd = new FormData(); fd.append('image', f); setBusy(true); try { setUrl((await api<{ url: string }>('/admin/media', 'POST', fd)).url); setErr(''); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } };
+  return <div className="grid gap-3"><p className="label mb-0">{d.label}{d.optional && <span className="font-normal"> (optional)</span>}</p>
+    <div className="flex flex-wrap items-center gap-4"><span className="grid size-24 shrink-0 place-items-center overflow-hidden rounded-2xl border border-line bg-page">{url ? <img src={url} alt="" className="size-full object-contain" /> : <ImagePlus size={26} strokeWidth={1.5} aria-hidden className="text-body" />}</span>
+      <div className="grid gap-2"><div className="flex flex-wrap gap-2"><label className={`btn btn-outline btn-sm cursor-pointer focus-within:ring-2 focus-within:ring-brand ${busy ? 'pointer-events-none opacity-60' : ''}`}>{busy ? 'Uploading…' : url ? 'Replace image' : 'Upload image'}<input type="file" accept="image/jpeg,image/png,image/webp,image/avif" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(f); }} /></label>{url && <button type="button" className="btn btn-soft btn-sm" onClick={() => setUrl('')}>Remove</button>}</div>
+        <p className="text-sm">JPEG, PNG, WebP or AVIF.{d.hint ? ` ${d.hint}` : ''}</p></div></div>
+    <details className="text-sm"><summary className="cursor-pointer text-body hover:text-ink">Or use an image address</summary><div className="mt-2"><Field name={d.name} label="Image address" optional value={url} onChange={(e) => setUrl(e.target.value)} /></div></details>
+    {err && <p role="alert" className="text-sm text-brand">{err}</p>}</div>;
 }
+const SHORT = new Set<FieldDef['kind']>(['text', 'number', 'money', 'date', 'select', 'check']);
 const LINK_LABELS: Record<string, string> = { PRODUCT: 'Product', CATEGORY: 'Category', BRAND: 'Brand', OFFER_PAGE: 'Offer page', URL: 'Web address' };
 const LINK_HINTS: Record<string, string> = { OFFER_PAGE: 'A page of this store, for example /shop?onSale=true', URL: 'A full web address (https://…) or a page of this store starting with /' };
 /** Link type and its target in one control; the target control follows the type. The `part` field after it (linkValue) only collects the target. */
@@ -53,16 +61,23 @@ export function Crud({ r, extra }: { r: Resource; extra?: React.ReactNode }) {
   };
   return <><Head title={r.title}>{extra}{write && <button type="button" className="btn" onClick={() => setEdit('new')}>Add {r.noun.toLowerCase()}</button>}</Head>
     <State {...q}>{q.data && <Table heads={[...r.columns.map((c) => c[0]), ...(write ? [''] : [])]} empty={`No ${r.title.toLowerCase()} yet.`}>{q.data.map((x) => <tr key={x.id}>{r.columns.map(([h, f]) => <td key={h}>{f(x)}</td>)}{write && <td className="whitespace-nowrap">{r.locked?.(x) ? <Badge value="Built in" tone="muted" /> : <span className="acts"><Act aria-label={`Edit ${String(x.name ?? x.title ?? x.code ?? x.slug ?? r.noun)}`} onClick={() => setEdit(x)}>Edit</Act>{r.canDelete && <Act danger aria-label={`Delete ${String(x.name ?? x.title ?? x.code ?? r.noun)}`} onClick={async () => { if (!confirm(`Delete ${String(x.name ?? x.title ?? x.code ?? `this ${r.noun.toLowerCase()}`)}? ${r.deleteNote ?? 'This cannot be undone.'}`)) return; try { await api(`/admin/${r.path}/${x.id}`, 'DELETE'); notify(r.path === 'coupons' ? 'Coupon removed from use' : `${r.noun} deleted`); await q.reload(); } catch (e) { notify((e as Error).message); } }}>Delete</Act>}</span>}</td>}</tr>)}</Table>}</State>
-    <Dialog open={!!edit} onClose={() => setEdit(null)} title={isNew ? `Add ${r.noun.toLowerCase()}` : `Edit ${r.noun.toLowerCase()}`}>{needCats && !cats.data ? <p role={cats.error ? 'alert' : 'status'}>{cats.error || 'Loading categories…'}</p> : <Form submit={`Save ${r.noun.toLowerCase()}`} onSubmit={submit}>{r.fields.map((f) => { const cur = row[f.name] ?? f.initial; const opts = f.options === 'categories' ? (cats.data ?? []).filter((c) => c.id !== row.id).map((c): [string, string] => [c.id, c.path]) : f.options;
-      if (f.kind === 'check') return <label key={f.name} className="flex min-h-10 items-center gap-2"><input type="checkbox" className="check" name={f.name} defaultChecked={cur === undefined ? false : !!cur} />{f.label}</label>;
-      if (f.kind === 'image') return <ImageField key={f.name} d={f} value={String(cur ?? '')} />;
-      if (f.kind === 'link') return <LinkField key={f.name} d={f} type={String(row.linkType ?? '')} value={String(row.linkValue ?? '')} />;
-      if (f.kind === 'part') return null;
-      if (f.kind === 'features') return <ChoiceChips key={f.name} name={f.name} label={f.label} initial={Array.isArray(cur) ? cur : []} maxLength={80} limit={6} hint="Add up to six points in display order." />;
-      if (f.kind === 'products') return <ProductPicker key={f.name} name={f.name} label={f.label} noun="product" plural="products" ordered={f.ordered} hint={f.hint} initial={(cur as string[] | undefined) ?? []} />;
-      if (f.kind === 'categories') return <ListPicker key={f.name} name={f.name} label={f.label} noun="category" plural="categories" hint={f.hint} initial={(cur as string[] | undefined) ?? []} options={(cats.data ?? []).map((c) => ({ id: c.id, label: `${c.path}${c.isActive ? '' : ', inactive'}` }))} />;
-      if (f.kind === 'select') return <Field key={f.name} name={f.name} label={f.label} as="select" optional={f.optional} hint={f.hint} defaultValue={String(cur ?? '')}>{f.optional && <option value="">None</option>}{opts!.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Field>;
-      return <Field key={f.name} name={f.name} label={f.label} optional={f.optional} hint={f.hint} as={f.kind === 'textarea' || f.kind === 'lines' ? 'textarea' : undefined} type={f.kind === 'number' ? 'number' : f.kind === 'date' ? 'datetime-local' : 'text'} inputMode={f.kind === 'money' ? 'decimal' : undefined} defaultValue={f.kind === 'date' ? localDate(cur) : f.kind === 'lines' ? ((cur as string[] | undefined) ?? []).join('\n') : String(cur ?? '')} />; })}</Form>}</Dialog></>;
+    <Dialog open={!!edit} onClose={() => setEdit(null)} title={isNew ? `Add ${r.noun.toLowerCase()}` : `Edit ${r.noun.toLowerCase()}`}>{needCats && !cats.data ? <p role={cats.error ? 'alert' : 'status'}>{cats.error || 'Loading categories…'}</p> : <Form className="grid gap-x-4 gap-y-5 sm:grid-cols-2" onSubmit={submit}>{({ busy, error }) => <>{r.fields.map((f) => {
+      const cur = row[f.name] ?? f.initial; const opts = f.options === 'categories' ? (cats.data ?? []).filter((c) => c.id !== row.id).map((c): [string, string] => [c.id, c.path]) : f.options;
+      const field = (() => {
+        if (f.kind === 'check') return <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-line px-3 text-ink"><input type="checkbox" className="check" name={f.name} defaultChecked={cur === undefined ? false : !!cur} />{f.label}</label>;
+        if (f.kind === 'image') return <ImageField d={f} value={String(cur ?? '')} />;
+        if (f.kind === 'link') return <LinkField d={f} type={String(row.linkType ?? '')} value={String(row.linkValue ?? '')} />;
+        if (f.kind === 'part') return null;
+        if (f.kind === 'features') return <ChoiceChips name={f.name} label={f.label} initial={Array.isArray(cur) ? cur : []} maxLength={80} limit={6} hint="Add up to six points in display order." />;
+        if (f.kind === 'products') return <ProductPicker name={f.name} label={f.label} noun="product" plural="products" ordered={f.ordered} hint={f.hint} initial={(cur as string[] | undefined) ?? []} />;
+        if (f.kind === 'categories') return <ListPicker name={f.name} label={f.label} noun="category" plural="categories" hint={f.hint} initial={(cur as string[] | undefined) ?? []} options={(cats.data ?? []).map((c) => ({ id: c.id, label: `${c.path}${c.isActive ? '' : ', inactive'}` }))} />;
+        if (f.kind === 'select') return <Field name={f.name} label={f.label} as="select" optional={f.optional} hint={f.hint} defaultValue={String(cur ?? '')}>{f.optional && <option value="">None</option>}{opts!.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Field>;
+        return <Field name={f.name} label={f.label} optional={f.optional} hint={f.hint} as={f.kind === 'textarea' || f.kind === 'lines' ? 'textarea' : undefined} type={f.kind === 'number' ? 'number' : f.kind === 'date' ? 'datetime-local' : 'text'} inputMode={f.kind === 'money' ? 'decimal' : undefined} defaultValue={f.kind === 'date' ? localDate(cur) : f.kind === 'lines' ? ((cur as string[] | undefined) ?? []).join('\n') : String(cur ?? '')} />;
+      })();
+      // Short inputs sit two to a row; text areas, pictures and pickers take the whole width.
+      return field && <div key={f.name} className={SHORT.has(f.kind ?? 'text') ? 'min-w-0' : 'min-w-0 sm:col-span-2'}>{field}</div>; })}
+      {error && <div className="sm:col-span-2">{error}</div>}
+      <div className="sticky bottom-0 -mx-6 -mb-5 flex justify-end gap-2 border-t border-line bg-white px-6 py-4 sm:col-span-2"><button type="button" className="btn btn-outline" onClick={() => setEdit(null)}>Cancel</button><button className="btn" disabled={busy}>{busy ? 'Saving…' : `Save ${r.noun.toLowerCase()}`}</button></div></>}</Form>}</Dialog></>;
 }
 const yes = (v: unknown) => (v ? 'Yes' : 'No'); const S = (v: unknown) => String(v ?? '—');
 const when = (v: unknown) => day(v as string | null); const live = (v: unknown) => <Badge value={v ? 'ACTIVE' : 'DISABLED'} />;

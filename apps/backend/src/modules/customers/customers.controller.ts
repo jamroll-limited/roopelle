@@ -23,6 +23,7 @@ const customerQuery = pageQuery.extend({
   sort: z.enum(Object.keys(SORTS) as [keyof typeof SORTS, ...(keyof typeof SORTS)[]]).catch('createdAt'),
   dir: z.enum(['asc', 'desc']).catch('desc'),
 });
+const phoneBody = z.object({ phone: z.string().trim().min(1).max(30) });
 const COUNTS = { tag: true, ordersCount: true, deliveredCount: true, returnedCount: true, rejectedCount: true, totalSpent: true, lastOrderAt: true } as const;
 type ListedCustomer = Pick<User, 'id' | 'name' | 'email' | 'phone' | 'status' | 'createdAt' | keyof typeof COUNTS> & { registered: boolean; policeStation: string | null; district: string | null };
 
@@ -44,7 +45,7 @@ export class CustomersController {
     if (q.tag) filters.push(Prisma.sql`u.tag = ${q.tag}::"CustomerTag"`);
     if (q.q) {
       const term = `%${q.q.replace(/[\\%_]/g, '\\$&')}%`; const digits = normalizeBdPhone(q.q);
-      const phone = digits ? Prisma.sql`OR u.phone LIKE ${`%${digits}%`}` : Prisma.empty;
+      const phone = digits ? Prisma.sql`OR u.phone LIKE ${`%${digits}%`} OR EXISTS (SELECT 1 FROM "CustomerPhone" cp WHERE cp."userId" = u.id AND cp."phoneKey" LIKE ${`%${digits}%`})` : Prisma.empty;
       filters.push(Prisma.sql`(u.name ILIKE ${term} OR u.email ILIKE ${term} ${phone})`);
     }
     // Match every saved or shipped address, independently of the single area displayed on this page.
@@ -99,6 +100,7 @@ export class CustomersController {
       where: { id, isStaff: false },
       select: {
         id: true, name: true, email: true, phone: true, status: true, smsOptOut: true, createdAt: true, lastLoginAt: true, ...COUNTS,
+        extraPhones: { orderBy: { createdAt: 'asc' }, select: { id: true, phoneKey: true } },
         addresses: { orderBy: { createdAt: 'desc' }, include: { policeStation: { select: { id: true, name: true, district: { select: { id: true, name: true, divisionId: true } } } } } },
         orders: { orderBy: { placedAt: 'desc' }, take: 50, select: { id: true, number: true, status: true, grandTotal: true, placedAt: true } },
       },
@@ -119,6 +121,17 @@ export class CustomersController {
     return this.db.user.findUniqueOrThrow({ where: { id }, select: { id: true, name: true, phone: true, status: true, smsOptOut: true } });
   }
 
+  /** Other numbers the same person orders from; an order on any of them counts for this Customer. */
+  @RequirePermission(P.CUSTOMER_EDIT) @Post(':id/phones') async addPhone(@Param('id') id: string, @ZBody(phoneBody) b: z.infer<typeof phoneBody>, @Req() req: AppRequest) {
+    const phones = await this.customers.addPhone(id, b.phone);
+    await this.log(req, 'customer.phone', id, { added: b.phone });
+    return phones;
+  }
+  @RequirePermission(P.CUSTOMER_EDIT) @HttpCode(204) @Delete(':id/phones/:phoneId') async removePhone(@Param('id') id: string, @Param('phoneId') phoneId: string, @Req() req: AppRequest) {
+    await this.mustExist(id);
+    await this.customers.removePhone(id, phoneId);
+    await this.log(req, 'customer.phone', id, { removed: phoneId });
+  }
   @RequirePermission(P.CUSTOMER_EDIT) @Post(':id/addresses') async addAddress(@Param('id') id: string, @ZBody(addressSchema) b: AddressInput, @Req() req: AppRequest) {
     await this.mustExist(id);
     const a = await this.customers.addAddress(id, b);

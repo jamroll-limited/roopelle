@@ -8,6 +8,7 @@ import { PathaoService } from './pathao.service.js';
 
 const bookSchema = z.object({ orderIds: z.array(z.string().max(64)).min(1).max(100) });
 const clearSchema = z.object({ note: z.string().trim().max(500).optional() });
+const phonesQuery = z.object({ phones: z.string().max(2000).transform((v) => v.split(',').map((p) => p.trim()).filter(Boolean).slice(0, 100)) });
 const idQuery = z.object({ cityId: z.coerce.number().int().positive().optional().catch(undefined), zoneId: z.coerce.number().int().positive().optional().catch(undefined) });
 
 /** Pathao for staff: the booking queue, booking, Resync and the stored location lists. Pathao's own callbacks are in webhook.controller.ts. */
@@ -15,6 +16,8 @@ const idQuery = z.object({ cityId: z.coerce.number().int().positive().optional()
 export class PathaoController {
   constructor(private readonly pathao: PathaoService, private readonly audit: AuditService) {}
 
+  /** Pathao's delivery success record for each phone on an orders page. */
+  @RequirePermission(P.ORDER_VIEW) @Get('success') success(@ZQuery(phonesQuery) q: z.infer<typeof phonesQuery>) { return this.pathao.customerSuccess(q.phones); }
   @RequirePermission(P.SETTINGS_EDIT) @Get('setup') setup() { return this.pathao.setup(); }
   @RequirePermission(P.SETTINGS_EDIT) @HttpCode(200) @Post('check') check() { return this.pathao.checkStore(); }
 

@@ -132,3 +132,25 @@ it('searches the paginated SMS log by number, purpose, result and inclusive Bang
   await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Employee', email, password: 'Password1', roles: [role.name] }).expect(201);
   const staff = t.client(); await staff.post('/auth/login').send({ email, password: 'Password1' }).expect(200); await staff.get('/admin/sms-log').expect(403);
 });
+
+it('signs a Customer in with a sign-in code, and spends no SMS on a number nobody can sign in with', async () => {
+  const number = phone();
+  const before = (t.sms.driver as MemorySmsDriver).sent.length;
+  await requestCode(number, 'LOGIN').expect(404);
+  expect((t.sms.driver as MemorySmsDriver).sent.length).toBe(before);
+
+  // A guest Customer (ordered by phone, no password) owns the account once the code proves the number.
+  const guest = await t.db.user.create({ data: { name: 'Guest Buyer', phone: number, phoneKey: number } });
+  await requestCode(number, 'LOGIN').expect(202);
+  const c = t.client();
+  await c.post('/auth/login-otp').send({ phone: number, code: '000000' }).expect(400);
+  await c.post('/auth/login-otp').send({ phone: `+88${number}`, code: codeFor(number) }).expect(200);
+  expect((await c.get('/auth/me').expect(200)).body.user).toMatchObject({ id: guest.id, isStaff: false });
+  expect((await t.db.user.findUniqueOrThrow({ where: { id: guest.id } })).phoneVerifiedAt).not.toBeNull();
+  // A code works once.
+  await t.client().post('/auth/login-otp').send({ phone: number, code: codeFor(number) }).expect(400);
+
+  // A disabled Customer gets no code.
+  await t.db.user.update({ where: { id: guest.id }, data: { status: 'DISABLED' } });
+  await requestCode(number, 'LOGIN').expect(404);
+});

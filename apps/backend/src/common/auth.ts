@@ -67,16 +67,22 @@ export class AppGuard implements CanActivate {
   }
 
   private async loadSession(req: AppRequest, token: string) {
-    const s = await this.db.session.findUnique({
-      where: { tokenHash: hashToken(token) },
-      include: { user: { include: { roles: { include: { role: { include: { permissions: { include: { permission: true } } } } } } } } },
-    });
-    if (!s || s.expiresAt < new Date() || s.user.status !== 'ACTIVE') return;
+    // One query, not Prisma's nested include: that costs a round trip per level (six), and this runs on every signed-in request.
+    const [s] = await this.db.$queryRaw<{ id: string; expiresAt: Date; lastUsedAt: Date; userId: string; email: string | null; name: string; phone: string | null; isStaff: boolean; status: string; roles: string[]; permissions: string[] }[]>`
+      SELECT s.id, s."expiresAt", s."lastUsedAt", u.id AS "userId", u.email, u.name, u.phone, u."isStaff", u.status::text AS status,
+        coalesce(array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS roles,
+        coalesce(array_agg(DISTINCT p.key) FILTER (WHERE p.key IS NOT NULL), '{}') AS permissions
+      FROM "Session" s JOIN "User" u ON u.id = s."userId"
+      LEFT JOIN "UserRole" ur ON ur."userId" = u.id LEFT JOIN "Role" r ON r.id = ur."roleId"
+      LEFT JOIN "RolePermission" rp ON rp."roleId" = r.id LEFT JOIN "Permission" p ON p.id = rp."permissionId"
+      WHERE s."tokenHash" = ${hashToken(token)}
+      GROUP BY s.id, u.id`;
+    if (!s || s.expiresAt < new Date() || s.status !== 'ACTIVE') return;
     req.sessionId = s.id;
     req.user = {
-      id: s.user.id, email: s.user.email, name: s.user.name, phone: s.user.phone, isStaff: s.user.isStaff,
-      roles: s.user.roles.map((r) => r.role.name),
-      permissions: s.user.isStaff ? (s.user.roles.some((r) => r.role.name === 'ADMIN') ? ALL_PERMISSIONS : [...new Set(s.user.roles.flatMap((r) => r.role.permissions.map((p) => p.permission.key)))]) : [],
+      id: s.userId, email: s.email, name: s.name, phone: s.phone, isStaff: s.isStaff,
+      roles: s.roles,
+      permissions: s.isStaff ? (s.roles.includes('ADMIN') ? ALL_PERMISSIONS : s.permissions) : [],
     };
     if (Date.now() - s.lastUsedAt.getTime() > IDLE_EXTEND_MS) await this.db.session.updateMany({ where: { id: s.id }, data: { lastUsedAt: new Date() } });
   }

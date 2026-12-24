@@ -12,17 +12,6 @@ import { statusLabel, type OrderDTO } from './order-view';
 import { ProductGrid } from './product-card';
 import { useStore } from './store-provider';
 
-export function AuthForms() {
-  const { refresh, user } = useStore(); const router = useRouter(); const raw = useSearchParams().get('next') ?? ''; const next = /^\/(?![/\\])/.test(raw) ? raw : '/account'; // same-site paths only
-  useEffect(() => { if (user) router.replace(next); }, [user, next, router]);
-  const done = async () => { await refresh(); };
-  return <div className="grid gap-14 md:grid-cols-2"><section><h2 className="mb-5 text-2xl font-semibold">Login</h2><Form submit="Log in" onSubmit={async (v) => { await api('/auth/login', 'POST', { ...(v.identity.includes('@') ? { email: v.identity } : { phone: v.identity }), password: v.password, remember: v.remember === 'on' }); await done(); }}><Field name="identity" label="Email or mobile number" autoComplete="username" /><Field name="password" label="Password" type="password" autoComplete="current-password" /><div className="flex flex-wrap items-center justify-between"><label className="flex min-h-11 items-center gap-3"><input type="checkbox" name="remember" className="size-5 accent-brand" />Remember me</label><Link href="/forgot-password" className="text-brand underline">Lost your password?</Link></div></Form></section>
-    <section><h2 className="mb-5 text-2xl font-semibold">Register</h2><Registration onDone={done} /></section></div>;
-}
-function Registration({ onDone }: { onDone: () => Promise<void> }) {
-  const [phone, setPhone] = useState('');
-  return <div className="grid gap-6"><Form submit="Send registration code" onSubmit={async (v) => { await api('/auth/request-otp', 'POST', { phone: v.phone, purpose: 'REGISTRATION' }); setPhone(v.phone); }}><Field name="phone" label="Mobile number" type="tel" autoComplete="tel" /><p>We’ll send a six-digit code to verify your phone. If you have ordered with this number before, those orders will appear in your account.</p></Form>{phone && <Form submit="Create account" onSubmit={async (v) => { await api('/auth/register', 'POST', { ...v, phone }); await onDone(); }}><p role="status">Code sent to {phone}. It expires in 5 minutes. Send another code above if needed.</p><Field name="name" label="Full name" autoComplete="name" /><Field name="email" label="Email" type="email" autoComplete="email" optional /><Field name="code" label="SMS code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} /><Field name="password" label="Password" type="password" autoComplete="new-password" minLength={8} hint="At least 8 characters, with letters and numbers." /></Form>}</div>;
-}
 export function Forgot() {
   const [phone, setPhone] = useState(''); const [ok, setOk] = useState(false); const [message, setMessage] = useState('');
   if (ok) return <p role="status">Your password is changed and other sessions are signed out. <Link href="/my-account" className="text-brand underline">Log in</Link></p>;

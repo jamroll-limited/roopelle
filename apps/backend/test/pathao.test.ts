@@ -668,3 +668,60 @@ describe('The Pathao adapter', () => {
     expect(source).not.toMatch(/client_secret:\s*['"`][^'"`]+['"`]|password:\s*['"`][^'"`]+['"`]/);
   });
 });
+
+describe('Pathao customer success check', () => {
+  // A fresh phone per run, so nothing cached by an earlier run answers.
+  const phone = () => `017${String(Date.now() * 1000 + Math.floor(Math.random() * 1000)).slice(-8)}`;
+  afterEach(() => { fake.failSuccess = null; });
+
+  it('gives each phone Pathao’s record once, then serves it from the cache', async () => {
+    const a = phone(); const b = phone(); const none = phone();
+    fake.success.set(a, { total: 20, delivered: 17, rating: 'excellent_customer' }); fake.success.set(b, { total: 3, delivered: 1, rating: null });
+    const before = fake.calls.length;
+    const r = await admin.get(`/admin/pathao/success?phones=${a},+88${a},${b},${none},12345`).expect(200);
+    expect(r.body).toEqual({ available: true, rates: { [a]: { total: 20, delivered: 17, rating: 'excellent_customer', rate: 85 }, [b]: { total: 3, delivered: 1, rating: null, rate: 33 }, [none]: { total: 0, delivered: 0, rating: null, rate: null } } });
+    expect(fake.calls.slice(before).sort()).toEqual([`customerSuccess:${a}`, `customerSuccess:${b}`, `customerSuccess:${none}`].sort());
+    await admin.get(`/admin/pathao/success?phones=${a}`).expect(200);
+    expect(fake.calls.length).toBe(before + 3);
+  });
+
+  it('shows a failed check as unknown and does not fail the page', async () => {
+    fake.failSuccess = 'Pathao gave no success rate';
+    const a = phone();
+    expect((await admin.get(`/admin/pathao/success?phones=${a}`).expect(200)).body).toEqual({ available: true, rates: { [a]: null } });
+  });
+
+  it('is for staff who may view orders', async () => {
+    await t.client().get('/admin/pathao/success?phones=01712345678').expect(401);
+  });
+});
+
+describe('The Pathao merchant panel', () => {
+  const real = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = real; });
+  const creds = { baseUrl: 'https://pathao.invalid/', clientId: 'cid', clientSecret: 'csecret', username: 'shop@test.local', password: 'pw', storeId: 4242 };
+  const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+  it('logs in to the panel once, reads the customer record and logs in again after a 401', async () => {
+    const calls: { url: string; auth: string | null; body: unknown }[] = []; let logins = 0;
+    globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), auth: new Headers(init?.headers).get('authorization'), body: JSON.parse(String(init?.body)) });
+      if (String(url).endsWith('/login')) return reply(200, { access_token: `panel${++logins}`, expires_in: 3600 });
+      if (calls.length === 4) return reply(401, { message: 'Unauthenticated' });
+      return reply(200, { data: { customer_rating: 'Good_Customer', customer: { total_delivery: 12, successful_delivery: 9 } } });
+    }) as typeof fetch;
+    const a = new HttpPathaoAdapter(creds);
+    expect(await a.customerSuccess('01712345678')).toEqual({ total: 12, delivered: 9, rating: 'good_customer' });
+    expect(await a.customerSuccess('01812345678')).toEqual({ total: 12, delivered: 9, rating: 'good_customer' });
+    expect(await a.customerSuccess('01912345678')).toEqual({ total: 12, delivered: 9, rating: 'good_customer' });
+    expect(calls.map((c) => c.url.replace('https://merchant.pathao.com/api/v1', ''))).toEqual(['/login', '/user/success', '/user/success', '/user/success', '/login', '/user/success']);
+    expect(calls[0].body).toEqual({ username: 'shop@test.local', password: 'pw' });
+    expect(calls[1]).toMatchObject({ auth: 'Bearer panel1', body: { phone: '01712345678' } });
+    expect(calls[5].auth).toBe('Bearer panel2');
+  });
+
+  it('refuses an answer without numbers', async () => {
+    globalThis.fetch = (async (url: string | URL) => (String(url).endsWith('/login') ? reply(200, { access_token: 'p' }) : reply(200, { data: {} }))) as typeof fetch;
+    await expect(new HttpPathaoAdapter(creds).customerSuccess('01712345678')).rejects.toBeInstanceOf(PathaoError);
+  });
+});

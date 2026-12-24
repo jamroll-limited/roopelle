@@ -170,7 +170,7 @@ export class OrdersService implements OnModuleInit {
       if (shipping === undefined) throw fieldError('deliveryCharge', 'Delivery is not priced for this Police station. Enter a delivery charge.');
       const total = subtotal - discount + shipping;
 
-      const userId = await this.customers.forGuestOrder(tx, b.phone, b.name);
+      const userId = b.customerId ? await this.customers.forChosenCustomer(tx, b.customerId, b.phone) : await this.customers.forGuestOrder(tx, b.phone, b.name);
       if (!userId) throw new ConflictException('Several customers share this phone number. Resolve the duplicates under Customers first.');
       const phone = normalizeBdPhone(b.phone);
       const address = (type: 'SHIPPING' | 'BILLING') => ({ type, fullName: b.name, phone, line1: b.line1, district, policeStationId: station.id });

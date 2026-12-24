@@ -6,7 +6,7 @@ import { PrismaService } from '../../infra/prisma.service.js';
 import { RedisService } from '../../infra/redis.service.js';
 import { SmsService } from '../../infra/sms.service.js';
 
-const labels = { REGISTRATION: 'registration', PASSWORD_RESET: 'password reset', PHONE_CHANGE: 'phone change' };
+const labels = { REGISTRATION: 'registration', PASSWORD_RESET: 'password reset', PHONE_CHANGE: 'phone change', LOGIN: 'sign-in' };
 type Purpose = keyof typeof labels;
 
 // Changing an identity also binds the code to the account that requested it.

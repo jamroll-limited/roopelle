@@ -104,20 +104,67 @@ export class CustomersService {
   async forGuestOrder(tx: Tx, rawPhone: string, name: string) {
     const key = this.phoneKey(rawPhone);
     if (!key) return null;
+    // A number staff linked to a Customer leads to them, from the storefront as from a manual order.
+    const linked = await tx.customerPhone.findUnique({ where: { phoneKey: key }, select: { userId: true } });
+    if (linked) return linked.userId;
     if (await tx.user.count({ where: { isStaff: false, phone: key, phoneKey: null } })) return null;
     // ON CONFLICT upsert: two simultaneous first orders for one phone must not abort the transaction.
     return (await tx.user.upsert({ where: { phoneKey: key }, create: { name, phone: key, phoneKey: key, profile: { create: {} } }, update: {}, select: { id: true } })).id;
   }
 
-  /** Staff phone search: the Customer with this phone and their saved addresses, or null customer when nobody has it. */
+  /**
+   * Staff phone search: the Customer with this phone (main or linked) and their saved addresses, or null customer when nobody has it.
+   * `linked` says the number is one of their other numbers rather than the main one.
+   */
   async lookup(raw: string) {
     const key = this.phoneKey(raw);
     if (!key) throw new BadRequestException('Enter a valid Bangladeshi mobile number (01XXXXXXXXX)');
     const customer = await this.db.user.findFirst({
-      where: { isStaff: false, phoneKey: key },
-      select: { id: true, name: true, phone: true, tag: true, ordersCount: true, deliveredCount: true, returnedCount: true, rejectedCount: true, addresses: { orderBy: [{ isDefaultShipping: 'desc' }, { createdAt: 'desc' }], select: { id: true, label: true, fullName: true, line1: true, district: true, policeStationId: true, policeStation: { select: { name: true } } } } },
+      where: { isStaff: false, OR: [{ phoneKey: key }, { extraPhones: { some: { phoneKey: key } } }] },
+      select: { id: true, name: true, phone: true, tag: true, extraPhones: { orderBy: { createdAt: 'asc' }, select: { id: true, phoneKey: true } }, ordersCount: true, deliveredCount: true, returnedCount: true, rejectedCount: true, addresses: { orderBy: [{ isDefaultShipping: 'desc' }, { createdAt: 'desc' }], select: { id: true, label: true, fullName: true, line1: true, district: true, policeStationId: true, policeStation: { select: { name: true } } } } },
     });
-    return { phone: key, customer };
+    return { phone: key, customer, linked: !!customer && customer.phone !== key };
+  }
+
+  /** Customers whose name or any of whose numbers matches, for picking one while taking an order. */
+  search(raw: string) {
+    const q = raw.trim(); const digits = q.replace(/\D/g, '').replace(/^88(?=01)/, '');
+    if (q.length < 2 && digits.length < 3) return Promise.resolve([]);
+    const phone = digits.length >= 3 ? [{ phone: { contains: digits } }, { extraPhones: { some: { phoneKey: { contains: digits } } } }] : [];
+    return this.db.user.findMany({
+      where: { isStaff: false, OR: [{ name: { contains: q, mode: 'insensitive' } }, ...phone] },
+      select: { id: true, name: true, phone: true, tag: true, ordersCount: true, deliveredCount: true, returnedCount: true, extraPhones: { orderBy: { createdAt: 'asc' }, select: { id: true, phoneKey: true } } },
+      orderBy: [{ ordersCount: 'desc' }, { name: 'asc' }, { id: 'asc' }], take: 8,
+    });
+  }
+
+  /**
+   * A manual order for a Customer staff picked: the number becomes one of theirs when nobody has it yet.
+   * A number that already belongs to someone else is refused, so two Customers are never joined by accident.
+   */
+  async forChosenCustomer(tx: Tx, userId: string, raw: string) {
+    const key = this.phoneKey(raw);
+    if (!key) throw new BadRequestException('Enter a valid Bangladeshi mobile number (01XXXXXXXXX)');
+    if (!(await tx.user.count({ where: { id: userId, isStaff: false } }))) throw new NotFoundException('This customer no longer exists. Choose another.');
+    const linked = await tx.customerPhone.findUnique({ where: { phoneKey: key }, select: { userId: true } });
+    if (linked) { if (linked.userId !== userId) throw new ConflictException(PHONE_TAKEN); return userId; }
+    const owner = await this.phoneTaken(tx, key);
+    if (owner) { if (owner.id !== userId) throw new ConflictException(PHONE_TAKEN); return userId; }
+    await tx.customerPhone.create({ data: { userId, phoneKey: key } });
+    return userId;
+  }
+
+  /** Staff link another number to a Customer from their page. */
+  async addPhone(userId: string, raw: string) {
+    return this.db.$transaction((tx) => this.forChosenCustomer(tx, userId, raw).then(() => this.extraPhones(tx, userId)))
+      .catch((e) => { throw e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' ? new ConflictException(PHONE_TAKEN) : e; });
+  }
+  async removePhone(userId: string, phoneId: string) {
+    const r = await this.db.customerPhone.deleteMany({ where: { id: phoneId, userId } });
+    if (!r.count) throw new NotFoundException();
+  }
+  extraPhones(tx: Tx | PrismaService, userId: string) {
+    return tx.customerPhone.findMany({ where: { userId }, orderBy: { createdAt: 'asc' }, select: { id: true, phoneKey: true } });
   }
 
   /** Adds a delivery address to the Customer's saved ones unless the same Police station and street line is already there. */
@@ -134,9 +181,9 @@ export class CustomersService {
     if (left.length === 1) await tx.user.update({ where: { id: left[0]!.id }, data: { phoneKey: phone } });
   }
 
-  /** Whether another Customer already holds this phone (as identity, or as a legacy duplicate). */
+  /** Whether another Customer already holds this phone (as identity, as a linked other number, or as a legacy duplicate). */
   phoneTaken(tx: Tx, key: string, exceptId?: string) {
-    return tx.user.findFirst({ where: { isStaff: false, ...(exceptId ? { id: { not: exceptId } } : {}), OR: [{ phoneKey: key }, { phone: key }] }, select: { id: true } });
+    return tx.user.findFirst({ where: { isStaff: false, ...(exceptId ? { id: { not: exceptId } } : {}), OR: [{ phoneKey: key }, { phone: key }, { extraPhones: { some: { phoneKey: key } } }] }, select: { id: true } });
   }
 
   /** A verified self-service change carries its proof timestamp; staff edits clear verification. */
@@ -147,6 +194,8 @@ export class CustomersService {
       const me = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { isStaff: true, phone: true } });
       if (me.phone === key) return key;
       if (!me.isStaff && (await this.phoneTaken(tx, key, userId))) throw new ConflictException(PHONE_TAKEN);
+      // One of their own other numbers becomes the main one: it stops being listed twice.
+      if (!me.isStaff) await tx.customerPhone.deleteMany({ where: { userId, phoneKey: key } });
       await tx.user.update({ where: { id: userId }, data: { phone: key, phoneKey: me.isStaff ? null : key, phoneVerifiedAt: verifiedAt } });
       if (!me.isStaff && me.phone) await this.promoteLeftover(tx, me.phone);
       return key;

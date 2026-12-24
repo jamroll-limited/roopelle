@@ -11,3 +11,15 @@ enum CustomerTag {
   LOYAL
   RISKY
 }
+
+/// A Customer's other mobile number, linked by staff when one person orders from several numbers. Unique across
+/// customers: CustomersService keeps it apart from every User.phoneKey, so a number always leads to one Customer.
+model CustomerPhone {
+  id        String   @id @default(cuid())
+  userId    String
+  phoneKey  String   @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}

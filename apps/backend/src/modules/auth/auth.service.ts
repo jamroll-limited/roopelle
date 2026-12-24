@@ -22,6 +22,8 @@ export class AuthService {
     const existing = await this.db.user.findFirst({ where: { isStaff: false, OR: [{ phoneKey: phone }, { phone }] }, select: { id: true, passwordHash: true, phoneKey: true } });
     // A guest who ordered by phone already has a Customer without a password: its verified owner claims it. Anything else holding the number is a conflict.
     if (existing && (existing.passwordHash || !existing.phoneKey)) throw taken;
+    // A number staff linked to a Customer as one of their other numbers belongs to that Customer.
+    if (!existing && (await this.db.customerPhone.count({ where: { phoneKey: phone } }))) throw taken;
     const data = { name: d.name, email: d.email, phone, phoneKey: phone, phoneVerifiedAt: new Date(), passwordHash: await hashPassword(d.password) };
     const user = await (existing
       ? this.db.user.updateMany({ where: { id: existing.id, passwordHash: null }, data }).then(async (r) => { if (r.count !== 1) throw taken; return this.db.user.findUniqueOrThrow({ where: { id: existing.id } }); })
@@ -45,6 +47,20 @@ export class AuthService {
     if (!success || !u) throw new UnauthorizedException('Email, mobile number or password is incorrect');
     await this.db.user.update({ where: { id: u.id }, data: { lastLoginAt: new Date() } });
     return u;
+  }
+
+  /** Who may get a sign-in code: an active Customer whose main number this is (a guest Customer too, who then owns the account). */
+  async canSignInByPhone(rawPhone: string) {
+    return !!(await this.db.user.count({ where: { phoneKey: normalizeBdPhone(rawPhone), isStaff: false, status: 'ACTIVE' } }));
+  }
+  /** Sign-in with an SMS code: the code proves the phone, so the number counts as verified from now on. */
+  async loginByOtp(rawPhone: string, code: string, ip?: string, userAgent?: string) {
+    const phone = await this.otp.consume(rawPhone, 'LOGIN', code);
+    const u = await this.db.user.findUnique({ where: { phoneKey: phone } });
+    const success = !!u && !u.isStaff && u.status === 'ACTIVE';
+    await this.db.loginHistory.create({ data: { userId: u?.id, email: phone, success, reason: !u ? 'UNKNOWN_PHONE' : success ? null : 'DISABLED', ip, userAgent: userAgent?.slice(0, 300) } });
+    if (!success || !u) throw new UnauthorizedException('This account cannot sign in. Please contact us.');
+    return this.db.user.update({ where: { id: u.id }, data: { lastLoginAt: new Date(), phoneVerifiedAt: u.phoneVerifiedAt ?? new Date() } });
   }
 
   async createSession(userId: string, days: number, ip?: string, userAgent?: string) {

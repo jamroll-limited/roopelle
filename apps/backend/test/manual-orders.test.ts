@@ -186,3 +186,50 @@ describe('manual phone and Facebook orders', () => {
     expect(await order(both.id)).toMatchObject({ status: 'CONFIRMED', targetCreditId: closer.id });
   });
 });
+
+describe('One customer with several numbers', () => {
+  it('links an unregistered number to the customer staff pick, and later orders on it find them', async () => {
+    const stn = await station(); const v = (await make()).variants[0].id;
+    const main = phone(); const other = phone();
+    const first = (await create(body(v, stn, { phone: main, name: 'Rahima Khatun' })).expect(201)).body;
+    const owner = (await order(first.id)).userId!;
+    expect((await admin.get(`/admin/orders/customer-lookup?phone=${other}`).expect(200)).body.customer).toBeNull();
+    const found = (await admin.get(`/admin/orders/customer-search?q=${main.slice(-6)}`).expect(200)).body as { id: string }[];
+    expect(found.map((c) => c.id)).toContain(owner);
+
+    const linked = (await create(body(v, stn, { phone: other, name: 'Rahima', customerId: owner })).expect(201)).body;
+    expect(await order(linked.id)).toMatchObject({ userId: owner, phone: other });
+    const look = (await admin.get(`/admin/orders/customer-lookup?phone=${other}`).expect(200)).body;
+    expect(look).toMatchObject({ linked: true, customer: { id: owner, phone: main, extraPhones: [{ phoneKey: other }] } });
+    // Next time nobody picks anyone: the number already leads to her.
+    const again = (await create(body(v, stn, { phone: other })).expect(201)).body;
+    expect((await order(again.id)).userId).toBe(owner);
+    expect((await admin.get(`/admin/customers/${owner}`).expect(200)).body).toMatchObject({ ordersCount: 3, extraPhones: [{ phoneKey: other }] });
+    expect((await admin.get(`/admin/customers?q=${other}`).expect(200)).body.items.map((c: { id: string }) => c.id)).toContain(owner);
+  });
+
+  it('never joins two customers: a number someone else has is refused', async () => {
+    const stn = await station(); const v = (await make()).variants[0].id;
+    const a = (await create(body(v, stn)).expect(201)).body; const b = (await create(body(v, stn)).expect(201)).body;
+    const [oa, ob] = [await order(a.id), await order(b.id)];
+    await create(body(v, stn, { phone: ob.phone, customerId: oa.userId })).expect(409);
+    await admin.post(`/admin/customers/${oa.userId}/phones`).send({ phone: ob.phone }).expect(409);
+    // Their own main number is no "other" number: the order just goes to them.
+    expect((await order((await create(body(v, stn, { phone: oa.phone, customerId: oa.userId })).expect(201)).body.id)).userId).toBe(oa.userId);
+  });
+
+  it('adds and removes numbers from the customer page, and a main number cannot be taken by another customer', async () => {
+    const stn = await station(); const v = (await make()).variants[0].id;
+    const a = await order((await create(body(v, stn)).expect(201)).body.id); const b = await order((await create(body(v, stn)).expect(201)).body.id);
+    const extra = phone();
+    const list = (await admin.post(`/admin/customers/${a.userId}/phones`).send({ phone: `+88${extra}` }).expect(201)).body as { id: string; phoneKey: string }[];
+    expect(list).toEqual([{ id: expect.any(String), phoneKey: extra }]);
+    await admin.patch(`/admin/customers/${b.userId}`).send({ phone: extra }).expect(409);
+    // Making it her main number takes it off the other-numbers list.
+    await admin.patch(`/admin/customers/${a.userId}`).send({ phone: extra }).expect(200);
+    expect((await admin.get(`/admin/customers/${a.userId}`).expect(200)).body).toMatchObject({ phone: extra, extraPhones: [] });
+    const again = (await admin.post(`/admin/customers/${a.userId}/phones`).send({ phone: a.phone }).expect(201)).body as { id: string }[];
+    await admin.delete(`/admin/customers/${a.userId}/phones/${again[0]!.id}`).expect(204);
+    await admin.delete(`/admin/customers/${b.userId}/phones/${again[0]!.id}`).expect(404);
+  });
+});

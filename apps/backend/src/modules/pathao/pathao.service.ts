@@ -4,12 +4,13 @@ import { config } from '../../config.js';
 import { Prisma, type Consignment } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
 import { QueueService } from '../../infra/queue.service.js';
+import { RedisService } from '../../infra/redis.service.js';
 import { resolvePartners } from '../delivery/partners.js';
 import { verifiedAdvances } from '../orders/advances.js';
 import { OrderSmsService } from '../orders/order-sms.service.js';
 import { OrdersService, orderNumber } from '../orders/orders.service.js';
 import { cashToCollect } from '../orders/packing.service.js';
-import { missingPathaoConfig, PathaoError, trackingUrl, type PathaoAdapter } from './adapter.js';
+import { missingPathaoConfig, PathaoError, trackingUrl, type PathaoAdapter, type PathaoCustomerSuccess } from './adapter.js';
 import { PATHAO_ADAPTER, pathaoCredentials } from './pathao.providers.js';
 import { PathaoPayoutService } from './pathao-payout.service.js';
 
@@ -78,8 +79,35 @@ export class PathaoService implements OnModuleInit {
   private readonly log = new Logger('Pathao');
   constructor(
     private readonly db: PrismaService, private readonly orders: OrdersService, private readonly orderSms: OrderSmsService, private readonly payouts: PathaoPayoutService,
-    private readonly queue: QueueService, @Inject(PATHAO_ADAPTER) readonly adapter: PathaoAdapter,
+    private readonly queue: QueueService, @Inject(PATHAO_ADAPTER) readonly adapter: PathaoAdapter, private readonly redis: RedisService,
   ) {}
+
+  /**
+   * Pathao's delivery record for each phone, for the Success rate column. A phone's answer is kept 24 hours and a failed check
+   * 10 minutes, so an order list reloading does not ask Pathao again. `null` = could not check. Outside production, or without credentials, nothing is asked.
+   */
+  async customerSuccess(phones: string[]): Promise<{ available: boolean; rates: Record<string, (PathaoCustomerSuccess & { rate: number | null }) | null> }> {
+    const wanted = [...new Set(phones.map(normalizeBdPhone).filter((p) => /^01\d{9}$/.test(p)))];
+    // The merchant panel holds live data only, so a sandbox or half-configured setup asks nothing.
+    const mode = pathaoMode();
+    if (mode !== 'fake' && (mode !== 'production' || missingPathaoConfig(pathaoCredentials()).length)) return { available: false, rates: {} };
+    const rates: Record<string, (PathaoCustomerSuccess & { rate: number | null }) | null> = {};
+    const one = async (phone: string) => {
+      const key = `pathao:success:v2:${phone}`; // v2: entries from before the rating was kept
+      const hit = await this.redis.client.get(key).catch(() => null);
+      let got: PathaoCustomerSuccess | null;
+      if (hit) got = (JSON.parse(hit) as { r: PathaoCustomerSuccess | null }).r;
+      else {
+        try { got = await this.adapter.customerSuccess(phone); } catch (e) { this.log.warn(`Customer success check failed: ${(e as Error).message}`); got = null; }
+        await this.redis.client.set(key, JSON.stringify({ r: got }), 'EX', got ? 86_400 : 600).catch(() => undefined);
+      }
+      rates[phone] = got && { ...got, rating: got.rating ?? null, rate: got.total ? Math.round((got.delivered / got.total) * 100) : null };
+    };
+    // Four at a time: a full page of new phones finishes quickly without a burst at Pathao.
+    const queue = [...wanted];
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => { for (let p = queue.shift(); p; p = queue.shift()) await one(p); }));
+    return { available: true, rates };
+  }
 
   onModuleInit() {
     this.queue.process(LOCATIONS_JOB, () => this.syncLocations());

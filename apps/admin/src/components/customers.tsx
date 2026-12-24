@@ -2,6 +2,7 @@
 import { formatBDT } from '@roopelle/shared/money';
 import { CUSTOMER_TAGS, PERMISSIONS as P } from '@roopelle/shared/enums';
 import type { LocationDivisionDTO, Paginated } from '@roopelle/shared';
+import { X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/lib/client';
 import { Field, Form } from './form';
@@ -11,7 +12,7 @@ import { A, Act, Badge, date, Dialog, Filters, Head, label, Pager, State, Table,
 interface CustRow { id: string; name: string; email: string | null; phone: string | null; status: string; createdAt: string; tag: string; ordersCount: number; deliveredCount: number; returnedCount: number; rejectedCount: number; totalSpent: string; lastOrderAt: string | null; successRate: number | null; returnRate: number | null }
 interface ListedCustomer extends CustRow { registered: boolean; policeStation: string | null; district: string | null }
 interface Addr { id: string; fullName: string; phone: string; line1: string; district: string; policeStationId: string | null; isDefaultShipping: boolean; policeStation: { name: string; district: { id: string; divisionId: string } } | null }
-interface Cust extends CustRow { lastLoginAt: string | null; smsOptOut: boolean; addresses: Addr[]; orders: { id: string; number: number; status: string; grandTotal: string; placedAt: string }[] }
+interface Cust extends CustRow { extraPhones: { id: string; phoneKey: string }[]; lastLoginAt: string | null; smsOptOut: boolean; addresses: Addr[]; orders: { id: string; number: number; status: string; grandTotal: string; placedAt: string }[] }
 interface Dup { phone: string; customers: { id: string; name: string; email: string | null; status: string; ordersCount: number }[] }
 
 const percent = (n: number | null) => (n === null ? '' : `${n}%`);
@@ -59,6 +60,18 @@ function AddressForm({ tree, cur, onSubmit }: { tree: LocationDivisionDTO[]; cur
     <label className="flex min-h-11 items-center gap-3"><input type="checkbox" name="isDefaultShipping" className="check" defaultChecked={cur?.isDefaultShipping} />Default delivery address</label></Form>;
 }
 
+/** Other numbers the same person orders from: an order on any of them counts for this Customer. */
+function OtherNumbers({ id, phones, canEdit, onChange }: { id: string; phones: { id: string; phoneKey: string }[]; canEdit: boolean; onChange: () => Promise<unknown> }) {
+  const { notify } = useAdmin(); const [phone, setPhone] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const run = async (f: () => Promise<unknown>, done: string) => { setBusy(true); setError(''); try { await f(); await onChange(); notify(done); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); } };
+  if (!phones.length && !canEdit) return null;
+  return <div className="panel mb-4"><p className="mb-2 font-semibold text-ink">Other phone numbers</p>
+    {phones.length ? <ul className="mb-3 flex flex-wrap gap-2">{phones.map((p) => <li key={p.id} className="inline-flex min-h-8 items-center gap-1 rounded-full bg-tint pr-1 pl-3 text-sm tabular-nums text-ink">{p.phoneKey}{canEdit && <button type="button" className="icon-btn size-7" aria-label={`Remove ${p.phoneKey}`} title="Remove" disabled={busy} onClick={() => confirm(`Remove ${p.phoneKey} from this customer? Past orders stay with them; a new order on it makes a new customer.`) && void run(() => api(`/admin/customers/${id}/phones/${p.id}`, 'DELETE'), `${p.phoneKey} removed`)}><X size={14} aria-hidden /></button>}</li>)}</ul> : <p className="mb-3 text-sm">None. Add a number when this customer also orders from another one.</p>}
+    {canEdit && <form className="flex flex-wrap items-start gap-2" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api(`/admin/customers/${id}/phones`, 'POST', { phone }), `${phone.trim()} added`)) setPhone(''); }}>
+      <label className="sr-only" htmlFor="extra-phone">Another phone number</label><input id="extra-phone" className="field max-w-56" inputMode="tel" autoComplete="off" placeholder="01XXXXXXXXX" value={phone} onChange={(e) => setPhone(e.target.value)} aria-invalid={!!error} aria-describedby={error ? 'extra-phone-error' : undefined} />
+      <button type="submit" className="btn btn-outline" disabled={busy || !phone.trim()}>Add number</button>
+      {error && <p id="extra-phone-error" role="alert" className="w-full text-sm text-brand-dark">{error}</p>}</form>}</div>;
+}
 export function Customer({ id }: { id: string }) {
   const r = useData<Cust>(`/admin/customers/${id}`); const tree = useData<LocationDivisionDTO[]>('/locations'); const dups = useData<Dup[]>('/admin/customers/duplicates'); const c = r.data; const { can, notify } = useAdmin();
   const [edit, setEdit] = useState<'details' | 'new' | Addr | null>(null); const addr = edit && typeof edit === 'object' ? edit : null; const canEdit = can(P.CUSTOMER_EDIT);
@@ -67,6 +80,7 @@ export function Customer({ id }: { id: string }) {
   return <State {...r}>{c && <><Head title={c.name}>{canEdit && <><button type="button" className="btn" onClick={() => setEdit('details')}>Edit details</button><button type="button" className="btn btn-outline" onClick={async () => { try { await patch({ smsOptOut: !c.smsOptOut }, c.smsOptOut ? 'SMS campaigns turned on' : 'SMS campaigns turned off'); } catch (e) { notify((e as Error).message); } }}>{c.smsOptOut ? 'Allow SMS campaigns' : 'Stop SMS campaigns'}</button><button type="button" className="btn btn-outline" onClick={async () => { const next = c.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'; if (next === 'DISABLED' && !confirm(`Disable ${c.name}? They will be signed out and cannot log in.`)) return; try { await patch({ status: next }, 'Customer updated'); } catch (e) { notify((e as Error).message); } }}>{c.status === 'ACTIVE' ? 'Disable account' : 'Enable account'}</button></>}</Head>
     {dups.data && <Duplicates list={dups.data} id={id} />}
     <p className="mb-4">{c.phone ?? 'No phone'}{c.email && `, ${c.email}`}. <Badge value={c.status} />{c.smsOptOut && <> <span className="inline-flex min-h-7 items-center rounded-full bg-soft px-3 text-sm font-semibold text-brand-dark">No SMS campaigns</span></>}</p>
+    <OtherNumbers id={id} phones={c.extraPhones} canEdit={canEdit} onChange={r.reload} />
     <dl className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{stats.map(([k, v]) => <div key={k} className="panel"><dt className="text-sm">{k}</dt><dd className="text-lg font-semibold text-ink">{v}</dd></div>)}</dl>
     <h2 className="sec-h">Orders</h2><Table heads={['Order', 'Placed', 'Status', 'Total']} empty="No orders yet.">{c.orders.map((o) => <tr key={o.id}><td><A href={`/orders/${o.id}`}>RP-{o.number}</A></td><td>{date(o.placedAt)}</td><td><Badge value={o.status} /></td><td>{formatBDT(o.grandTotal)}</td></tr>)}</Table>
     <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="sec-h mb-0">Addresses</h2>{canEdit && <button type="button" className="btn btn-outline" onClick={() => setEdit('new')}>Add address</button>}</div>

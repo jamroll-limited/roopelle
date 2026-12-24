@@ -12,7 +12,14 @@ import { A, Head, label, useData } from './ui';
 interface Hit { id: string; sku: string | null; label: string; price: string; onHand: number; trackInventory: boolean; allowBackorder: boolean }
 interface Line extends Hit { quantity: string }
 interface Division { id: string; name: string; districts: { id: string; name: string; stations: { id: string; name: string }[] }[] }
-interface Known { phone: string; customer: null | { id: string; name: string; tag: string; ordersCount: number; deliveredCount: number; returnedCount: number; rejectedCount: number; addresses: { id: string; label: string | null; line1: string; district: string; policeStationId: string | null; policeStation: { name: string } | null }[] } }
+interface Known { phone: string; linked?: boolean; customer: null | { id: string; name: string; phone: string | null; tag: string; extraPhones?: { id: string; phoneKey: string }[]; ordersCount: number; deliveredCount: number; returnedCount: number; rejectedCount: number; addresses: { id: string; label: string | null; line1: string; district: string; policeStationId: string | null; policeStation: { name: string } | null }[] } }
+/** A registered Customer from the search: name, main number and the other numbers linked to them. */
+interface Found { id: string; name: string; phone: string | null; tag: string; ordersCount: number; deliveredCount: number; returnedCount: number; extraPhones: { id: string; phoneKey: string }[] }
+function CustomerList({ items, onPick, label: heading }: { items: Found[]; onPick: (c: Found) => void; label: string }) {
+  return <div><p className="label">{heading}</p><ul className="grid gap-1.5 rounded-2xl border border-line p-1.5">{items.map((c) => <li key={c.id}><button type="button" className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left hover:bg-tint focus-visible:bg-tint" onClick={() => onPick(c)}>
+    <span className="min-w-0"><span className="block truncate font-semibold text-ink">{c.name}</span><span className="block truncate text-sm tabular-nums">{[c.phone, ...c.extraPhones.map((x) => x.phoneKey)].filter(Boolean).join(' · ')}</span></span>
+    <span className="shrink-0 text-right text-xs"><span className="block font-semibold">{label(c.tag)}</span>{c.ordersCount} orders · {c.deliveredCount} delivered</span></button></li>)}</ul></div>;
+}
 interface Short { needed: number; available: number; message: string }
 interface Saved { id: string; orderNumber: string }
 
@@ -47,8 +54,17 @@ export function ManualOrderForm() {
   const known = useData<Known>(allowed && valid ? `/admin/orders/customer-lookup?phone=${encodeURIComponent(key)}` : null);
   const tree = useData<Division[]>(allowed ? '/locations' : null);
   const districts = (tree.data ?? []).flatMap((d) => d.districts.map((x) => ({ ...x, division: d.name })));
-  const customer = valid ? known.data?.customer : null;
-  useEffect(() => { const c = known.data?.customer; if (c) setName((n) => n || c.name); }, [known.data]);
+  // A number nobody has: a new Customer, or one more number of a Customer staff pick (it is saved as theirs with the order).
+  const [mode, setMode] = useState<'new' | 'existing'>('new'); const [pick, setPick] = useState(''); const [chosen, setChosen] = useState<Found | null>(null); const [ask, setAsk] = useState('');
+  useEffect(() => { setMode('new'); setChosen(null); setPick(''); }, [key]);
+  const digits = key.replace(/\D/g, '').replace(/^88(?=01)/, '');
+  const term = valid ? (mode === 'existing' && !chosen ? pick.trim() : '') : digits.length >= 3 ? digits : '';
+  useEffect(() => { const t = setTimeout(() => setAsk(term), 250); return () => clearTimeout(t); }, [term]);
+  const found = useData<Found[]>(allowed && ask.length >= 2 ? `/admin/orders/customer-search?q=${encodeURIComponent(ask)}` : null);
+  const unknown = valid && !!known.data && !known.data.customer;
+  const chosenFull = useData<Known>(allowed && unknown && mode === 'existing' && chosen?.phone ? `/admin/orders/customer-lookup?phone=${encodeURIComponent(chosen.phone)}` : null);
+  const customer = valid ? (known.data?.customer ?? (unknown && mode === 'existing' && chosen ? chosenFull.data?.customer : null)) : null;
+  useEffect(() => { if (customer) setName((n) => n || customer.name); }, [customer]);
 
   const sub = lines.reduce((n, l) => n + money(l.price) * (Number(l.quantity) || 0), 0); const off = Math.min(money(discount), sub); const after = sub - off;
   const rate = useData<{ deliveryCharge: string | null; zoneName: string | null }>(allowed && stationId ? `/admin/orders/delivery-charge?policeStationId=${stationId}&subtotal=${fromMinor(after)}` : null);
@@ -59,9 +75,10 @@ export function ManualOrderForm() {
   const pickAddress = (a: NonNullable<typeof customer>['addresses'][number]) => { const d = districts.find((x) => x.stations.some((s) => s.id === a.policeStationId)); if (!d || !a.policeStationId) return; setDistrictId(d.id); setStationId(a.policeStationId); setLine1(a.line1); setEdited(false); }
   const save = async () => {
     if (!lines.length) throw new RequestError(400, 'Add at least one product');
+    if (unknown && mode === 'existing' && !chosen) throw new RequestError(400, 'Choose the customer this number belongs to, or choose New customer');
     const confirm = confirming.current;
     try {
-      const o = await api<{ id: string; orderNumber: string }>('/admin/orders/manual', 'POST', { phone: key, name: name.trim(), policeStationId: stationId, line1: line1.trim(), items: lines.map((l) => ({ variantId: l.id, quantity: Number(l.quantity) })), discount: discount.trim() || '0', ...(charge.trim() ? { deliveryCharge: charge.trim() } : {}), source, confirm });
+      const o = await api<{ id: string; orderNumber: string }>('/admin/orders/manual', 'POST', { phone: key, name: name.trim(), policeStationId: stationId, line1: line1.trim(), items: lines.map((l) => ({ variantId: l.id, quantity: Number(l.quantity) })), discount: discount.trim() || '0', ...(charge.trim() ? { deliveryCharge: charge.trim() } : {}), source, confirm, ...(unknown && mode === 'existing' && chosen ? { customerId: chosen.id } : {}) });
       notify(confirm ? `${o.orderNumber} saved and confirmed` : `${o.orderNumber} saved as Pending`); router.push(`/orders/${o.id}`);
     } catch (e) {
       const b = (e as RequestError).body as { saved?: Saved; short?: Short[] } | undefined;
@@ -81,8 +98,16 @@ export function ManualOrderForm() {
       <legend className="sr-only">New order</legend>
       <section className="panel grid gap-4 sm:grid-cols-2">
         <div><Field name="phone" label="Customer phone" inputMode="tel" autoComplete="off" placeholder="01XXXXXXXXX" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          <p className="mt-1 text-sm" role="status">{!valid ? 'Enter the phone number to find the customer.' : known.error ? known.error : !known.data ? 'Looking up…' : customer ? `Existing customer: ${customer.name} · ${customer.ordersCount} orders, ${customer.deliveredCount} delivered, ${customer.returnedCount} returned, ${customer.rejectedCount} rejected` : 'New customer. They are added when the order is saved.'}</p></div>
+          <p className="mt-1 text-sm" role="status">{!valid ? 'Enter the phone number to find the customer.' : known.error ? known.error : !known.data ? 'Looking up…' : known.data.customer ? `Existing customer: ${known.data.customer.name}${known.data.linked ? ` (other number of ${known.data.customer.phone})` : ''} · ${known.data.customer.ordersCount} orders, ${known.data.customer.deliveredCount} delivered, ${known.data.customer.returnedCount} returned, ${known.data.customer.rejectedCount} rejected` : 'This number is not registered.'}</p></div>
         <Field name="name" label="Customer name" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+        {!valid && found.data && found.data.length > 0 && <div className="sm:col-span-2"><CustomerList label="Registered customers with this number" items={found.data} onPick={(c) => c.phone && setPhone(c.phone)} /></div>}
+        {unknown && <div className="grid gap-3 sm:col-span-2">
+          <div role="radiogroup" aria-label="Who is this number for?" className="flex flex-wrap gap-2">{([['new', 'New customer'], ['existing', 'Add to existing customer']] as const).map(([v, t]) => <button key={v} type="button" role="radio" aria-checked={mode === v} className={`btn btn-sm ${mode === v ? '' : 'btn-soft'}`} onClick={() => { setMode(v); setChosen(null); setPick(''); }}>{t}</button>)}</div>
+          {mode === 'new' ? <p className="text-sm">A new customer is added with this number when the order is saved.</p>
+            : chosen ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-tint p-3"><p className="text-sm"><b className="text-ink">{chosen.name}</b> ({chosen.phone}). {digits} is saved as their other number, and this order counts for them.</p><button type="button" className="btn btn-outline btn-sm" onClick={() => setChosen(null)}>Change</button></div>
+            : <><Field name="customerSearch" label="Find the customer" autoComplete="off" placeholder="Name or their other phone number" value={pick} onChange={(e) => setPick(e.target.value)} />
+              {found.data && (found.data.length ? <CustomerList label="Choose the customer" items={found.data} onPick={setChosen} /> : ask && <p className="text-sm" role="status">No customer matches “{ask}”.</p>)}</>}
+        </div>}
         <Field name="source" label="Order came from" as="select" value={source} onChange={(e) => setSource(e.target.value)}>{ORDER_SOURCES.filter((s) => s !== 'WEBSITE').map((s) => <option key={s} value={s}>{label(s)}</option>)}</Field>
       </section>
       <section className="panel grid gap-4 sm:grid-cols-2">

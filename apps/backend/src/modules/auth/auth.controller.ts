@@ -1,6 +1,6 @@
-import { BadRequestException, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Patch, Post, Put, Req, Res } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, Res } from '@nestjs/common';
 import { addressSchema, changePasswordSchema, forgotPasswordSchema, loginSchema, registerSchema, resetPasswordSchema, updateProfileSchema, type AddressInput, type SessionUserDTO } from '@roopelle/shared';
-import { otpRequestSchema, otpResetSchema } from '@roopelle/shared';
+import { otpLoginSchema, otpRequestSchema, otpResetSchema } from '@roopelle/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
@@ -43,6 +43,12 @@ export class AuthController {
     await this.startSession(u.id, b.remember ?? false, req, res);
     return { id: u.id, email: u.email, name: u.name, isStaff: u.isStaff };
   }
+  @RateLimit(10, 900) @HttpCode(200) @Post('auth/login-otp')
+  async loginOtp(@ZBody(otpLoginSchema) b: z.infer<typeof otpLoginSchema>, @Req() req: AppRequest, @Res({ passthrough: true }) res: Response) {
+    const u = await this.auth.loginByOtp(b.phone, b.code, req.ip, req.headers['user-agent']);
+    await this.startSession(u.id, b.remember ?? false, req, res);
+    return { id: u.id, email: u.email, name: u.name, isStaff: u.isStaff };
+  }
   @HttpCode(204) @Post('auth/logout')
   async logout(@Req() req: AppRequest, @Res({ passthrough: true }) res: Response) {
     if (req.sessionId) await this.db.session.deleteMany({ where: { id: req.sessionId } });
@@ -53,6 +59,8 @@ export class AuthController {
   @HttpCode(202) @Post('auth/request-otp')
   async requestOtp(@ZBody(otpRequestSchema) b: z.infer<typeof otpRequestSchema>, @Req() req: AppRequest) {
     if (b.purpose === 'PHONE_CHANGE' && req.user?.isStaff) throw new ForbiddenException('Only Customers can request a phone change code');
+    // No SMS is spent on a number nobody can sign in with.
+    if (b.purpose === 'LOGIN' && !(await this.auth.canSignInByPhone(b.phone))) throw new NotFoundException('No account uses this number. Check it, or register now.');
     await this.otp.request(b.phone, b.purpose, req.ip ?? 'unknown', req.user?.id);
     return { message: 'An SMS code has been sent. It expires in 5 minutes.' };
   }

@@ -39,6 +39,7 @@ const productRequestStatus = requestStatus.extend({ note: z.string().trim().min(
 const reviewStatus = z.object({ status: z.enum(['APPROVED', 'REJECTED']) });
 const orderSchema = z.object({ ids: z.array(z.string()).min(1).max(100) });
 const lookupQuery = z.object({ phone: z.string().trim().min(1).max(30) });
+const customerSearchQuery = z.object({ q: z.string().trim().max(120).default('') });
 const variantQuery = z.object({ q: z.string().trim().max(100).optional() });
 const customerOptionsQuery = z.object({ q: z.string().trim().max(120).optional(), id: z.string().max(64).optional() });
 const chargeQuery = z.object({ policeStationId: z.string().min(1).max(64), subtotal: moneySchema.default('0') });
@@ -65,6 +66,7 @@ export class AdminStoreController {
     });
   }
   /* Manual orders: declared before `orders/:id`, so these words are never read as an id. All need Create orders. */
+  @RequirePermission(P.ORDER_CREATE) @Get('orders/customer-search') customerSearch(@ZQuery(customerSearchQuery) q: z.infer<typeof customerSearchQuery>) { return this.customers.search(q.q); }
   @RequirePermission(P.ORDER_CREATE) @Get('orders/customer-lookup') customerLookup(@ZQuery(lookupQuery) q: z.infer<typeof lookupQuery>) { return this.customers.lookup(q.phone); }
   @RequirePermission(P.ORDER_CREATE) @Get('orders/variants') variants(@ZQuery(variantQuery) q: z.infer<typeof variantQuery>) { return this.orders.variants(q.q); }
   @RequirePermission(P.ORDER_CREATE) @Get('orders/delivery-charge') deliveryCharge(@ZQuery(chargeQuery) q: z.infer<typeof chargeQuery>) { return this.orders.deliveryCharge(q.policeStationId, q.subtotal); }

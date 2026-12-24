@@ -55,6 +55,7 @@ model User {
   tokens                VerificationToken[]
   profile               CustomerProfile?
   addresses             Address[]
+  extraPhones           CustomerPhone[]
   cart                  Cart?
   wishlist              Wishlist?
   orders                Order[]

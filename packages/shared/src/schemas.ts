@@ -30,8 +30,10 @@ export const passwordSchema = z
 export const idSchema = z.string().min(1).max(64);
 
 /* ---------- auth ---------- */
-export const otpRequestSchema = z.object({ phone: phoneSchema, purpose: z.enum(['REGISTRATION', 'PASSWORD_RESET', 'PHONE_CHANGE']) });
+export const otpRequestSchema = z.object({ phone: phoneSchema, purpose: z.enum(['REGISTRATION', 'PASSWORD_RESET', 'PHONE_CHANGE', 'LOGIN']) });
 export const otpCodeSchema = z.string().regex(/^\d{6}$/, 'Enter the six-digit SMS code');
+/** Sign-in with a code sent to the Customer's mobile number instead of a password. */
+export const otpLoginSchema = z.object({ phone: phoneSchema, code: otpCodeSchema, remember: z.boolean().optional() });
 export const otpResetSchema = z.object({ phone: phoneSchema, code: otpCodeSchema, password: passwordSchema });
 export const registerSchema = z.object({
   name: trimmed(120).min(2),
@@ -490,6 +492,8 @@ export const manualOrderSchema = z.object({
   items: z.array(z.object({ variantId: idSchema, quantity: z.number().int().min(1).max(1000) })).min(1, 'Add at least one item').max(100),
   discount: moneySchema.default('0'), deliveryCharge: moneySchema.optional(),
   source: z.enum(ORDER_SOURCES).exclude(['WEBSITE']), confirm: z.boolean().default(false),
+  /** An existing Customer staff picked for a number nobody has yet: the number becomes one of theirs. */
+  customerId: idSchema.optional(),
 });
 export type ManualOrderInput = z.infer<typeof manualOrderSchema>;
 export const shipmentInputSchema = z.object({ carrier: trimmed(80).min(1), trackingNumber: trimmed(120).optional(), trackingUrl: z.url({ protocol: /^https?$/, error: 'Enter a link that starts with https://' }).max(500).optional(), notifyCustomer: z.boolean().default(true) });

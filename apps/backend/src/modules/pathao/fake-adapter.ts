@@ -1,5 +1,5 @@
 import { PathaoError, PathaoTimeoutError } from './adapter.js';
-import type { PathaoAdapter, PathaoAreaRow, PathaoCityRow, PathaoOrderInfo, PathaoOrderInput, PathaoOrderResult, PathaoZoneRow } from './adapter.js';
+import type { PathaoAdapter, PathaoAreaRow, PathaoCustomerSuccess, PathaoCityRow, PathaoOrderInfo, PathaoOrderInput, PathaoOrderResult, PathaoZoneRow } from './adapter.js';
 
 export interface FakeBooking { input: PathaoOrderInput; info: PathaoOrderInfo }
 /** What the next `createOrder` does instead of succeeding. `created: true` is a timeout after Pathao already made the order. */
@@ -52,6 +52,15 @@ export class FakePathaoAdapter implements PathaoAdapter {
     this.calls.push(`orderInfo:${consignmentId}`);
     const b = this.bookings.get(consignmentId);
     return b ? Promise.resolve(b.info) : Promise.reject(new PathaoError('Pathao does not know this consignment'));
+  }
+
+  /** Pathao's record per phone; an unknown phone has no parcels. Tests set entries, or a failure with `failSuccess`. */
+  readonly success = new Map<string, PathaoCustomerSuccess>();
+  failSuccess: string | null = null;
+  customerSuccess(phone: string): Promise<PathaoCustomerSuccess> {
+    this.calls.push(`customerSuccess:${phone}`);
+    if (this.failSuccess) return Promise.reject(new PathaoError(this.failSuccess));
+    return Promise.resolve(this.success.get(phone) ?? { total: 0, delivered: 0, rating: null });
   }
 
   /** Moves a booking on at "Pathao"; the next `orderInfo` shows it. */
