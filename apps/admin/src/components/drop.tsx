@@ -15,29 +15,39 @@ interface Totals { contacts: number; contacted: number; contactedPct: number; ca
 interface CallerRow { callerId: string; callerName: string; assigned: number; contacted: number; contactedPct: number; calls: number; newOrders: number; amountRecovered: string }
 interface Batch { id: string; days: number; status: 'OPEN' | 'CLOSED'; filter: { tag?: string; area?: string }; createdAt: string; closedAt: string | null; createdByName: string | null; closedByName: string | null; totals: Totals }
 interface BatchDetail extends Batch { perCaller: CallerRow[]; skipped?: number }
-interface Call { id: string; callerId: string; callerName: string; outcome: string; note: string; screenshot: string | null; calledAt: string }
+export interface Call { id: string; callerId: string; callerName: string; outcome: string; note: string; screenshot: string | null; calledAt: string }
 interface Recovered { orderId: string; orderNumber: number; amount: string; placedAt: string; callerId: string; callerName: string }
 interface Contact { id: string; batchId: string; customerId: string; callerId: string; callerName: string; open: boolean; customerName: string; phone: string | null; tag: string; ordersCount: number; totalSpent: string; lastOrderAt: string | null; calls: Call[]; recovered: Recovered | null }
 interface Mine extends Paginated<Contact> { outcomes: string[]; summary: Totals }
-interface Caller { id: string; name: string }
+export interface Caller { id: string; name: string }
 
 const filterText = (f: Batch['filter']) => [f.area, f.tag && `${label(f.tag)} tag`].filter(Boolean).join(', ') || 'All areas and tags';
 const pct = (n: number) => `${n}%`;
 const imageUrl = (file: string) => `/api/v1/admin/drop/image/${file}`;
-const Denied = ({ title, what }: { title: string; what: string }) => <><Head title={title} /><p className="panel">You do not have permission to {what}.</p></>;
+export const Denied = ({ title, what }: { title: string; what: string }) => <><Head title={title} /><p className="panel">You do not have permission to {what}.</p></>;
 
 function Stats({ t }: { t: Totals }) {
   const tiles: [string, string, string?][] = [['Customers', String(t.contacts)], ['Contacted', pct(t.contactedPct), `${t.contacted} of ${t.contacts}`], ['Calls made', String(t.calls)], ['New orders', String(t.newOrders), 'Within 15 days of a call'], ['Amount recovered', formatBDT(t.amountRecovered)]];
   return <dl className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">{tiles.map(([l, v, note]) => <div key={l} className="panel"><dt className="text-sm">{l}</dt><dd className="text-2xl font-semibold text-ink">{v}</dd>{note && <p className="text-sm">{note}</p>}</div>)}</dl>;
 }
 
-function Calls({ calls, who }: { calls: Call[]; who: string }) {
+export function Calls({ calls, who }: { calls: Call[]; who: string }) {
   if (!calls.length) return <span>Not called yet</span>;
   return <ul className="grid gap-2">{calls.map((k) => <li key={k.id} className="flex gap-3">
     <div className="min-w-0"><b className="text-ink">{k.outcome}</b><span className="block text-sm">{k.callerId === who ? 'You' : k.callerName}, {date(k.calledAt)}</span><span className="block whitespace-pre-wrap break-words">{k.note}</span></div>
     {k.screenshot && <a href={imageUrl(k.screenshot)} target="_blank" rel="noopener noreferrer" className="shrink-0"><Image unoptimized src={imageUrl(k.screenshot)} alt={`Screenshot from the call with ${k.callerName}`} width={56} height={56} className="size-14 rounded-lg object-cover" /></a>}
   </li>)}</ul>;
 }
+
+/** The fields of a call record, shared by Drop contacts and incomplete orders. Send them with `callForm`. */
+export function CallFields({ outcomes }: { outcomes: string[] }) {
+  return <>
+    <Field name="outcome" label="Outcome" as="select" defaultValue="" hint={outcomes.length ? undefined : 'No outcomes are set. Ask a Manager to add them in Store settings.'}><option value="" disabled>Choose an outcome</option>{outcomes.map((o) => <option key={o} value={o}>{o}</option>)}</Field>
+    <Field name="note" label="Note" as="textarea" maxLength={1000} hint="What was said. Your name and the time are saved with it." />
+    <Field name="image" label="Screenshot" type="file" accept="image/jpeg,image/png,image/webp,image/avif" optional hint="JPEG, PNG, WebP or AVIF." />
+  </>;
+}
+export const callForm = (f: HTMLFormElement) => { const fd = new FormData(f); const shot = fd.get('image'); if (shot instanceof File && !shot.size) fd.delete('image'); return fd; };
 
 function RecoveredCell({ r }: { r: Recovered | null }) {
   return r ? <span><b className="text-ok">{formatBDT(r.amount)}</b><span className="block text-sm"><A href={`/orders/${r.orderId}`}>Order #{r.orderNumber}</A>, {day(r.placedAt)}</span><span className="block text-sm">For {r.callerName}</span></span> : <span>—</span>;
@@ -131,11 +141,8 @@ export function MyCalls() {
       </li>)}</ul>}
       <Pager {...r.data} /></>}</State>
     <Dialog open={!!calling} onClose={() => setCalling(null)} title={calling ? `Call with ${calling.customerName}` : 'Call'}>{calling && r.data && <Form key={calling.id} submit="Save call" onSubmit={async (_v, f) => {
-      const fd = new FormData(f); const shot = fd.get('image'); if (shot instanceof File && !shot.size) fd.delete('image');
-      await api(`/admin/drop/contacts/${calling.id}/call`, 'POST', fd); setCalling(null); notify('Call saved'); await r.reload();
+      await api(`/admin/drop/contacts/${calling.id}/call`, 'POST', callForm(f)); setCalling(null); notify('Call saved'); await r.reload();
     }}>
-      <Field name="outcome" label="Outcome" as="select" defaultValue="" hint={r.data.outcomes.length ? undefined : 'No outcomes are set. Ask a Manager to add them in Store settings.'}><option value="" disabled>Choose an outcome</option>{r.data.outcomes.map((o) => <option key={o} value={o}>{o}</option>)}</Field>
-      <Field name="note" label="Note" as="textarea" maxLength={1000} hint="What was said. Your name and the time are saved with it." />
-      <Field name="image" label="Screenshot" type="file" accept="image/jpeg,image/png,image/webp,image/avif" optional hint="JPEG, PNG, WebP or AVIF." />
+      <CallFields outcomes={r.data.outcomes} />
     </Form>}</Dialog></>;
 }

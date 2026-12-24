@@ -9,7 +9,7 @@ import { RequirePermission, type AppRequest } from '../../common/auth.js';
 import { ZBody, ZQuery } from '../../common/zod.js';
 import { PrismaService } from '../../infra/prisma.service.js';
 import { StorageService } from '../../infra/storage.service.js';
-import { FIELDS } from './parse.js';
+import { FIELDS, templateCsv } from './parse.js';
 import { ImportsService } from './imports.service.js';
 import { MigrationImagesService } from './migration-images.service.js';
 
@@ -22,6 +22,7 @@ export class ImportsController {
   constructor(private readonly imports: ImportsService, private readonly images: MigrationImagesService, private readonly db: PrismaService, private readonly audit: AuditService, private readonly storage: StorageService) {}
   @RequirePermission(P.IMPORT_RUN) @Get('imports') list() { return this.db.importJob.findMany({ orderBy: { createdAt: 'desc' }, take: 50, omit: { preview: true, storageKey: true } }); }
   @RequirePermission(P.IMPORT_RUN) @Get('imports/fields') fields() { return FIELDS; }
+  @RequirePermission(P.IMPORT_RUN) @Get('imports/template.csv') template(@Res() res: Response) { sendCsv(res, 'roopelle-product-upload-template.csv', templateCsv()); }
   @RequirePermission(P.IMPORT_RUN) @Get('imports/:id') get(@Param('id') id: string) { return this.imports.detail(id); }
   @RequirePermission(P.IMPORT_RUN) @Get('imports/:id/products') preview(@Param('id') id: string, @ZQuery(previewQuery) q: z.infer<typeof previewQuery>) { return this.imports.previewProducts(id, q); }
   @RequirePermission(P.IMPORT_RUN) @Get('imports/:id/errors.csv') async errorsCsv(@Param('id') id: string, @Res() res: Response) { sendCsv(res, `migration-${id}-errors.csv`, await this.imports.errorsCsv(id)); }

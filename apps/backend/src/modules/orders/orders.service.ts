@@ -15,8 +15,9 @@ import { currentPrice } from '../catalog/pricing.js';
 import { StockService } from '../stock/stock.service.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { OrderSmsService } from './order-sms.service.js';
-import { verifiedAdvances } from './advances.js';
+import { verifiedAdvances, verifiedTotal } from './advances.js';
 import { OUTCOME_STATUSES, settleOutcome, type OutcomeStatus, type Settled } from './outcome.js';
+import { closeLeadsForOrder, reopenLeadForOrder } from '../drop/leads.js';
 import { postOutcome } from '../delivery/partner-ledger.js';
 import { assertAssignable, assignablePartner, partnerForStation } from '../delivery/partners.js';
 import { paymentMethods, sslcommerz } from './payments.js';
@@ -41,6 +42,12 @@ export function orderDto(o: OrderRow) {
   const { accessTokenHash: _a, ip: _i, userAgent: _u, stockReleased: _s, advances: _adv, packingPartnerId: _partner, createdById: _creator, targetCreditId: _credit, items, ...rest } = o;
   return { ...rest, items: items.map(({ unitCost: _cost, batchId: _batch, ...item }) => item), orderNumber: orderNumber(o.number) };
 }
+
+const variantHitInclude = { inventory: true, product: { select: { name: true } } } satisfies Prisma.ProductVariantInclude;
+/** A variant as staff see it while taking an order: current price and live stock. */
+const variantHit = (v: Prisma.ProductVariantGetPayload<{ include: typeof variantHitInclude }>) => { const p = currentPrice(v); return { id: v.id, sku: v.sku, label: v.name ? `${v.product.name} – ${v.name}` : v.product.name, price: fromMinor(p.price), regularPrice: fromMinor(p.regular), onHand: v.inventory?.quantity ?? 0, trackInventory: v.inventory?.trackInventory ?? false, allowBackorder: v.inventory?.allowBackorder ?? false }; };
+/** Runs inside the transaction that stores a manual order; throwing undoes the order. */
+export type ManualOrderHook = (tx: Tx, order: { id: string; orderNumber: string; grandTotal: string }) => Promise<void>;
 
 @Injectable()
 export class OrdersService implements OnModuleInit {
@@ -105,6 +112,7 @@ export class OrdersService implements OnModuleInit {
         await tx.coupon.update({ where: { id: q.coupon.couponId }, data: { usedCount: { increment: 1 } } });
         await tx.couponUsage.create({ data: { couponId: q.coupon.couponId, orderId: created.id, userId, email: input.email, phone, discount: fromMinor(q.couponMinor) } });
       }
+      await closeLeadsForOrder(tx, { orderId: created.id, cartId: cart.id, phone });
       await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
       await tx.cart.update({ where: { id: cart.id }, data: { couponCode: null, policeStationId: null, packagingOptionId: null } });
       if (input.saveAddress && req.user) await tx.address.create({ data: { ...addr(input.shippingAddress, 'SHIPPING', station.id), type: undefined, userId: req.user.id } as Prisma.AddressUncheckedCreateInput });
@@ -131,9 +139,13 @@ export class OrdersService implements OnModuleInit {
     const rows = await this.db.productVariant.findMany({
       where: { isActive: true, product: { status: 'ACTIVE', deletedAt: null }, ...(q ? { OR: [{ sku: { contains: q, mode: 'insensitive' } }, { name: { contains: q, mode: 'insensitive' } }, { product: { name: { contains: q, mode: 'insensitive' } } }] } : {}) },
       orderBy: [{ product: { name: 'asc' } }, { sku: 'asc' }], take: 20,
-      include: { inventory: true, product: { select: { name: true } } },
+      include: variantHitInclude,
     });
-    return rows.map((v) => { const p = currentPrice(v); return { id: v.id, sku: v.sku, label: v.name ? `${v.product.name} – ${v.name}` : v.product.name, price: fromMinor(p.price), regularPrice: fromMinor(p.regular), onHand: v.inventory?.quantity ?? 0, trackInventory: v.inventory?.trackInventory ?? false, allowBackorder: v.inventory?.allowBackorder ?? false }; });
+    return rows.map(variantHit);
+  }
+  /** The same view for known variants; one that is no longer for sale is left out. */
+  async variantsById(ids: string[]) {
+    return (await this.db.productVariant.findMany({ where: { id: { in: ids }, isActive: true, product: { status: 'ACTIVE', deletedAt: null } }, include: variantHitInclude })).map(variantHit);
   }
 
   /** The delivery charge checkout would give this Police station for an items total (after discount): the same `delivery()` rule. Null when no Zone covers it. */
@@ -148,9 +160,9 @@ export class OrdersService implements OnModuleInit {
    * An order taken by phone or Facebook, entered by staff. Stored like a checkout order (Pending, cash on delivery, nothing taken from stock,
    * counted for the Customer and the products), with its source and the creating Employee, who gets the Target credit. The Customer is the one
    * with this phone, created from the name when there is none; the address is remembered for next time. The delivery charge is the Police
-   * station's unless staff set one.
+   * station's unless staff set one. `within` runs in the same transaction, for a caller that must record the new order or refuse it.
    */
-  async createManual(actorId: string, b: ManualOrderInput) {
+  async createManual(actorId: string, b: ManualOrderInput, within?: ManualOrderHook) {
     const created = await this.db.$transaction(async (tx) => {
       const station = await tx.policeStation.findFirst({ where: { id: b.policeStationId, isActive: true }, select: { id: true, district: { select: { name: true } } } });
       if (!station) throw fieldError('policeStationId', 'This Police station is not available. Please choose another.');
@@ -174,10 +186,10 @@ export class OrdersService implements OnModuleInit {
       const userId = b.customerId ? await this.customers.forChosenCustomer(tx, b.customerId, b.phone) : await this.customers.forGuestOrder(tx, b.phone, b.name);
       if (!userId) throw new ConflictException('Several customers share this phone number. Resolve the duplicates under Customers first.');
       const phone = normalizeBdPhone(b.phone);
-      const address = (type: 'SHIPPING' | 'BILLING') => ({ type, fullName: b.name, phone, line1: b.line1, district, policeStationId: station.id });
+      const address = (type: 'SHIPPING' | 'BILLING') => ({ type, fullName: b.name, phone, line1: b.line1, area: b.area, district, policeStationId: station.id });
       const order = await tx.order.create({
         data: {
-          userId, phone, status: 'PENDING', paymentStatus: 'UNPAID', paymentMethod: 'cod', source: b.source, createdById: actorId,
+          userId, phone, email: b.email, customerNote: b.customerNote, status: 'PENDING', paymentStatus: 'UNPAID', paymentMethod: 'cod', source: b.source, createdById: actorId,
           subtotal: fromMinor(subtotal), discountTotal: fromMinor(discount), shippingTotal: fromMinor(shipping), grandTotal: fromMinor(total), shippingMethodName: charge?.zoneName,
           items: { create: lines.map(({ v, quantity, unit, regular, line }) => ({ productId: v.productId, variantId: v.id, sku: v.sku, productName: v.product.name, variantName: v.name, attributes: Object.fromEntries(v.attributes.map((a) => [a.attribute.name, a.value.value])), imageUrl: (v.image ?? v.product.images[0])?.url, unitPrice: fromMinor(unit), regularPrice: fromMinor(regular), quantity, lineTotal: fromMinor(line) })) },
           addresses: { create: [address('SHIPPING'), address('BILLING')] },
@@ -186,12 +198,30 @@ export class OrdersService implements OnModuleInit {
         },
         select: { id: true, number: true, grandTotal: true },
       });
-      await this.customers.rememberAddress(tx, userId, { fullName: b.name, phone, line1: b.line1, district, policeStationId: station.id });
+      await this.customers.rememberAddress(tx, userId, { fullName: b.name, phone, line1: b.line1, area: b.area, district, policeStationId: station.id });
       await this.countPlaced(tx, userId, lines.map((l) => ({ productId: l.v.productId, quantity: l.quantity })));
-      return { id: order.id, orderNumber: orderNumber(order.number), grandTotal: order.grandTotal.toFixed(2) };
+      const made = { id: order.id, orderNumber: orderNumber(order.number), grandTotal: order.grandTotal.toFixed(2) };
+      await within?.(tx, made);
+      return made;
     }, { timeout: 30_000 });
     await this.orderSms.send(created.id, 'placed');
     return created;
+  }
+
+  /** Saves a manual order as Pending. With `confirm`, Confirm runs right after; short stock leaves the saved order Pending and lists the short lines. */
+  async enterManual(actorId: string, b: ManualOrderInput, log: (action: string, orderId: string, after: object) => Promise<unknown>, within?: ManualOrderHook) {
+    const o = await this.createManual(actorId, b, within);
+    await log('order.create', o.id, { source: b.source, orderNumber: o.orderNumber, grandTotal: o.grandTotal });
+    if (!b.confirm) return { ...o, status: 'PENDING' };
+    try {
+      const c = await this.confirm(o.id, actorId);
+      await log('order.confirm', o.id, { status: c.status, invoiceNumber: c.invoiceNumber, deliveryDate: c.deliveryDate, grandTotal: c.grandTotal, edited: false });
+      return { ...o, status: c.status, invoiceNumber: c.invoiceNumber };
+    } catch (e) {
+      if (!(e instanceof ConflictException)) throw e;
+      const body = e.getResponse() as { message: string };
+      throw new ConflictException({ ...body, message: `${o.orderNumber} is saved as Pending. ${body.message}`, saved: { id: o.id, orderNumber: o.orderNumber } });
+    }
   }
 
   private async startPayment(orderId: string) {
@@ -322,6 +352,8 @@ export class OrdersService implements OnModuleInit {
     this.assertMove(order, to);
     const release = await this.db.$transaction((tx) => this.move(tx, order, to, actorId, note, extra));
     if (release) await this.afterStockChange(order.items.map((i) => i.productId));
+    // The gateway or the payment window ended it, not the customer: callers can still win this sale. Never lets the cancellation itself fail.
+    if (to === 'CANCELLED' && actorId === null && isUnpaidOnline(order)) await reopenLeadForOrder(this.db, orderId).catch((e: Error) => this.log.warn(`Incomplete order not reopened: ${e.message}`));
     const fresh = await this.db.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude });
     if (notify) await this.sendOrderEmail(fresh, to.toLowerCase());
     return fresh;
@@ -633,7 +665,13 @@ export class OrdersService implements OnModuleInit {
     const o = await this.db.order.findUnique({ where: { number: this.parseNumber(numberStr) }, include: orderInclude });
     const allowed = o && ((req.user && o.userId === req.user.id) || (token && o.accessTokenHash === hashToken(token)));
     if (!o || !allowed) throw new NotFoundException('Order not found');
-    return orderDto(o);
+    return { ...orderDto(o), paidInAdvance: fromMinor(verifiedTotal(o.advances)), onlinePayment: o.paymentMethod !== 'cod' && o.paymentStatus === 'PAID' ? await this.gatewayDetails(o.id) : null };
+  }
+  /** What the gateway reported for a paid order, for the customer's receipt: its transaction ID and the card or wallet type. No card number is stored. */
+  private async gatewayDetails(orderId: string) {
+    const tx = await this.db.paymentTransaction.findFirst({ where: { payment: { orderId }, type: 'VALIDATE', status: 'VALID' }, orderBy: { createdAt: 'desc' }, select: { payload: true } });
+    const p = (tx?.payload ?? {}) as Record<string, unknown>; const text = (v: unknown) => (typeof v === 'string' && v ? v : null);
+    return { transactionId: text(p.bank_tran_id), cardType: text(p.card_type) };
   }
   /** Tracking reveals status only: no address, items or totals. */
   async track(numberStr: string, email?: string, phone?: string) {

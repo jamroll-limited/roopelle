@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { discountPercent, formatBDT, fromMinor, percentOf, toMinor } from './money';
 import { canTransition, isUnpaidOnline } from './enums';
 import { BD_DISTRICTS } from './bd';
-import { BD_AREAS } from './bd-areas';
+import { areaOptions, BD_AREAS } from './bd-areas';
 import { slugify } from './slug';
 import { checkoutSchema, productInputSchema, productListQuerySchema, variantInputSchema } from './schemas';
 
@@ -79,6 +80,14 @@ describe('schemas', () => {
   it('lists areas for all 64 districts, without repeats', () => {
     expect(Object.keys(BD_AREAS).sort()).toEqual([...BD_DISTRICTS].sort());
     for (const [d, list] of Object.entries(BD_AREAS)) { expect(list.length, d).toBeGreaterThan(0); expect(new Set(list).size, d).toBe(list.length); }
+  });
+  it('gives every checkout area a seeded Police station', () => {
+    const file = JSON.parse(readFileSync(new URL('../../../apps/backend/prisma/data/bd-locations.json', import.meta.url), 'utf8')) as { divisions: { districts: { name: string; police_stations: { id: string; name: string }[] }[] }[] };
+    for (const d of file.divisions.flatMap((x) => x.districts)) expect(areaOptions(d.name, d.police_stations).map((a) => a.name).sort(), d.name).toEqual([...BD_AREAS[d.name]!].sort());
+  });
+  it('offers areas only while their Police station is active, and stations an Admin added', () => {
+    const offered = areaOptions('Dhaka', [{ id: 'm', name: 'Mirpur Model' }, { id: 'v', name: 'Vatara' }, { id: 'n', name: 'New Town' }]);
+    expect(offered).toEqual([{ name: 'Mirpur', policeStationId: 'm' }, { name: 'New Town', policeStationId: 'n' }]);
   });
   it('parses query booleans without treating "false" as true', () => {
     expect(productListQuerySchema.parse({ onSale: 'false', inStock: '1' })).toMatchObject({ onSale: false, inStock: true });

@@ -234,4 +234,55 @@ describe('Wallets, terms and history', () => {
     expect((await admin.get('/admin/reports/payable/invoices.csv').expect(200)).text).toContain(s.name);
     await admin.put(`/admin/suppliers/${s.id}`).send({ name: s.name, creditDays: 400 }).expect(400);
   });
+
+  describe('with payments made on a Purchase', () => {
+    type Row = { balance: string; oldestDays: number | null; overdue: string; open: { purchaseId: string | null; label: string; ageDays: number; total: string; remaining: string; dueInDays: number | null }[] };
+    /** The payable row, after checking that its open debts add up to the balance. */
+    const checked = async (id: string): Promise<Row> => {
+      const r = await rowOf(id) as Row; const cents = (v: string) => Math.round(Number(v) * 100);
+      expect(r.open.reduce((n, o) => n + cents(o.remaining), 0)).toBe(cents(r.balance)); return r;
+    };
+    const buyer = async (o: Record<string, unknown> = {}) => {
+      const s = await supplier({ creditDays: 15, ...o }); const p = (await admin.post('/admin/products').send(productBody({}, { stockQuantity: 0 })).expect(201)).body;
+      const buy = async (days: number, unitCost: string, paidNow?: string) => (await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: at(-days), lines: [{ variantId: p.variants[0].id, quantity: 1, unitCost, batchCode: uniq('B') }], ...(paidNow ? { paidNow, paymentMethod: 'CASH' } : {}) }).expect(201)).body as { id: string };
+      return { s, buy };
+    };
+    const left = (r: Row) => r.open.map((o) => [o.purchaseId, o.remaining]);
+
+    it('lists the earlier unpaid Purchase, not the later one paid in full', async () => {
+      const { s, buy } = await buyer();
+      await buy(30, '200', '200'); const unpaid = await buy(20, '2400'); await buy(5, '13500', '13500');
+      const r = await checked(s.id);
+      expect(r).toMatchObject({ balance: '2400.00', oldestDays: 20, overdue: '2400.00' });
+      expect(r.open).toMatchObject([{ purchaseId: unpaid.id, ageDays: 20, dueInDays: -5, total: '2400.00', remaining: '2400.00' }]);
+    });
+
+    it('ages the debt from the unpaid Purchase when the older one is paid', async () => {
+      const { s, buy } = await buyer();
+      await buy(40, '500', '500'); const part = await buy(5, '300', '100');
+      const r = await checked(s.id);
+      expect(r).toMatchObject({ balance: '200.00', oldestDays: 5, overdue: '0.00' }); expect(left(r)).toEqual([[part.id, '200.00']]);
+    });
+
+    it('reopens the Purchase whose own payment is reversed', async () => {
+      const { s, buy } = await buyer();
+      const a = await buy(20, '300'); const b = await buy(5, '700', '700');
+      expect(left(await checked(s.id))).toEqual([[a.id, '300.00']]);
+      const paid = await t.db.supplierPayment.findFirstOrThrow({ where: { purchaseId: b.id } });
+      await admin.post(`/admin/supplier-payments/${paid.id}/reverse`).send({ note: 'Bounced' }).expect(201);
+      expect(left(await checked(s.id))).toEqual([[a.id, '300.00'], [b.id, '700.00']]);
+    });
+
+    it('spends unlinked payments on the oldest remaining debt, the opening balance included', async () => {
+      const { s, buy } = await buyer({ openingBalance: '100' });
+      const a = await buy(20, '300'); await buy(10, '400', '400'); const c = await buy(5, '500', '50.50');
+      expect(left(await checked(s.id))).toEqual([[a.id, '300.00'], [c.id, '449.50'], [null, '100.00']]);
+      await pay(s.id, { amount: '350.25' }).expect(201);
+      expect(left(await checked(s.id))).toEqual([[c.id, '399.25'], [null, '100.00']]);
+      const last = (await pay(s.id, { amount: '420' }).expect(201)).body;
+      expect(left(await checked(s.id))).toEqual([[null, '79.25']]);
+      await admin.post(`/admin/supplier-payments/${last.id}/reverse`).send({ note: 'Wrong' }).expect(201);
+      expect(left(await checked(s.id))).toEqual([[c.id, '399.25'], [null, '100.00']]);
+    });
+  });
 });

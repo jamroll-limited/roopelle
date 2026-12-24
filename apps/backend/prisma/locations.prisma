@@ -57,6 +57,7 @@ model PoliceStation {
   district       District       @relation(fields: [districtId], references: [id])
   zone           Zone?          @relation(fields: [zoneId], references: [id], onDelete: SetNull)
   deliveryPartner DeliveryPartner? @relation(fields: [deliveryPartnerId], references: [id])
+  incompleteOrders IncompleteOrder[]
   addresses      Address[]
   orderAddresses OrderAddress[]
 

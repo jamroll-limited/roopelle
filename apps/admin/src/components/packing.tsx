@@ -1,13 +1,15 @@
 'use client';
-import { formatBDT, fromMinor, toMinor } from '@roopelle/shared/money';
+import { InvoiceDoc, printReady } from '@roopelle/shared/document';
+import { formatBDT } from '@roopelle/shared/money';
 import { Printer } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/client';
 import { code128 } from '@/lib/code128';
+import { docImage, docLogo, useDocStore } from './document';
 import { Logo } from './logo';
-import { A, date, day, Empty, Head, Pick, State, Table, useData, useListState } from './ui';
+import { A, day, Empty, Head, Pick, State, Table, useData, useListState } from './ui';
 
 interface Partner { id: string; name: string; kind: string }
 interface ListOrder { id: string; orderNumber: string; invoiceNumber: number | null; customerName: string; phone: string; itemCount: number; paymentMethod: string; cashToCollect: string; partner: Partner | null }
@@ -17,8 +19,9 @@ interface Packing { groups: Group[]; total: number }
 interface PrintOrder {
   id: string; orderNumber: string; invoiceNumber: number | null; placedAt: string; deliveryDate: string | null;
   customerName: string; phone: string; address: string; policeStation: string | null; partner: Partner | null; paymentMethod: string; paymentStatus: string;
-  items: { id: string; productName: string; variantName: string | null; sku: string | null; unitPrice: string; quantity: number; lineTotal: string }[];
+  items: { id: string; productName: string; variantName: string | null; sku: string | null; imageUrl: string | null; unitPrice: string; quantity: number; lineTotal: string }[];
   subtotal: string; discountTotal: string; couponCode: string | null; autoDiscountName: string | null; autoDiscountTotal: string | null; shippingTotal: string; shippingMethodName: string | null; packagingName: string | null; packagingTotal: string; grandTotal: string; cashToCollect: string;
+  confirmedAt: string | null; status: string; outcomeTotal: string | null; paidInAdvance: string; customerNote: string | null; addressLines: string[];
 }
 type Printed = { id: string; orderNumber: string; ok: true; action: 'packed' | 'reprinted'; order: PrintOrder };
 type Refused = { id: string; orderNumber: string | null; ok: false; reason: string };
@@ -75,16 +78,6 @@ function Barcode({ value }: { value: string }) {
 }
 
 const SHEET = 'panel mx-auto mb-4 print:mx-0 print:mb-0 print:break-after-page print:last:break-after-auto';
-function Invoice({ o }: { o: PrintOrder }) {
-  const coupon = fromMinor(toMinor(o.discountTotal) - toMinor(o.autoDiscountTotal ?? '0'));
-  const rows: [string, string][] = [['Subtotal', formatBDT(o.subtotal)], ...(o.autoDiscountTotal ? [[`Discount: ${o.autoDiscountName}`, `-${formatBDT(o.autoDiscountTotal)}`] as [string, string]] : []), ...(Number(coupon) ? [[`Discount${o.couponCode ? ` (${o.couponCode})` : ''}`, `-${formatBDT(coupon)}`] as [string, string]] : []), [o.shippingMethodName ?? 'Delivery', formatBDT(o.shippingTotal)], ...(Number(o.packagingTotal) ? [[o.packagingName ?? 'Packaging', formatBDT(o.packagingTotal)] as [string, string]] : [])];
-  return <article className={`${SHEET} max-w-3xl p-8 print:max-w-none print:p-0`} aria-label={`Invoice ${o.invoiceNumber}`}>
-    <div className="flex items-start justify-between gap-4 border-b border-line pb-5"><div><Logo className="h-10 w-auto text-brand" /><p className="mt-3"><b className="text-ink">Invoice no. {o.invoiceNumber}</b><br />Order {o.orderNumber}<br />{date(o.placedAt)}{o.deliveryDate && <><br />Delivery {day(o.deliveryDate)}</>}</p></div></div>
-    <div className="my-5 grid grid-cols-1 gap-6 sm:grid-cols-2"><div><p className="font-semibold text-ink">Deliver to</p><p>{o.customerName}<br />{o.phone}<br />{o.address}</p></div><div><p className="font-semibold text-ink">Payment</p><p>{o.paymentMethod === 'cod' ? 'Cash on delivery' : 'Paid online'}<br />{paid(o.cashToCollect) ? 'Paid' : <b className="text-ink">Collect {formatBDT(o.cashToCollect)}</b>}</p></div></div>
-    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={`Items of ${o.orderNumber}`}><table className="tbl"><thead><tr><th scope="col">Product</th><th scope="col">Qty</th><th scope="col">Price</th><th scope="col">Total</th></tr></thead><tbody>{o.items.map((i) => <tr key={i.id}><td>{i.productName}{i.variantName && ` (${i.variantName})`}{i.sku && <span className="block text-xs">{i.sku}</span>}</td><td>{i.quantity}</td><td>{formatBDT(i.unitPrice)}</td><td>{formatBDT(i.lineTotal)}</td></tr>)}</tbody></table></div>
-    <dl className="mt-4 ml-auto grid max-w-xs gap-1">{rows.map(([l, v]) => <div key={l} className="flex justify-between gap-4"><dt>{l}</dt><dd>{v}</dd></div>)}<div className="flex justify-between gap-4 border-t border-line pt-2 text-lg font-bold text-ink"><dt>Total</dt><dd>{formatBDT(o.grandTotal)}</dd></div></dl>
-  </article>;
-}
 function Label({ o }: { o: PrintOrder }) {
   return <article className={`${SHEET} w-[105mm] max-w-full border-2 border-ink p-4 print:p-3`} aria-label={`Label ${o.invoiceNumber}`}>
     <div className="flex items-start justify-between gap-3 border-b-2 border-ink pb-2"><Logo className="h-7 w-auto text-brand" /><p className="text-right text-sm">{o.orderNumber}<br />Delivery {o.deliveryDate ? day(o.deliveryDate) : 'date not set'}</p></div>
@@ -99,12 +92,12 @@ function Label({ o }: { o: PrintOrder }) {
 /** Nothing is packed until the button is pressed, so reloading or sharing this link never packs an order by accident. */
 export function PackingPrint() {
   const ids = [...new Set((useSearchParams().get('ids') ?? '').split(',').filter(Boolean))];
-  const [results, setResults] = useState<(Printed | Refused)[] | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [prints, setPrints] = useState(0);
+  const [results, setResults] = useState<(Printed | Refused)[] | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [prints, setPrints] = useState(0); const store = useDocStore();
   const run = async () => {
     setBusy(true); setError('');
     try { const r = await api<{ results: (Printed | Refused)[] }>('/admin/orders/print', 'POST', { ids }); setResults(r.results); if (r.results.some((x) => x.ok)) setPrints((n) => n + 1); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  useEffect(() => { if (!prints) return; const t = setTimeout(() => window.print(), 100); return () => clearTimeout(t); }, [prints]); // after the pages are drawn
+  useEffect(() => { if (!prints) return; const t = setTimeout(() => void printReady(), 100); return () => clearTimeout(t); }, [prints]); // after the pages are drawn
   const good = (results ?? []).filter((r): r is Printed => r.ok); const refused = (results ?? []).filter((r): r is Refused => !r.ok);
   const done = (a: Printed['action']) => good.filter((r) => r.action === a).length;
   return <>
@@ -114,11 +107,11 @@ export function PackingPrint() {
           <p role="status" className="text-ink">{results ? `Packed ${done('packed')}, reprinted ${done('reprinted')}${refused.length ? `, not printed ${refused.length}` : ''}.` : `${plural(ids.length, 'order')} selected.`}</p>
           {!results && <p className="mt-1 text-sm">Printing packs each Confirmed order. An order that is already Packed is logged as reprinted; any other order is skipped.</p>}
           {error && <p role="alert" className="mt-2 text-brand-dark">{error}</p>}
-          <button type="button" className="btn mt-3" disabled={busy} onClick={() => void run()}><Printer size={16} aria-hidden />{results ? 'Print again' : `Print ${plural(ids.length, 'order')}`}</button>
+          <button type="button" className="btn mt-3" disabled={busy || !store} onClick={() => void run()}><Printer size={16} aria-hidden />{results ? 'Print again' : `Print ${plural(ids.length, 'order')}`}</button>
           {refused.length > 0 && <div role="alert" className="mt-4 rounded-2xl bg-[#fff2d6] p-4 text-warn"><p className="font-semibold">Not printed</p><ul>{refused.map((r) => <li key={r.id}>{r.orderNumber ?? r.id}: {r.reason}</li>)}</ul></div>}
         </> : <p>No orders selected. Choose orders on the <A href="/packing">packing list</A>.</p>}
       </section>
     </div>
-    <div>{good.flatMap(({ order: o }) => [<Invoice key={`i-${o.id}`} o={o} />, <Label key={`l-${o.id}`} o={o} />])}</div>
+    <div>{store && good.flatMap(({ order: o }) => [<InvoiceDoc key={`i-${o.id}`} o={{ ...o, shipTo: { name: o.customerName, phone: o.phone, lines: o.addressLines } }} store={store} logo={docLogo} image={docImage} />, <Label key={`l-${o.id}`} o={o} />])}</div>
   </>;
 }

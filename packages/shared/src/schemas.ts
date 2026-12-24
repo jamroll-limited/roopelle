@@ -136,6 +136,13 @@ export const cartShippingSchema = z.object({ district: trimmed(80).optional(), p
 export const wishlistItemSchema = z.object({ productId: idSchema });
 
 /* ---------- checkout ---------- */
+/** A half-filled checkout form. Lenient on purpose: it is saved while the customer types, so a bad value is dropped, never reported. */
+const draft = (max: number) => z.string().trim().transform((v) => v.slice(0, max) || null).nullish().catch(null);
+export const incompleteCheckoutSchema = z.object({
+  phone: z.string().max(40).catch(''), fullName: draft(120), email: z.string().trim().toLowerCase().email().max(254).nullish().catch(null), line1: draft(255), area: draft(120), district: draft(120),
+  policeStationId: draft(64), customerNote: draft(1000), paymentMethod: z.enum(['cod', 'sslcommerz', 'stripe']).nullish().catch(null), packagingOptionId: draft(64),
+});
+export type IncompleteCheckoutInput = z.infer<typeof incompleteCheckoutSchema>;
 export const checkoutSchema = z
   .object({
     email: emailSchema.optional().nullable(),
@@ -554,8 +561,19 @@ export const manualOrderSchema = z.object({
   source: z.enum(ORDER_SOURCES).exclude(['WEBSITE']), confirm: z.boolean().default(false),
   /** An existing Customer staff picked for a number nobody has yet: the number becomes one of theirs. */
   customerId: idSchema.optional(),
+  email: emailSchema.optional(), area: trimmed(120).optional(), customerNote: trimmed(1000).optional(),
 });
 export type ManualOrderInput = z.infer<typeof manualOrderSchema>;
+/**
+ * Accept an incomplete order: any field left out keeps what the customer typed; the result must still be a valid manual order.
+ * The discount is the exception: left out means none.
+ */
+export const incompleteConvertSchema = z.object({
+  fullName: trimmed(120).optional(), phone: phoneSchema.optional(), email: z.union([z.literal(''), emailSchema]).nullish(), line1: trimmed(255).optional(), area: trimmed(120).optional(),
+  policeStationId: idSchema.optional(), items: manualOrderSchema.shape.items.optional(), discount: moneySchema.optional(), deliveryCharge: moneySchema.optional(),
+  customerNote: trimmed(1000).optional(), confirm: z.boolean().default(false),
+});
+export type IncompleteConvertInput = z.infer<typeof incompleteConvertSchema>;
 export const shipmentInputSchema = z.object({ carrier: trimmed(80).min(1), trackingNumber: trimmed(120).optional(), trackingUrl: z.url({ protocol: /^https?$/, error: 'Enter a link that starts with https://' }).max(500).optional(), notifyCustomer: z.boolean().default(true) });
 export const courierInputSchema = z.object({ carrier: trimmed(80), trackingNumber: trimmed(120).optional(), trackingUrl: z.union([z.literal(''), z.url({ protocol: /^https?$/, error: 'Enter a link that starts with https://' }).max(500)]).optional(), notifyCustomer: z.boolean().default(false) });
 export const packagingInputSchema = z.object({ name: trimmed(80).min(1), imageUrl: z.string().max(500).optional().nullable(), price: moneySchema.default('0'), freeOverAmount: moneySchema.optional().nullable(), features: z.array(trimmed(80).min(1)).max(6).default([]), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0) });

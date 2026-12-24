@@ -83,6 +83,11 @@ model User {
   dropCustomerContacts  DropContact[]                @relation("DropContactCustomer")
   dropCallerContacts    DropContact[]                @relation("DropContactCaller")
   dropCalls             DropCall[]                   @relation("DropCallCaller")
+  incompleteOrders          IncompleteOrder[]     @relation("IncompleteOrderCustomer")
+  incompleteOrdersAssigned  IncompleteOrder[]     @relation("IncompleteOrderCaller")
+  incompleteOrdersConverted IncompleteOrder[]     @relation("IncompleteOrderConvertedBy")
+  incompleteOrdersDismissed IncompleteOrder[]     @relation("IncompleteOrderDismissedBy")
+  incompleteOrderCalls      IncompleteOrderCall[] @relation("IncompleteOrderCallCaller")
   handoversCreated      Handover[]                   @relation("HandoverCreatedBy")
   handoversAccepted     Handover[]                   @relation("HandoverAcceptedBy")
   handoverScans         HandoverItem[]               @relation("HandoverItemScannedBy")
@@ -679,6 +684,7 @@ model Order {
   logs          OrderLog[]
   notes         OrderNote[]
   smsLogs       SmsLog[]
+  incompleteOrder IncompleteOrder?
   couponUsage   CouponUsage?
   handoverItems HandoverItem[]
   consignment   Consignment?

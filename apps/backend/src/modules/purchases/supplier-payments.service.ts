@@ -95,18 +95,20 @@ export class SupplierPaymentsService {
   }
 
   /**
-   * What is still owed on which invoice, oldest first. Payments and returns pay the oldest debt first (the opening balance counts from the day the Supplier was
-   * added), so the rest always adds up to the balance. Worked out each time and stored nowhere.
+   * What is still owed on which invoice, oldest first. A payment linked to a Purchase (`linked`, net of reversals) pays that Purchase first, up to its total.
+   * The rest of `credit` (unlinked payments, returns, overpaid Purchases) pays the oldest remaining debt first (the opening balance counts from the day the
+   * Supplier was added), so what is left always adds up to the balance. Worked out each time and stored nowhere.
    */
-  private open(s: { opening: number; createdAt: Date; creditDays: number | null }, purchases: { id: string; number: number; invoiceNo: string | null; purchasedAt: Date; total: Prisma.Decimal }[], credit: number): OpenPayableDTO[] {
+  private open(s: { opening: number; createdAt: Date; creditDays: number | null }, purchases: { id: string; number: number; invoiceNo: string | null; purchasedAt: Date; total: Prisma.Decimal }[], credit: number, linked: Map<string, number>): OpenPayableDTO[] {
     const today = Date.parse(dhakaDay(new Date()));
     const debts = [
       ...(s.opening > 0 ? [{ purchaseId: null, label: 'Opening balance', invoiceNo: null, date: dhakaDay(s.createdAt), total: s.opening }] : []),
       ...purchases.map((p) => ({ purchaseId: p.id, label: purchaseNumber(p.number), invoiceNo: p.invoiceNo, date: p.purchasedAt.toISOString().slice(0, 10), total: toMinor(p.total.toFixed(2)) })),
-    ].sort((a, b) => a.date.localeCompare(b.date));
-    let left = credit;
-    return debts.flatMap((d) => {
-      const used = Math.min(left, d.total); left -= used;
+    ].sort((a, b) => a.date.localeCompare(b.date)).map((d) => ({ ...d, direct: d.purchaseId ? Math.min(linked.get(d.purchaseId) ?? 0, d.total) : 0 }));
+    let left = credit - debts.reduce((n, d) => n + d.direct, 0);
+    return debts.flatMap(({ direct, ...d }) => {
+      const extra = Math.min(left, d.total - direct); left -= extra;
+      const used = direct + extra;
       const age = Math.round((today - Date.parse(d.date)) / 86_400_000);
       return used === d.total ? [] : [{ ...d, ageDays: age, total: fromMinor(d.total), remaining: fromMinor(d.total - used), dueInDays: s.creditDays === null ? null : s.creditDays - age }];
     });
@@ -120,11 +122,17 @@ export class SupplierPaymentsService {
     const [suppliers, bought, paid, sentBack] = await Promise.all([
       this.db.supplier.findMany({ where: { isSystem: false }, select: { id: true, name: true, phone: true, isActive: true, openingBalance: true, creditDays: true, createdAt: true } }),
       this.db.purchase.groupBy({ by: ['supplierId'], _sum: { total: true } }),
-      this.db.supplierPayment.groupBy({ by: ['supplierId'], _sum: { amount: true } }),
+      this.db.supplierPayment.groupBy({ by: ['supplierId', 'purchaseId'], _sum: { amount: true } }),
       this.db.supplierReturn.groupBy({ by: ['supplierId'], _sum: { amount: true } }),
     ]);
     const purchased = new Map(bought.map((g) => [g.supplierId, g._sum.total ? toMinor(g._sum.total.toFixed(2)) : 0]));
-    const payments = new Map(paid.map((g) => [g.supplierId, g._sum.amount ? toMinor(g._sum.amount.toFixed(2)) : 0]));
+    // `linked` is what was paid on each Purchase. A reversal keeps the `purchaseId` of the payment it cancels, so every sum is net of reversals.
+    const payments = new Map<string, number>(); const linked = new Map<string, number>();
+    for (const g of paid) {
+      const amount = g._sum.amount ? toMinor(g._sum.amount.toFixed(2)) : 0;
+      payments.set(g.supplierId, (payments.get(g.supplierId) ?? 0) + amount);
+      if (g.purchaseId) linked.set(g.purchaseId, amount);
+    }
     const returns = new Map(sentBack.map((g) => [g.supplierId, g._sum.amount ? toMinor(g._sum.amount.toFixed(2)) : 0]));
     const rows = suppliers
       .map((s) => {
@@ -134,7 +142,7 @@ export class SupplierPaymentsService {
       .filter((r) => r.balance !== 0)
       .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
     const bills = await this.db.purchase.findMany({ where: { supplierId: { in: rows.filter((r) => r.balance > 0).map((r) => r.id) } }, orderBy: [{ purchasedAt: 'asc' }, { number: 'asc' }], select: { id: true, supplierId: true, number: true, invoiceNo: true, purchasedAt: true, total: true } });
-    const unpaid = new Map(rows.map((r) => [r.id, r.balance > 0 ? this.open(r, bills.filter((b) => b.supplierId === r.id), r.paid + r.returned) : []]));
+    const unpaid = new Map(rows.map((r) => [r.id, r.balance > 0 ? this.open(r, bills.filter((b) => b.supplierId === r.id), r.paid + r.returned, linked) : []]));
     const overdueOf = (id: string) => unpaid.get(id)!.filter((o) => o.dueInDays !== null && o.dueInDays < 0).reduce((n, o) => n + toMinor(o.remaining), 0);
     const owed = rows.filter((r) => r.balance > 0).reduce((n, r) => n + r.balance, 0);
     const advance = rows.filter((r) => r.balance < 0).reduce((n, r) => n - r.balance, 0);

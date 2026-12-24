@@ -102,6 +102,9 @@ describe('Printing', () => {
     expect(r).toMatchObject({ id, ok: true, action: 'packed', order: { id, invoiceNumber: o.invoiceNumber, deliveryDate: dhaka(1), customerName: address.fullName, phone: '01712345678', policeStation: sA.name, paymentMethod: 'cod', grandTotal: o.grandTotal.toFixed(2), cashToCollect: o.grandTotal.toFixed(2) } });
     expect(r.order.address).toContain('House 1, Road 2'); expect(r.order.items).toHaveLength(1);
     expect(r.order.items[0]).toMatchObject({ productName: o.items[0].productName, quantity: 1 });
+    // What the printed invoice needs besides the label's data.
+    expect(r.order).toMatchObject({ confirmedAt: o.confirmedAt!.toISOString(), status: 'PACKED', outcomeTotal: null, paidInAdvance: '0.00', customerNote: o.customerNote }); expect(r.order.items[0]).toHaveProperty('imageUrl', o.items[0].imageUrl);
+    expect(r.order.addressLines[0]).toContain('House 1, Road 2'); expect(r.order.addressLines.at(-1)).toMatch(/Bangladesh$/);
     expect(await statusOf(id)).toBe('PACKED');
     expect(t.mail.sent.length).toBe(sent);
     expect(await t.db.orderStatusHistory.count({ where: { orderId: id, fromStatus: 'CONFIRMED', toStatus: 'PACKED' } })).toBe(1);

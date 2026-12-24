@@ -15,7 +15,7 @@
 | Grid column switcher, "load more" button | ❌ | Observed on the reference. "View more" links instead |
 | Product page (to the video reference): gallery, hover zoom, full-screen viewer, neighbours, sharing, sections, star reviews, buy bar, related row | ✅ | Payment marks show only when an online method works, or outside production |
 | Wishlist, cart, merge on login, coupons | ✅ | |
-| Checkout (guest and account), COD | ✅ | Built to the checkout design: packaging, coupon, areas, terms, marketing consent. Email is optional; no SMS is sent |
+| Checkout (guest and account), COD | ✅ | Built to the checkout design: packaging, coupon, District and Area (the area decides the Police station and delivery charge), terms. Email is optional; no SMS is sent |
 | PayStation | ❌ | Shown as "not connected yet" outside production, hidden in production. Needs its API documentation and sandbox credentials |
 | Online payment (SSLCommerz) | 🟡 | Written from its public interface; **never run against the gateway**. Needs your credentials |
 | Stripe | ❌ | Not added: no credentials or stated need |

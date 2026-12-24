@@ -136,10 +136,10 @@ function Images({ p, setP, save, refresh }: { p: Admin; setP: (a: Admin) => void
   </>}</Form>;
 }
 
-interface Draft { key: string; id?: string; sku: string; regularPrice: string; salePrice: string; isActive: boolean; imageId: string; attributes: Record<string, string>; stock: string; quantity: number | null; tracked: boolean }
+interface Draft { key: string; id?: string; sku: string; regularPrice: string; salePrice: string; isActive: boolean; imageId: string; attributes: Record<string, string>; stock: string; quantity: number | null }
 let seq = 0;
-const toDraft = (v: Variant): Draft => ({ key: v.id, id: v.id, sku: v.sku ?? '', regularPrice: v.regularPrice, salePrice: v.salePrice ?? '', isActive: v.isActive, imageId: v.imageId ?? '', attributes: attrsOf(v), stock: String(v.inventory?.quantity ?? 0), quantity: v.inventory?.quantity ?? null, tracked: v.inventory?.trackInventory ?? true });
-const blank = (): Draft => ({ key: `new-${seq++}`, sku: '', regularPrice: '', salePrice: '', isActive: true, imageId: '', attributes: {}, stock: '0', quantity: null, tracked: true });
+const toDraft = (v: Variant): Draft => ({ key: v.id, id: v.id, sku: v.sku ?? '', regularPrice: v.regularPrice, salePrice: v.salePrice ?? '', isActive: v.isActive, imageId: v.imageId ?? '', attributes: attrsOf(v), stock: String(v.inventory?.quantity ?? 0), quantity: v.inventory?.quantity ?? null });
+const blank = (): Draft => ({ key: `new-${seq++}`, sku: '', regularPrice: '', salePrice: '', isActive: true, imageId: '', attributes: {}, stock: '0', quantity: null });
 
 function Variants({ p, setP, save, refresh }: { p: Admin; setP: (a: Admin) => void; save: Save; refresh: () => Promise<boolean> }) {
   const { notify } = useStore(); const attrs = useAdminData<Attr[]>('/admin/attributes');
@@ -154,7 +154,7 @@ function Variants({ p, setP, save, refresh }: { p: Admin; setP: (a: Admin) => vo
   const submit = async () => {
     if (type === 'VARIABLE' && !varAttrs.length) throw new RequestError(400, 'Choose at least one attribute for the variations.');
     if (type === 'VARIABLE' && shown.some((d) => varAttrs.some((a) => !d.attributes[a]))) throw new RequestError(400, 'Choose a value for every variation attribute.');
-    const variants = shown.map((d) => ({ ...(d.id ? { id: d.id } : { stockQuantity: Number(d.stock || 0), trackInventory: true }), sku: d.sku || null, regularPrice: d.regularPrice, salePrice: d.salePrice || null, isActive: d.isActive, imageId: d.imageId || null, attributes: type === 'VARIABLE' ? Object.fromEntries(varAttrs.map((a) => [a, d.attributes[a]])) : {} }));
+    const variants = shown.map((d) => ({ ...(d.id ? { id: d.id } : { stockQuantity: Number(d.stock || 0) }), trackInventory: true, sku: d.sku || null, regularPrice: d.regularPrice, salePrice: d.salePrice || null, isActive: d.isActive, imageId: d.imageId || null, attributes: type === 'VARIABLE' ? Object.fromEntries(varAttrs.map((a) => [a, d.attributes[a]])) : {} }));
     await save({ type, variants }, 'Variations saved');
   };
   const box = 'rounded-none border border-line p-4';
@@ -171,7 +171,7 @@ function Variants({ p, setP, save, refresh }: { p: Admin; setP: (a: Admin) => vo
         <Field name={`${n}regularPrice`} label="Regular price" inputMode="decimal" value={d.regularPrice} onChange={(e) => set(d.key, { regularPrice: e.target.value })} />
         <Field name={`${n}salePrice`} label="Sale price" optional inputMode="decimal" value={d.salePrice} onChange={(e) => set(d.key, { salePrice: e.target.value })} />
         {!d.id ? <Field name={`${n}stockQuantity`} label="Opening stock" type="number" min={0} step={1} value={d.stock} onChange={(e) => set(d.key, { stock: e.target.value })} />
-          : d.tracked && d.quantity !== null && <div><p className="label">In stock</p><p className="flex min-h-11 items-center">{d.quantity}</p></div>}
+          : d.quantity !== null && <div><p className="label">In stock</p><p className="flex min-h-11 items-center">{d.quantity}</p></div>}
       </div>
       <fieldset className="mt-4"><legend className="label">Image for this variation</legend><div className="flex flex-wrap items-center gap-2">
         <label className={`flex min-h-16 cursor-pointer items-center border px-3 text-sm has-focus-visible:outline-2 has-focus-visible:outline-brand ${d.imageId ? 'border-line' : 'border-brand bg-soft text-ink'}`}><input type="radio" className="sr-only" name={`${d.key}-img`} checked={!d.imageId} onChange={() => set(d.key, { imageId: '' })} />Main image</label>

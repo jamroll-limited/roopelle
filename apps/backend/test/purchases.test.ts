@@ -415,3 +415,34 @@ describe('Purchase permissions', () => {
     await anon.get('/admin/reports/purchases/export.csv').expect(401);
   });
 });
+
+describe('Purchase turns on tracking and sets cost price', () => {
+  const untrack = async (variantId: string) => {
+    await t.db.inventory.update({ where: { variantId }, data: { trackInventory: false, stockStatus: 'IN_STOCK' } });
+    await t.db.productVariant.update({ where: { id: variantId }, data: { costPrice: null } });
+  };
+  it('an untracked variant with no cost price becomes tracked, gains on-hand, takes the unit cost and shows in stock', async () => {
+    const s = await supplier(); const p = await make(0); const v = p.variants[0].id;
+    await untrack(v);
+    await buy(s.id, [line(v, { quantity: 7, unitCost: '42.50' })]).expect(201);
+    expect(await t.db.inventory.findUniqueOrThrow({ where: { variantId: v } })).toMatchObject({ trackInventory: true, quantity: 7, stockStatus: 'IN_STOCK' });
+    expect((await t.db.productVariant.findUniqueOrThrow({ where: { id: v } })).costPrice?.toFixed(2)).toBe('42.50');
+    expect((await t.db.product.findUniqueOrThrow({ where: { id: p.id } })).inStock).toBe(true);
+  });
+  it('the latest purchase price replaces the cost price', async () => {
+    const s = await supplier(); const p = await make(0, {}); const v = p.variants[0].id;
+    await buy(s.id, [line(v, { unitCost: '20' })]).expect(201);
+    await buy(s.id, [line(v, { unitCost: '35' })]).expect(201);
+    expect((await t.db.productVariant.findUniqueOrThrow({ where: { id: v } })).costPrice?.toFixed(2)).toBe('35.00');
+  });
+  it('a 0.00 Opening stock line keeps a cost price already set, but fills an empty one', async () => {
+    const id = await openingId(); const a = await make(0); const b = await make(0);
+    const va = a.variants[0].id; const vb = b.variants[0].id;
+    await t.db.productVariant.update({ where: { id: va }, data: { costPrice: '55.00' } });
+    await untrack(vb);
+    await buy(id, [line(va, { unitCost: '0' }), line(vb, { unitCost: '0' })]).expect(201);
+    expect((await t.db.productVariant.findUniqueOrThrow({ where: { id: va } })).costPrice?.toFixed(2)).toBe('55.00');
+    expect((await t.db.productVariant.findUniqueOrThrow({ where: { id: vb } })).costPrice?.toFixed(2)).toBe('0.00');
+    expect(await t.db.inventory.findUniqueOrThrow({ where: { variantId: vb } })).toMatchObject({ trackInventory: true, quantity: 10 });
+  });
+});

@@ -75,3 +75,88 @@ model DropCall {
   @@index([contactId, calledAt])
   @@index([callerId, calledAt])
 }
+
+/**
+ * ===================================================== incomplete orders
+ * A checkout a customer started (a valid phone and at least one item) but has not placed. Saved by the storefront while they type,
+ * followed up by callers and turned into a real Order. Closing on checkout and reopening on a failed payment: src/modules/drop/leads.ts.
+ */
+
+enum IncompleteOrderStatus {
+  NEW
+  CONTACTED
+  CONVERTED
+  DISMISSED
+}
+
+model IncompleteOrder {
+  id                String                @id @default(cuid())
+  /// The storefront cart. Not a relation: a guest cart is deleted when its owner signs in. One open record per cart (partial unique index `IncompleteOrder_one_open_per_cart`, see the migration).
+  cartId            String?
+  /// The Customer who was signed in, or who has this phone. Never created here.
+  userId            String?
+  /// Normalised: 01XXXXXXXXX.
+  phone             String
+  fullName          String?
+  email             String?
+  line1             String?
+  area              String?
+  district          String?
+  policeStationId   String?
+  customerNote      String?
+  paymentMethod     String?
+  packagingOptionId String?
+  couponCode        String?
+  /// Snapshot of the cart, priced by the server: { variantId, productId, productName, variantName, sku, imageUrl, unitPrice, quantity, lineTotal }[].
+  items             Json
+  subtotal          Decimal               @db.Decimal(12, 2)
+  /// The automatic Discount and the coupon together, as the customer saw it.
+  discountTotal     Decimal               @default(0) @db.Decimal(12, 2)
+  grandTotal        Decimal               @db.Decimal(12, 2)
+  status            IncompleteOrderStatus @default(NEW)
+  callerId          String?
+  convertedOrderId  String?               @unique
+  /// Staff who converted it. Null on a CONVERTED record: the customer finished checkout themselves.
+  convertedById     String?
+  convertedAt       DateTime?             @db.Timestamptz(3)
+  dismissReason     String?
+  /// Null on a DISMISSED record: closed as a duplicate when the customer placed an order.
+  dismissedById     String?
+  dismissedAt       DateTime?             @db.Timestamptz(3)
+  ip                String?
+  lastActivityAt    DateTime              @default(now()) @db.Timestamptz(3)
+  createdAt         DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime              @updatedAt @db.Timestamptz(3)
+
+  user           User?                 @relation("IncompleteOrderCustomer", fields: [userId], references: [id], onDelete: SetNull)
+  policeStation  PoliceStation?        @relation(fields: [policeStationId], references: [id], onDelete: SetNull)
+  caller         User?                 @relation("IncompleteOrderCaller", fields: [callerId], references: [id], onDelete: SetNull)
+  convertedOrder Order?                @relation(fields: [convertedOrderId], references: [id], onDelete: SetNull)
+  convertedBy    User?                 @relation("IncompleteOrderConvertedBy", fields: [convertedById], references: [id], onDelete: SetNull)
+  dismissedBy    User?                 @relation("IncompleteOrderDismissedBy", fields: [dismissedById], references: [id], onDelete: SetNull)
+  calls          IncompleteOrderCall[]
+
+  @@index([status, lastActivityAt])
+  @@index([phone, status])
+  @@index([cartId, status])
+  @@index([callerId, status])
+}
+
+/// One call about an incomplete order. Append-only, like DropCall.
+model IncompleteOrderCall {
+  id                String   @id @default(cuid())
+  incompleteOrderId String
+  callerId          String
+  /// From the `drop.callOutcomes` setting; kept as text so editing the list never rewrites history.
+  outcome           String
+  note              String
+  /// Storage key of the optional screenshot; served only to staff.
+  screenshotKey     String?
+  calledAt          DateTime @default(now()) @db.Timestamptz(3)
+
+  incompleteOrder IncompleteOrder @relation(fields: [incompleteOrderId], references: [id], onDelete: Cascade)
+  caller          User            @relation("IncompleteOrderCallCaller", fields: [callerId], references: [id], onDelete: Restrict)
+
+  @@index([incompleteOrderId, calledAt])
+  @@index([callerId, calledAt])
+}

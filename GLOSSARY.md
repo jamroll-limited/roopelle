@@ -170,7 +170,7 @@ A group of Police stations sharing one delivery charge and default Delivery part
 _Avoid_: Shipping zone (when meaning a location group)
 
 **Police station**:
-The smallest location a Customer picks; it decides Zone, delivery charge, default Delivery partner and area-wise sales.
+The smallest location an order is delivered to; at checkout the Customer picks an Area and the system sets its Police station. It decides Zone, delivery charge, default Delivery partner and area-wise sales.
 _Avoid_: Thana, area, upazila
 
 **Wallet**:
@@ -184,6 +184,10 @@ Every line of money in and out of the Wallets, in date order; a mistake is corre
 
 **Drop customer**:
 A Customer with no Order in the last 30, 60 or 90 days.
+
+**Incomplete order**:
+A checkout where a customer entered a valid phone number with items in the cart but did not place the Order; callers follow it up and can accept it as an Order.
+_Avoid_: Abandoned cart, lead (in UI text)
 
 **Drop batch**:
 A snapshot of Drop customers the system builds from a day range and optional area or Customer tag, split among callers; a Manager can move customers to another caller.

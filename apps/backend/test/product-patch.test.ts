@@ -69,3 +69,17 @@ describe('product patch (storefront on-page editor)', () => {
     expect((await detail(p.slug)).name).toBe(p.name);
   });
 });
+
+describe('stock is always tracked', () => {
+  it('create and update save the variant as tracked, even when the request says otherwise, and status follows on-hand', async () => {
+    const p = (await admin.post('/admin/products').send(productBody({}, { stockQuantity: 0, trackInventory: false })).expect(201)).body; const v = p.variants[0].id;
+    expect(await t.db.inventory.findUniqueOrThrow({ where: { variantId: v } })).toMatchObject({ trackInventory: true, quantity: 0, stockStatus: 'OUT_OF_STOCK' });
+    await t.db.inventory.update({ where: { variantId: v }, data: { trackInventory: false, stockStatus: 'IN_STOCK' } });
+    const body = productBody({ name: p.name, slug: p.slug }, { id: v, sku: p.variants[0].sku, trackInventory: false, allowBackorder: true });
+    await admin.put(`/admin/products/${p.id}`).send(body).expect(200);
+    expect(await t.db.inventory.findUniqueOrThrow({ where: { variantId: v } })).toMatchObject({ trackInventory: true, stockStatus: 'ON_BACKORDER' });
+    await t.db.inventory.update({ where: { variantId: v }, data: { trackInventory: false } });
+    await admin.patch(`/admin/products/${p.id}`).send({ name: 'Still tracked' }).expect(200);
+    expect((await t.db.inventory.findUniqueOrThrow({ where: { variantId: v } })).trackInventory).toBe(true);
+  });
+});

@@ -1,5 +1,5 @@
 'use client';
-import { Search } from 'lucide-react';
+import { Download, Search } from 'lucide-react';
 import { formatBDT } from '@roopelle/shared/money';
 import type { Paginated } from '@roopelle/shared';
 import { useEffect, useState } from 'react';
@@ -30,7 +30,7 @@ function Bar({ name, value, max }: { name: string; value: number; max: number })
 
 export function Migrations() {
   const r = useData<Job[]>('/admin/imports'); const { notify } = useAdmin();
-  return <><Head title="Product migration" /><section className="panel mb-6"><Form submit="Upload file" className="flex flex-wrap items-end gap-3" onSubmit={async (_v, f) => { const j = await api<Job>('/admin/imports', 'POST', new FormData(f)); notify('File uploaded'); window.location.assign(`/product-migration/${j.id}`); }}><div className="min-w-60 flex-1"><label htmlFor="import-file" className="label">CSV or Excel file</label><input id="import-file" name="file" type="file" accept=".csv,.xlsx" required className="field" /><p className="mt-1 text-sm">WooCommerce exports are recognised automatically. Up to 20,000 rows and 25 MB. Nothing is imported until you review it.</p></div></Form></section>
+  return <><Head title="Product migration"><a href="/api/v1/admin/imports/template.csv" download="roopelle-product-upload-template.csv" className="btn btn-outline"><Download size={16} aria-hidden />Download template CSV</a></Head><section className="panel mb-6"><Form submit="Upload file" className="flex flex-wrap items-end gap-3" onSubmit={async (_v, f) => { const j = await api<Job>('/admin/imports', 'POST', new FormData(f)); notify('File uploaded'); window.location.assign(`/product-migration/${j.id}`); }}><div className="min-w-60 flex-1"><label htmlFor="import-file" className="label">CSV or Excel file</label><input id="import-file" name="file" type="file" accept=".csv,.xlsx" required className="field" /><p className="mt-1 text-sm">WooCommerce exports are recognised automatically. Up to 20,000 rows and 25 MB. Nothing is imported until you review it.</p></div></Form></section>
     <h2 className="sec-h">History</h2><State {...r}>{r.data && <Table heads={['File', 'Uploaded', 'Status', 'Rows', 'Created', 'Updated', 'Skipped', 'Failed']} empty="No migrations yet.">{r.data.map((j) => <tr key={j.id}><td><A href={`/product-migration/${j.id}`}>{j.fileName}</A></td><td>{date(j.createdAt)}</td><td><Badge value={j.status} /></td><td>{j.totalRows}</td><td>{j.createdCount}</td><td>{j.updatedCount}</td><td>{j.skippedCount}</td><td>{j.failedCount}</td></tr>)}</Table>}</State></>;
 }
 

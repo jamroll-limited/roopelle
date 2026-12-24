@@ -409,7 +409,7 @@ export interface SupplierPaymentRowDTO {
   id: string; supplier: { id: string; name: string }; purchase: { id: string; purchaseNumber: string } | null; amount: string; method: string; reference: string | null; note: string | null; paidAt: string; createdBy: string | null;
   account: { id: string; name: string } | null; reversalOfId: string | null; reversed: boolean;
 }
-/** What is still owed on one Purchase (or the opening balance, `purchaseId` null) when payments and returns pay the oldest first. `dueInDays` below zero is overdue; null without a credit term. */
+/** What is still owed on one Purchase (or the opening balance, `purchaseId` null) when a payment linked to a Purchase pays that Purchase, and all other payments and returns pay the oldest first. `dueInDays` below zero is overdue; null without a credit term. */
 export interface OpenPayableDTO { purchaseId: string | null; label: string; invoiceNo: string | null; date: string; ageDays: number; total: string; remaining: string; dueInDays: number | null }
 
 export interface RecurringExpenseDTO { id: string; category: string; defaultAmount: string; paymentMethod: string | null; account: { id: string; name: string } | null; dayOfMonth: number; paidBy: string; note: string | null; isActive: boolean; /** This month's date for it, and whether its Expense was already made. */ dueOn: string; due: boolean; made: boolean }

@@ -74,18 +74,7 @@ export class AdminStoreController {
   /** Saves a phone or Facebook order as Pending. With `confirm`, Confirm runs right after (Confirm orders needed); short stock leaves the saved order Pending and lists the short lines. */
   @RequirePermission(P.ORDER_CREATE) @Post('orders/manual') async createManual(@ZBody(manualOrderSchema) b: z.infer<typeof manualOrderSchema>, @Req() req: AppRequest) {
     if (b.confirm && !req.user!.permissions.includes(P.ORDER_CONFIRM)) throw new ForbiddenException('You do not have permission to confirm orders');
-    const o = await this.orders.createManual(req.user!.id, b);
-    await this.log(req, 'order.create', 'Order', o.id, { source: b.source, orderNumber: o.orderNumber, grandTotal: o.grandTotal });
-    if (!b.confirm) return { ...o, status: 'PENDING' };
-    try {
-      const c = await this.orders.confirm(o.id, req.user!.id);
-      await this.log(req, 'order.confirm', 'Order', o.id, { status: c.status, invoiceNumber: c.invoiceNumber, deliveryDate: c.deliveryDate, grandTotal: c.grandTotal, edited: false });
-      return { ...o, status: c.status, invoiceNumber: c.invoiceNumber };
-    } catch (e) {
-      if (!(e instanceof ConflictException)) throw e;
-      const body = e.getResponse() as { message: string };
-      throw new ConflictException({ ...body, message: `${o.orderNumber} is saved as Pending. ${body.message}`, saved: { id: o.id, orderNumber: o.orderNumber } });
-    }
+    return this.orders.enterManual(req.user!.id, b, (action, id, after) => this.log(req, action, 'Order', id, after));
   }
   /** The reasons a Reject can give (the `order.rejectReasons` setting), for the Reject dialog. Declared before `orders/:id`. */
   @RequirePermission(P.ORDER_CONFIRM) @Get('orders/reject-reasons') async rejectReasons() { return { reasons: await this.orders.rejectReasons() }; }

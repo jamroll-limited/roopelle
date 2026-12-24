@@ -1,6 +1,7 @@
 import { PERMISSIONS as P } from '@roopelle/shared';
 import { randomInt } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { hashToken } from '../src/common/auth.js';
 import { config } from '../src/config.js';
 import { OrdersService } from '../src/modules/orders/orders.service.js';
 import { sslcommerz } from '../src/modules/orders/payments.js';
@@ -224,12 +225,24 @@ describe('an unpaid online order and the Pending queue', () => {
     await confirm(o.id).expect(200);
     expect(await status(o.id)).toBe('CONFIRMED');
     validate.mockRestore();
+    const token = uniq('token'); await t.db.order.update({ where: { id: o.id }, data: { accessTokenHash: hashToken(token) } });
+    await t.db.paymentTransaction.updateMany({ where: { paymentId: p.id, type: 'VALIDATE' }, data: { payload: { bank_tran_id: 'BANK1', card_type: 'VISA', store_amount: '1' } } });
+    expect((await t.client().get(`/orders/RP-${o.number}?token=${token}`).expect(200)).body.onlinePayment).toEqual({ transactionId: 'BANK1', cardType: 'VISA' });
 
     const wrong = await prepaid(v); const wp = await pay(wrong.id); // a validation that does not match the order is not a payment
     vi.spyOn(sslcommerz, 'validate').mockResolvedValue({ valid: true, amountMinor: 1, currency: wp.currency, transactionId: wp.id, raw: {} });
     await gateway(wrong.id, { val_id: 'v2', status: 'VALID' });
     expect(await t.db.order.findUniqueOrThrow({ where: { id: wrong.id } })).toMatchObject({ status: 'PENDING', paymentStatus: 'UNPAID' });
     vi.restoreAllMocks();
+  });
+
+  it('sends the customer back to a page that says whether the payment was cancelled or failed', async () => {
+    const v = vid(await make());
+    for (const [g, word] of [['CANCELLED', 'cancelled'], ['FAILED', 'failed']]) {
+      const o = await prepaid(v); const p = await pay(o.id);
+      const r = await t.raw().post('/api/v1/payments/sslcommerz/return').type('form').send({ tran_id: p.id, status: g }).expect(303);
+      expect(r.headers.location).toMatch(new RegExp(`/order/RP-${o.number}\\?payment=${word}$`));
+    }
   });
 
   it('a failed or cancelled payment ends the order as Cancelled with payment Failed, never in Pending, and needs no stock back', async () => {

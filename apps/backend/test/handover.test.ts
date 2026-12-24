@@ -68,7 +68,8 @@ describe('Scanning parcels into a Handover', () => {
     expect(JSON.stringify((await scan(h, delivered).expect(400)).body)).toContain('was already handed over');
     expect((await get(h)).items).toEqual([]);
 
-    const ok: HandoverDTO = (await scan(h, packed).expect(200)).body;
+    // Typed as the invoice prints it, not scanned from the barcode.
+    const ok: HandoverDTO = (await scan(h, `INV-2026-${String(packed.invoiceNumber).padStart(6, '0')}`).expect(200)).body;
     expect(ok).toMatchObject({ parcels: 1, cashToCollect: packed.grandTotal.toFixed(2) });
     expect(ok.items[0]).toMatchObject({ orderId: packed.id, invoiceNumber: packed.invoiceNumber, customerName: address.fullName, policeStation: station.name, flagged: false });
     expect(JSON.stringify((await scan(h, packed).expect(400)).body)).toContain('already scanned into this Handover');

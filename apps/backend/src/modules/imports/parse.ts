@@ -1,6 +1,7 @@
 import { parse } from 'csv-parse';
 import ExcelJS from 'exceljs';
 import { Readable } from 'node:stream';
+import { csv } from '../../common/csv.js';
 
 export type Row = Record<string, string>;
 export const FIELDS = ['id', 'type', 'sku', 'parent', 'name', 'slug', 'description', 'extraDescription', 'shortDescription', 'regularPrice', 'salePrice', 'stock', 'stockStatus', 'categories', 'brand', 'tags', 'images', 'weightGrams', 'weightKg', 'length', 'width', 'height', 'seoTitle', 'seoDescription', 'published', 'featured', 'attr1Name', 'attr1Values', 'attr2Name', 'attr2Values', 'attr3Name', 'attr3Values'] as const;
@@ -117,3 +118,18 @@ const rawImageUrls = (r: Record_) => [...new Set(r.get('images').split(/,\s+|,(?
 export const imageUrls = (r: Record_) => rawImageUrls(r).filter(validUrl);
 /** WooCommerce's "Uncategorized" placeholder is left out. "Hair > Shampoos, Body" → [["Hair","Shampoos"],["Body"]] */
 export const categoryPaths = (s: string) => s.split(/(?<!\\),/).map((c) => c.replace(/\\,/g, ',').split('>').map((x) => x.trim()).filter(Boolean)).filter((c) => c.length && !(c.length === 1 && /^uncategori[sz]ed$/i.test(c[0])));
+
+const TEMPLATE_HEADERS = [
+  'Type', 'SKU', 'Parent', 'Name', 'Slug', 'Published', 'Is featured?', 'Short description', 'Description',
+  'Regular price', 'Sale price', 'Stock', 'Categories', 'Brands', 'Tags', 'Images',
+  'Weight (g)', 'Length (cm)', 'Width (cm)', 'Height (cm)', 'SEO Title', 'SEO Description',
+  'Attribute 1 name', 'Attribute 1 value(s)', 'Attribute 2 name', 'Attribute 2 value(s)', 'Attribute 3 name', 'Attribute 3 value(s)',
+];
+const TEMPLATE_ROWS = [
+  ['simple', 'CER-CLN-237', '', 'CeraVe Foaming Facial Cleanser 237ml', '', '1', '1', 'Gentle foaming cleanser with ceramides and niacinamide for normal to oily skin.', 'Deeply cleanses and removes excess oil without disrupting the protective skin barrier.', '2150', '1950', '25', 'Skincare > Cleansers, Skincare > Face Wash', 'CeraVe', 'cleanser, oily skin, ceramide', '', '260', '6', '6', '17', 'CeraVe Foaming Facial Cleanser 237ml Price in Bangladesh', 'Buy authentic CeraVe Foaming Facial Cleanser 237ml in Bangladesh from Roopelle.', 'Skin Type', 'Oily, Normal', 'Origin', 'USA', '', ''],
+  ['variable', 'COS-SNAIL-VAR', '', 'COSRX Advanced Snail 96 Mucin Power Essence', '', '1', '0', 'Lightweight essence with 96.3% snail secretion filtrate for deep hydration.', 'Protects skin from moisture loss while keeping texture smooth and healthy.', '', '', '', 'Skincare > Essences & Serums', 'COSRX', 'snail mucin, hydrating, korean skincare', '', '', '', '', '', 'COSRX Snail 96 Mucin Power Essence in Bangladesh', 'Shop original COSRX Snail 96 Mucin Power Essence at Roopelle.', 'Size', '30ml, 100ml', '', '', '', ''],
+  ['variation', 'COS-SNAIL-30', 'COS-SNAIL-VAR', 'COSRX Advanced Snail 96 Mucin Power Essence - 30ml', '', '1', '', '', '', '950', '850', '15', '', '', '', '', '50', '', '', '', '', '', 'Size', '30ml', '', '', '', ''],
+  ['variation', 'COS-SNAIL-100', 'COS-SNAIL-VAR', 'COSRX Advanced Snail 96 Mucin Power Essence - 100ml', '', '1', '', '', '', '1850', '1690', '30', '', '', '', '', '140', '', '', '', '', '', 'Size', '100ml', '', '', '', ''],
+];
+/** Downloadable bulk-upload CSV with all auto-mapped columns and simple + variable examples. */
+export const templateCsv = () => csv(TEMPLATE_HEADERS, TEMPLATE_ROWS);

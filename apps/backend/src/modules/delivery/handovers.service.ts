@@ -88,7 +88,8 @@ export class HandoversService {
   }
 
   /** `code` is what the label barcode carries: the invoice number. Every refusal is a 400 with the reason and adds nothing. A parcel for another Delivery man's Police station is still added, with a `warning`. */
-  async scan(id: string, code: string, actorId: string, ip?: string): Promise<HandoverScanDTO> {
+  async scan(id: string, scanned: string, actorId: string, ip?: string): Promise<HandoverScanDTO> {
+    const code = scanned.replace(/^#?INV-\d{4}-0*(?=\d)/i, ''); // staff may type the number as the invoice prints it
     let warning: HandoverScanDTO['warning'];
     try {
       await this.db.$transaction(async (tx) => {

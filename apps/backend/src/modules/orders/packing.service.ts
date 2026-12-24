@@ -28,7 +28,7 @@ export function cashToCollect(o: Pick<Row, 'paymentStatus' | 'grandTotal'> & { o
   return fromMinor(Math.max(0, toMinor((o.outcomeTotal ?? o.grandTotal).toFixed(2)) - verifiedTotal(o.advances)));
 }
 
-export interface PrintLine { id: string; productName: string; variantName: string | null; sku: string | null; unitPrice: string; quantity: number; lineTotal: string }
+export interface PrintLine { id: string; productName: string; variantName: string | null; sku: string | null; imageUrl: string | null; unitPrice: string; quantity: number; lineTotal: string }
 /** Everything the invoice and the label show for one order. Money is a 2-place string; `deliveryDate` is YYYY-MM-DD. */
 export interface PrintOrder {
   id: string; orderNumber: string; invoiceNumber: number | null; placedAt: Date; deliveryDate: string | null;
@@ -36,6 +36,7 @@ export interface PrintOrder {
   paymentMethod: string; paymentStatus: string; items: PrintLine[];
   subtotal: string; discountTotal: string; couponCode: string | null; autoDiscountName: string | null; autoDiscountTotal: string | null; shippingTotal: string; shippingMethodName: string | null;
   packagingName: string | null; packagingTotal: string; grandTotal: string; cashToCollect: string;
+  confirmedAt: Date | null; status: string; outcomeTotal: string | null; paidInAdvance: string; customerNote: string | null; addressLines: string[];
 }
 export type PrintResult = { id: string; orderNumber: string | null; ok: false; reason: string } | { id: string; orderNumber: string; ok: true; action: 'packed' | 'reprinted'; order: PrintOrder };
 
@@ -45,9 +46,11 @@ function printData(o: Row, partner: StationPartnerDTO | null): PrintOrder {
     id: o.id, orderNumber: orderNumber(o.number), invoiceNumber: o.invoiceNumber, placedAt: o.placedAt, deliveryDate: o.deliveryDate?.toISOString().slice(0, 10) ?? null,
     customerName: a?.fullName ?? '', phone: a?.phone ?? o.phone, address: a ? [a.line1, a.line2, a.area, a.city, a.district, a.postcode].filter(Boolean).join(', ') : '',
     policeStation: a?.policeStation?.name ?? null, partner: o.packingPartner ?? partner?.partner ?? null, paymentMethod: o.paymentMethod, paymentStatus: o.paymentStatus,
-    items: o.items.map((i) => ({ id: i.id, productName: i.productName, variantName: i.variantName, sku: i.sku, unitPrice: i.unitPrice.toFixed(2), quantity: i.quantity, lineTotal: i.lineTotal.toFixed(2) })),
+    items: o.items.map((i) => ({ id: i.id, productName: i.productName, variantName: i.variantName, sku: i.sku, imageUrl: i.imageUrl, unitPrice: i.unitPrice.toFixed(2), quantity: i.quantity, lineTotal: i.lineTotal.toFixed(2) })),
     subtotal: o.subtotal.toFixed(2), discountTotal: o.discountTotal.toFixed(2), couponCode: o.couponCode, autoDiscountName: o.autoDiscountName, autoDiscountTotal: o.autoDiscountTotal?.toFixed(2) ?? null, shippingTotal: o.shippingTotal.toFixed(2), shippingMethodName: o.shippingMethodName,
     packagingName: o.packagingName, packagingTotal: o.packagingTotal.toFixed(2), grandTotal: o.grandTotal.toFixed(2), cashToCollect: cashToCollect(o),
+    confirmedAt: o.confirmedAt, status: o.status, outcomeTotal: o.outcomeTotal?.toFixed(2) ?? null, paidInAdvance: fromMinor(verifiedTotal(o.advances)), customerNote: o.customerNote,
+    addressLines: a ? [[a.line1, a.line2], [a.area, a.city, a.district, a.postcode, 'Bangladesh']].map((l) => l.filter(Boolean).join(', ')).filter(Boolean) : [],
   };
 }
 

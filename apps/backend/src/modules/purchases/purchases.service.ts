@@ -69,6 +69,11 @@ export class PurchasesService {
       for (const [i, l] of lines.entries()) {
         const expiresAt = l.expiresAt ? new Date(`${l.expiresAt}T00:00:00Z`) : null;
         try {
+          // Bought stock is always counted: an untracked row becomes tracked here, and receive() then sets its status from the new on-hand.
+          await tx.inventory.updateMany({ where: { variantId: l.variantId, trackInventory: false }, data: { trackInventory: true } });
+          // The latest bought price becomes the cost price. A free (0.00) Opening stock line never wipes a cost price that is already set.
+          if (l.cost > 0 || !supplier.isSystem) await tx.productVariant.update({ where: { id: l.variantId }, data: { costPrice: fromMinor(l.cost) } });
+          else await tx.productVariant.updateMany({ where: { id: l.variantId, costPrice: null }, data: { costPrice: fromMinor(l.cost) } });
           const batch = await this.stock.receive(tx, { variantId: l.variantId, quantity: l.quantity, kind: 'PURCHASE', code: l.batchCode, expiresAt, unitCost: fromMinor(l.cost), supplierId: supplier.id, referenceType: 'purchase', referenceId: p.id, note: purchaseNumber(p.number), actorId });
           await tx.purchaseLine.create({ data: { purchaseId: p.id, variantId: l.variantId, quantity: l.quantity, unitCost: fromMinor(l.cost), batchCode: l.batchCode, expiresAt, batchId: batch.id } });
         } catch (e) {

@@ -46,6 +46,16 @@ describe('import', () => {
     expect(p.priceMin.toFixed(2)).toBe('450.00');
   });
 
+  it('saves every imported variant as tracked, with status from its stock', async () => {
+    const k = uniq('T');
+    const { j } = await run([HEAD, `,simple,${k}-1,Tracked ${k} 1,100,,4,,,,,,`, `,simple,${k}-2,Tracked ${k} 2,100,,,,,,,,`].join('\n'), {});
+    expect(j.status).toBe('COMPLETED');
+    const inv = await t.db.inventory.findMany({ where: { variant: { sku: { in: [`${k}-1`, `${k}-2`] } } }, include: { variant: { select: { sku: true } } } });
+    const by = Object.fromEntries(inv.map((i) => [i.variant.sku, i]));
+    expect(by[`${k}-1`]).toMatchObject({ trackInventory: true, quantity: 4, stockStatus: 'IN_STOCK' });
+    expect(by[`${k}-2`]).toMatchObject({ trackInventory: true, quantity: 0, stockStatus: 'OUT_OF_STOCK' });
+  });
+
   it('reports bad rows without blocking good ones', async () => {
     const k = uniq('E');
     const { v, j, id } = await run([HEAD, `,simple,${k}-1,Good ${k},100,,1,,,,,,`, `,simple,${k}-2,Bad price,abc,,1,,,,,,`, `,simple,${k}-1,Dup,100,,1,,,,,,`, `,simple,,No sku,100,,1,,,,,,`, `,variation,${k}-9,,5,,1,,,,nope,Size,S`, `,simple,${k}-3,Bad sale,100,150,1,,,,,,`].join('\n'), {});

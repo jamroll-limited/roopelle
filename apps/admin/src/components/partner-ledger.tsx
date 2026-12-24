@@ -1,18 +1,18 @@
 'use client';
 import { AGING_BUCKETS, PERMISSIONS as P } from '@roopelle/shared/enums';
 import type { CashReceiptDTO, CashReceiptPartnerDTO, CashReceiptRowDTO, MoneyPage, PartnerLedgerLineDTO, PartnerStatementDTO, ReceivableReportDTO } from '@roopelle/shared';
+import { Doc, DocColumns, docDay, DocInfo, docMoney, DocNotes, DocTable, docTime, DocTotals } from '@roopelle/shared/document';
 import { formatBDT } from '@roopelle/shared/money';
-import { Printer } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { api } from '@/lib/client';
 import { ExportButton, Figures, FilterBar, METHOD_LABEL, MethodField, methodPick, todayIso, useWallets, WalletField, walletPick } from './accounts';
+import { docLogo, PrintButton, useDocStore } from './document';
 import { Field, Form } from './form';
-import { Logo } from './logo';
 import { useAdmin } from './shell';
 import { Denied } from './supplier-payments';
-import { A, Badge, date, day, Dialog, Empty, Head, Pager, State, Table, useData, useListState } from './ui';
+import { A, Badge, day, Dialog, Empty, Head, Pager, State, Table, useData, useListState } from './ui';
 
 /** Above zero the Delivery man holds that much of Roopelle's cash; below zero he has paid ahead and it is his credit. */
 export const holds = (balance: string) => (balance.startsWith('-') ? `${formatBDT(balance.slice(1))} credit` : formatBDT(balance));
@@ -78,30 +78,24 @@ export function CashReceiptScreen() {
 
 /** Printable voucher of one Cash receipt (or of its reversal): who paid, what it paid off, what stayed as credit, and his balance after it. */
 export function CashVoucher({ id }: { id: string }) {
-  const { can } = useAdmin(); const router = useRouter(); const allowed = can(P.LEDGER_VIEW); const r = useData<CashReceiptDTO>(allowed ? `/admin/cash-receipts/${id}` : null); const x = r.data; const [reversing, setReversing] = useState(false);
+  const { can } = useAdmin(); const router = useRouter(); const allowed = can(P.LEDGER_VIEW); const r = useData<CashReceiptDTO>(allowed ? `/admin/cash-receipts/${id}` : null); const x = r.data; const [reversing, setReversing] = useState(false); const store = useDocStore();
   if (!allowed) return <Denied title="Cash receipt voucher" what="see cash receipts" />;
   const title = x?.reversalOfId ? 'Cash receipt reversal' : 'Cash receipt voucher';
   return <State {...r}>{x && <>
     <div className="no-print"><Head title={title}>
       <Link href={`/partner-ledger/${x.partner.id}`} className="btn btn-outline btn-sm">His ledger</Link>
       {can(P.LEDGER_RECEIVE) && !x.reversalOfId && !x.reversedBy && <button type="button" className="btn btn-outline btn-sm" onClick={() => setReversing(true)}>Reverse</button>}
-      <button type="button" className="btn btn-sm" onClick={() => window.print()}><Printer size={16} aria-hidden />Print</button>
+      <PrintButton disabled={!store} />
     </Head></div>
-    <article className="panel mx-auto max-w-3xl p-8">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5"><div><Logo className="h-10 w-auto text-brand" /><p className="mt-3"><b className="text-ink">{title}{x.voucherNumber ? ` ${x.voucherNumber}` : ''}</b><br />{day(x.receivedAt)}</p></div><p className="ml-auto text-right">Amount received<br /><b className="text-3xl text-ink">{formatBDT(x.amount)}</b></p></div>
-      {x.reversedBy && <p role="status" className="mt-5 rounded-xl border border-brand bg-soft p-3 text-ink"><b>Reversed on {date(x.reversedBy.createdAt)}.</b> {x.reversedBy.note} <Link className="no-print font-semibold text-brand underline" href={`/cash-receipts/${x.reversedBy.id}/voucher`}>See the reversal</Link></p>}
-      {x.reversalOfId && <p className="mt-5 text-ink">This cancels cash receipt {x.reversalOfVoucher}. <Link className="no-print font-semibold text-brand underline" href={`/cash-receipts/${x.reversalOfId}/voucher`}>See that voucher</Link></p>}
-      <dl className="my-5 grid gap-3 sm:grid-cols-[10rem_1fr]">
-        <div className="contents"><dt className="font-semibold text-ink">Received from</dt><dd>{x.partner.name}{x.partner.phone && <span className="block">{x.partner.phone}</span>}</dd></div>
-        <div className="contents"><dt className="font-semibold text-ink">Received by</dt><dd>{METHOD_LABEL[x.method] ?? x.method}{x.reference && `, ${x.reference}`}{x.account && <span className="block">{x.account.name}</span>}</dd></div>
-        <div className="contents"><dt className="font-semibold text-ink">Note</dt><dd>{x.note || '—'}</dd></div>
-        <div className="contents"><dt className="font-semibold text-ink">Entered by</dt><dd>{x.createdByName ?? '—'}, {date(x.createdAt)}</dd></div>
-      </dl>
-      <h2 className="mb-2 text-lg">{x.reversalOfId ? 'Orders put back as unpaid' : 'Orders paid'}</h2>
-      {x.orders.length ? <table className="tbl mb-5"><thead><tr><th scope="col">Order</th><th scope="col">Amount</th></tr></thead><tbody>{x.orders.map((o) => <tr key={o.orderId}><td>{o.orderNumber}</td><td className="whitespace-nowrap">{formatBDT(o.amount)}</td></tr>)}</tbody></table> : <p className="mb-5">No order.</p>}
-      {x.unallocated !== '0.00' && <p className="mb-5">{x.reversalOfId ? 'Credit taken back' : 'Kept as credit for the next orders'}: <b className="text-ink">{formatBDT(x.unallocated.replace('-', ''))}</b></p>}
-      <p className="border-t border-line pt-4 text-lg"><b className="text-ink">Balance he holds after this entry: {holds(x.balanceAfter)}</b></p>
-    </article>
+    {store && <Doc logo={docLogo} store={store} label={title} title={x.reversalOfId ? 'Receipt Reversal' : 'Cash Receipt'} number={x.voucherNumber ? { label: 'Voucher No.', value: x.voucherNumber } : undefined} badge={x.reversedBy ? { text: 'Reversed', tone: 'bad' } : x.reversalOfId ? { text: 'Reversal', tone: 'bad' } : { text: 'Received', tone: 'ok' }}
+      facts={[['Date Received', docDay(x.receivedAt)], ['Received By', METHOD_LABEL[x.method] ?? x.method], ['Reference', x.reference || '—'], ['Entered On', docTime(x.createdAt)]]}
+      parties={[{ heading: 'Received from', name: x.partner.name, lines: [x.partner.phone] }, { heading: 'Received by', name: store.name, lines: [x.account && `Wallet: ${x.account.name}`, `Entered by: ${x.createdByName ?? '—'}`] }]} thanks={[`Thank you from ${store.name}`, 'Please keep this receipt for your records.']}>
+      {x.reversedBy && <p role="status" className="doc-alert"><b>Reversed on {docTime(x.reversedBy.createdAt)}.</b> {x.reversedBy.note} <Link className="no-print" href={`/cash-receipts/${x.reversedBy.id}/voucher`}>See the reversal</Link></p>}
+      {x.reversalOfId && <p className="doc-alert">This cancels cash receipt {x.reversalOfVoucher}. <Link className="no-print" href={`/cash-receipts/${x.reversalOfId}/voucher`}>See that voucher</Link></p>}
+      {x.orders.length > 0 && <DocTable heads={[{ text: '#' }, { text: x.reversalOfId ? 'Order put back as unpaid' : 'Order paid', wide: true }, { text: 'Amount', num: true }]} rows={x.orders.map((o, i) => ({ key: o.orderId, cells: [String(i + 1).padStart(2, '0'), o.orderNumber, docMoney(o.amount)] }))} />}
+      <DocColumns left={<><DocInfo title="Payment Information" rows={[['Payment Method', METHOD_LABEL[x.method] ?? x.method], ...(x.reference ? [['Reference', x.reference] as [string, string]] : [])]} />{x.note && <DocNotes><p>{x.note}</p></DocNotes>}</>}
+        right={<DocTotals rows={x.unallocated === '0.00' ? [] : [[x.reversalOfId ? 'Credit taken back' : 'Kept as credit for the next orders', docMoney(x.unallocated.replace('-', ''))]]} bar={[x.reversalOfId ? 'Amount Reversed' : 'Amount Received', docMoney(x.amount.replace('-', ''))]} after={[x.balanceAfter.startsWith('-') ? 'Credit after this entry' : 'Balance held after this entry', docMoney(x.balanceAfter.replace('-', ''))]} />} />
+    </Doc>}
     <ReverseDialog receipt={reversing ? x : null} onClose={() => setReversing(false)} onDone={async (rid) => { router.push(`/cash-receipts/${rid}/voucher`); }} />
   </>}</State>;
 }

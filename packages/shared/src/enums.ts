@@ -41,6 +41,12 @@ export const isUnpaidOnline = (o: { status: string; paymentMethod: string; payme
 export const ORDER_SOURCES = ['WEBSITE', 'PHONE', 'FACEBOOK'] as const;
 export type OrderSource = (typeof ORDER_SOURCES)[number];
 
+/** A checkout a customer started but did not place. CONVERTED: it became an Order, through staff or by the customer. */
+export const INCOMPLETE_ORDER_STATUSES = ['NEW', 'CONTACTED', 'CONVERTED', 'DISMISSED'] as const;
+export type IncompleteOrderStatus = (typeof INCOMPLETE_ORDER_STATUSES)[number];
+/** Offered in the Dismiss dialog; staff can also type their own. */
+export const INCOMPLETE_DISMISS_REASONS = ['Not interested', 'Fake or wrong number', 'Duplicate', 'Out of stock'] as const;
+
 export const PAYMENT_STATUSES = ['UNPAID', 'PENDING', 'PAID', 'FAILED', 'REFUNDED', 'PARTIALLY_REFUNDED'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 

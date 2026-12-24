@@ -168,7 +168,7 @@ export class CustomersService {
   }
 
   /** Adds a delivery address to the Customer's saved ones unless the same Police station and street line is already there. */
-  async rememberAddress(tx: Tx, userId: string, a: { fullName: string; phone: string; line1: string; district: string; policeStationId: string }) {
+  async rememberAddress(tx: Tx, userId: string, a: { fullName: string; phone: string; line1: string; area?: string; district: string; policeStationId: string }) {
     const saved = await tx.address.findMany({ where: { userId }, select: { line1: true, policeStationId: true } });
     if (saved.some((s) => s.policeStationId === a.policeStationId && s.line1.trim().toLowerCase() === a.line1.toLowerCase())) return;
     await tx.address.create({ data: { ...a, userId, isDefaultShipping: !saved.length } });

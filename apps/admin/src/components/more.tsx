@@ -38,7 +38,7 @@ export function Homepage() {
 }
 
 /* ---------- settings, staff, audit ---------- */
-const SETTINGS: [string, string][] = [['store.name', 'Store name'], ['store.announcement', 'Announcement bar'], ['store.phone', 'Phone'], ['store.email', 'Email'], ['store.address', 'Address'], ['store.company', 'Parent company'], ['store.licence', 'Trade licence number'], ['store.returnWindow', 'Returns line on product pages']];
+const SETTINGS: [string, string][] = [['store.name', 'Store name'], ['store.announcement', 'Announcement bar'], ['store.phone', 'Phone'], ['store.email', 'Email'], ['store.address', 'Address'], ['store.website', 'Website shown on invoices'], ['store.tagline', 'Tagline on invoices'], ['store.company', 'Parent company'], ['store.licence', 'Trade licence number'], ['store.returnWindow', 'Returns line on product pages']];
 const RETURN_RULES = 'store.returnRules';
 const CHOICES = [
   { name: 'expense.categories', label: 'Expense categories', maxLength: 60, limit: 30, hint: 'Saved expenses keep their original category.' },

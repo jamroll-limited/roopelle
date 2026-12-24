@@ -258,13 +258,13 @@ export class ImportsService implements OnModuleInit {
           // Within "prices" the file is authoritative: an empty sale price ends the sale.
           salePrice: must('prices') ? sale || null : (old?.salePrice?.toFixed(2) ?? null), saleStartsAt: must('prices') ? null : old?.saleStartsAt, saleEndsAt: must('prices') ? null : old?.saleEndsAt, ...(old?.costPrice ? { costPrice: old.costPrice.toFixed(2) } : {}),
           stockQuantity: tracked ? Math.min(Number(r.get('stock')), 1_000_000) : 0,
-          trackInventory: old && !can('stock') ? (old.inventory?.trackInventory ?? true) : old && !r.get('stock') ? (old.inventory?.trackInventory ?? true) : tracked || !yes(r.get('stockStatus')),
+          trackInventory: true,
           allowBackorder: old?.inventory?.allowBackorder ?? false, lowStockThreshold: old?.inventory?.lowStockThreshold,
           weightGrams: r.get('weightGrams') ? Math.round(Number(r.get('weightGrams'))) || null : r.get('weightKg') ? Math.round(Number(r.get('weightKg')) * 1000) || null : old?.weightGrams, imageId: old?.imageId, attributes,
         });
       }
       // Variations staff added here that the file does not know are kept as they are.
-      if (p.type === 'VARIABLE') for (const v of found?.variants ?? []) if (!taken.has(v.id) && v.isActive && v.attributes.length) variants.push({ id: v.id, sku: v.sku, name: v.name ?? undefined, regularPrice: v.regularPrice.toFixed(2), salePrice: v.salePrice?.toFixed(2) ?? null, saleStartsAt: v.saleStartsAt, saleEndsAt: v.saleEndsAt, trackInventory: v.inventory?.trackInventory ?? true, allowBackorder: v.inventory?.allowBackorder ?? false, lowStockThreshold: v.inventory?.lowStockThreshold, weightGrams: v.weightGrams, imageId: v.imageId, isActive: true, attributes: Object.fromEntries(v.attributes.map((a) => [a.attribute.slug, a.value.slug])) });
+      if (p.type === 'VARIABLE') for (const v of found?.variants ?? []) if (!taken.has(v.id) && v.isActive && v.attributes.length) variants.push({ id: v.id, sku: v.sku, name: v.name ?? undefined, regularPrice: v.regularPrice.toFixed(2), salePrice: v.salePrice?.toFixed(2) ?? null, saleStartsAt: v.saleStartsAt, saleEndsAt: v.saleEndsAt, trackInventory: true, allowBackorder: v.inventory?.allowBackorder ?? false, lowStockThreshold: v.inventory?.lowStockThreshold, weightGrams: v.weightGrams, imageId: v.imageId, isActive: true, attributes: Object.fromEntries(v.attributes.map((a) => [a.attribute.slug, a.value.slug])) });
 
       const mm = (f: 'length' | 'width' | 'height', old?: number | null) => (p.get(f) ? Math.round(Number(p.get(f)) * 10) || null : old);
       const fileStatus = yes(p.get('published')) ? ('ACTIVE' as const) : ('DRAFT' as const);

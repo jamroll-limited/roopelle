@@ -1,17 +1,17 @@
 'use client';
 import { PERMISSIONS as P, SUPPLIER_PAYMENT_METHODS } from '@roopelle/shared/enums';
+import { Doc, DocColumns, DocInfo, docMoney, DocNotes, docTime, DocTotals } from '@roopelle/shared/document';
 import { formatBDT, fromMinor, toMinor } from '@roopelle/shared/money';
-import { Printer } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { MoneyPage, OpenPayableDTO, SupplierPaymentRowDTO } from '@roopelle/shared';
 import { api, RequestError } from '@/lib/client';
 import { ExportButton, Figures, FilterBar, METHOD_LABEL, MethodField, methodPick, useWallets, WalletField, walletPick } from './accounts';
+import { docLogo, PrintButton, useDocStore } from './document';
 import { Field, Form } from './form';
-import { Logo } from './logo';
 import { useAdmin } from './shell';
-import { A, Act, date, day, Dialog, Head, Pager, State, Table, useData, useListState } from './ui';
+import { A, Act, day, Dialog, Head, Pager, State, Table, useData, useListState } from './ui';
 
 interface Receipt {
   id: string; amount: string; method: string; reference: string | null; note: string | null; paidAt: string; createdByName: string | null; balanceAfter: string; isAdvance: boolean; reversalOfId: string | null;
@@ -70,18 +70,19 @@ export function ReverseDialog({ payment, onClose, onDone }: { payment: { id: str
 
 /** Printable receipt of one payment (or of its reversal): Supplier, amount, method, reference and the balance after it. */
 export function SupplierReceipt({ id }: { id: string }) {
-  const { can } = useAdmin(); const allowed = can(P.LEDGER_VIEW); const r = useData<Receipt>(allowed ? `/admin/supplier-payments/${id}` : null); const x = r.data;
+  const { can } = useAdmin(); const allowed = can(P.LEDGER_VIEW); const r = useData<Receipt>(allowed ? `/admin/supplier-payments/${id}` : null); const x = r.data; const store = useDocStore();
   if (!allowed) return <Denied title="Payment receipt" what="see supplier payments" />;
-  const rows: [string, React.ReactNode][] = x ? [['Supplier', <>{x.supplier.name}{[x.supplier.phone, x.supplier.address].filter(Boolean).map((v) => <span key={v} className="block">{v}</span>)}</>], ['Paid by', <>{METHOD_LABEL[x.method] ?? x.method}{x.account && <span className="block">{x.account.name}</span>}</>], ['Reference', x.reference || '—'], ...(x.purchase ? [['Purchase', x.purchase.purchaseNumber] as [string, string]] : []), ['Note', x.note || '—'], ['Entered by', x.createdByName ?? '—']] : [];
+  const title = x?.reversalOfId ? 'Payment reversal' : 'Payment receipt'; const method = x && (METHOD_LABEL[x.method] ?? x.method);
   return <State {...r}>{x && <>
-    <div className="no-print"><Head title={x.reversalOfId ? 'Payment reversal' : 'Payment receipt'}><Link href={`/suppliers/${x.supplier.id}`} className="btn btn-outline btn-sm">Back</Link><button type="button" className="btn btn-sm" onClick={() => window.print()}><Printer size={16} aria-hidden />Print</button></Head></div>
-    <article className="panel mx-auto max-w-3xl p-8">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5"><div><Logo className="h-10 w-auto text-brand" /><p className="mt-3"><b className="text-ink">{x.reversalOfId ? 'Payment reversal' : 'Payment receipt'}</b><br />{date(x.paidAt)}</p></div><p className="ml-auto text-right">Amount<br /><b className="text-3xl text-ink">{formatBDT(x.amount)}</b></p></div>
-      {x.reversedBy && <p role="status" className="mt-5 rounded-xl border border-brand bg-soft p-3 text-ink"><b>Reversed on {date(x.reversedBy.paidAt)}.</b> {x.reversedBy.note} <Link className="no-print font-semibold text-brand underline" href={`/supplier-payments/${x.reversedBy.id}/receipt`}>See the reversal</Link></p>}
-      {x.reversalOfId && <p className="mt-5 text-ink">This cancels an earlier payment. <Link className="no-print font-semibold text-brand underline" href={`/supplier-payments/${x.reversalOfId}/receipt`}>See that payment</Link></p>}
-      <dl className="my-5 grid gap-3 sm:grid-cols-[10rem_1fr]">{rows.map(([k, v]) => <div key={k} className="contents"><dt className="font-semibold text-ink">{k}</dt><dd>{v}</dd></div>)}</dl>
-      <p className="border-t border-line pt-4 text-lg"><b className="text-ink">{x.isAdvance ? 'Advance to the Supplier after this entry' : 'Balance to pay after this entry'}: {owed(x.balanceAfter)}</b></p>
-    </article>
+    <div className="no-print"><Head title={title}><Link href={`/suppliers/${x.supplier.id}`} className="btn btn-outline btn-sm">Back</Link><PrintButton disabled={!store} /></Head></div>
+    {store && <Doc logo={docLogo} store={store} label={title} title={x.reversalOfId ? 'Payment Reversal' : 'Payment Receipt'} badge={x.reversedBy ? { text: 'Reversed', tone: 'bad' } : x.reversalOfId ? { text: 'Reversal', tone: 'bad' } : { text: 'Paid', tone: 'ok' }}
+      facts={[['Date', docTime(x.paidAt)], ['Payment Method', method], ['Reference', x.reference || '—'], ['Purchase', x.purchase?.purchaseNumber ?? '—']]}
+      parties={[{ heading: 'Paid to', name: x.supplier.name, lines: [x.supplier.address, x.supplier.phone] }, { heading: 'Paid by', name: store.name, lines: [x.account && `Wallet: ${x.account.name}`, `Entered by: ${x.createdByName ?? '—'}`] }]} thanks={[`Thank you for working with ${store.name}`, 'Please keep this receipt for your records.']}>
+      {x.reversedBy && <p role="status" className="doc-alert"><b>Reversed on {docTime(x.reversedBy.paidAt)}.</b> {x.reversedBy.note} <Link className="no-print" href={`/supplier-payments/${x.reversedBy.id}/receipt`}>See the reversal</Link></p>}
+      {x.reversalOfId && <p className="doc-alert">This cancels an earlier payment. <Link className="no-print" href={`/supplier-payments/${x.reversalOfId}/receipt`}>See that payment</Link></p>}
+      <DocColumns left={<><DocInfo title="Payment Information" rows={[['Payment Method', method], ...(x.reference ? [['Reference', x.reference] as [string, string]] : [])]} />{x.note && <DocNotes><p>{x.note}</p></DocNotes>}</>}
+        right={<DocTotals rows={[]} bar={[x.reversalOfId ? 'Amount Reversed' : 'Amount Paid', docMoney(x.amount.replace('-', ''))]} after={[x.isAdvance ? 'Advance to the Supplier after this entry' : 'Balance to pay after this entry', docMoney(x.balanceAfter.replace('-', ''))]} />} />
+    </Doc>}
   </>}</State>;
 }
 
@@ -94,7 +95,7 @@ export async function download(url: string, name: string) {
 
 const due = (o: OpenPayableDTO) => (o.dueInDays === null ? null : o.dueInDays < 0 ? `${-o.dueInDays} ${o.dueInDays === -1 ? 'day' : 'days'} overdue` : o.dueInDays === 0 ? 'Due today' : `Due in ${o.dueInDays} ${o.dueInDays === 1 ? 'day' : 'days'}`);
 
-/** What is owed to each Supplier, with the invoices still open (payments and returns pay the oldest first). Pay takes the payment right here. */
+/** What is owed to each Supplier, with the invoices still open (a payment made with a Purchase pays that Purchase; other payments and returns pay the oldest first). Pay takes the payment right here. */
 export function PayableReport() {
   const { can } = useAdmin(); const allowed = can(P.LEDGER_VIEW); const r = useData<Payable>(allowed ? '/admin/reports/payable' : null); const [paying, setPaying] = useState<Payable['rows'][number] | null>(null); const [open, setOpen] = useState<string | null>(null); const d = r.data;
   if (!allowed) return <Denied title="Payable report" what="see what is owed to suppliers" />;

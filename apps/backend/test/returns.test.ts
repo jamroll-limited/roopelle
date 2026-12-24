@@ -311,6 +311,27 @@ describe('Writing Unfit stock off', () => {
 });
 
 describe('Supplier return', () => {
+  it('pays the oldest unpaid Purchase first on the payable report and skips one already paid in full', async () => {
+    const m = await man(); const s = await supplier(); const v = await stocked(s, 20, '25'); // 500.00 unpaid, bought today
+    const day = (n: number) => new Date(Date.now() - n * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
+    const other = (await admin.post('/admin/products').send(productBody({}, { stockQuantity: 0 })).expect(201)).body.variants[0].id as string;
+    const buy = async (days: number, unitCost: string, o = {}) => (await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: day(days), lines: [{ variantId: other, quantity: 1, unitCost, batchCode: uniq('B') }], ...o }).expect(201)).body.id as string;
+    const oldest = await buy(20, '300'); await buy(10, '200', { paidNow: '200', paymentMethod: 'CASH' });
+    const latest = (await t.db.purchase.findFirstOrThrow({ where: { supplierId: s.id, id: { not: oldest } }, orderBy: { number: 'asc' } })).id;
+    const row = async () => {
+      const r = (await admin.get('/admin/reports/payable').expect(200)).body.rows.find((x: { id: string }) => x.id === s.id) as { balance: string; open: { purchaseId: string; remaining: string }[] };
+      expect(fromMinor(r.open.reduce((n, o) => n + toMinor(o.remaining), 0))).toBe(r.balance);
+      return r.open.map((o) => [o.purchaseId, o.remaining]);
+    };
+    await admin.post(`/admin/suppliers/${s.id}/payments`).send({ amount: '250', method: 'CASH' }).expect(201);
+    expect(await row()).toEqual([[oldest, '50.00'], [latest, '500.00']]);
+    const { o, ret } = await received(m, v, 4);
+    await check(admin, ret, [{ fit: 0, unfit: 4, reason: 'Expired' }]).expect(200);
+    const [u] = await unfitOf(admin, o.id);
+    await admin.post(`/admin/unfit/${u.id}/supplier-return`).send({ quantity: 3 }).expect(200); // 75.00: 50 to the oldest, 25 to the next
+    expect(await row()).toEqual([[latest, '475.00']]);
+  });
+
   it('removes the units from the Unfit list and credits the Supplier ledger at Batch cost', async () => {
     const m = await man(); const s = await supplier(); const v = await stocked(s, 20, '25');
     const store = await staff(['STORE']);

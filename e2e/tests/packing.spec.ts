@@ -71,7 +71,7 @@ test('Store packs Confirmed orders from the packing list, prints invoices and la
 
   for (const o of [a, b]) {
     const invoice = print.getByRole('article', { name: `Invoice ${o.invoice}` }); const label = print.getByRole('article', { name: `Label ${o.invoice}` });
-    await expect(invoice).toContainText(o.number); await expect(invoice).toContainText('Packing Buyer'); await expect(invoice).toContainText(`Packing ${sku}`); await expect(invoice).toContainText('Collect');
+    await expect(invoice).toContainText(o.number); await expect(invoice).toContainText('Packing Buyer'); await expect(invoice).toContainText(`Packing ${sku}`); await expect(invoice).toContainText('Balance Due');
     await expect(label).toContainText('Cash to collect'); await expect(label).toContainText('Delivery partner');
     expect(await scan(label.getByRole('img', { name: `Barcode of invoice number ${o.invoice}` })), 'label barcode').toBe(String(o.invoice));
     const d = await detail(o.id);

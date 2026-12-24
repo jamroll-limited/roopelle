@@ -1,6 +1,6 @@
 {
   "extends": "../config/tsconfig.base.json",
-  "compilerOptions": { "module": "Node16", "moduleResolution": "Node16", "outDir": "dist", "rootDir": "src", "types": [] },
+  "compilerOptions": { "module": "Node16", "moduleResolution": "Node16", "outDir": "dist", "rootDir": "src", "types": [], "jsx": "react-jsx" },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"]
 }

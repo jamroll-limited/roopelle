@@ -9,7 +9,7 @@ import { Field, Form } from './form';
 import { useAdmin } from './shell';
 import { A, Head, label, useData } from './ui';
 
-interface Hit { id: string; sku: string | null; label: string; price: string; onHand: number; trackInventory: boolean; allowBackorder: boolean }
+export interface Hit { id: string; sku: string | null; label: string; price: string; onHand: number; trackInventory: boolean; allowBackorder: boolean }
 interface Line extends Hit { quantity: string }
 interface Division { id: string; name: string; districts: { id: string; name: string; stations: { id: string; name: string }[] }[] }
 interface Known { phone: string; linked?: boolean; customer: null | { id: string; name: string; phone: string | null; tag: string; extraPhones?: { id: string; phoneKey: string }[]; ordersCount: number; deliveredCount: number; returnedCount: number; rejectedCount: number; addresses: { id: string; label: string | null; line1: string; district: string; policeStationId: string | null; policeStation: { name: string } | null }[] } }
@@ -24,11 +24,11 @@ interface Short { needed: number; available: number; message: string }
 interface Saved { id: string; orderNumber: string }
 
 const Denied = ({ title, what }: { title: string; what: string }) => <><Head title={title} /><p role="alert" className="panel">You do not have permission to {what}.</p></>;
-const money = (s: string) => { try { return toMinor(s.trim() || '0'); } catch { return 0; } };
-const stock = (l: Hit) => (l.trackInventory ? `${l.onHand} in stock${l.allowBackorder ? ', backorder allowed' : ''}` : 'stock not tracked');
+export const money = (s: string) => { try { return toMinor(s.trim() || '0'); } catch { return 0; } };
+export const stock = (l: Hit) => `${l.onHand} in stock${l.allowBackorder ? ', backorder allowed' : ''}`;
 
 /** Search-as-you-type over products with their price and stock; picking one adds it to the order. */
-function ProductSearch({ onPick }: { onPick: (v: Hit) => void }) {
+export function ProductSearch({ onPick }: { onPick: (v: Hit) => void }) {
   const [term, setTerm] = useState(''); const [ask, setAsk] = useState(''); const [open, setOpen] = useState(false); const id = useId();
   useEffect(() => { const t = setTimeout(() => setAsk(term.trim()), 250); return () => clearTimeout(t); }, [term]);
   const r = useData<Hit[]>(open ? `/admin/orders/variants?q=${encodeURIComponent(ask)}` : null);
