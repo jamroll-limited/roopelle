@@ -3,17 +3,37 @@ FROM node:22-slim AS build
 ARG APP
 ARG API_INTERNAL_URL=http://backend:4000
 ARG NEXT_PUBLIC_SITE_URL=http://localhost:3000
-ENV API_INTERNAL_URL=$API_INTERNAL_URL NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
+ARG NEXT_PUBLIC_ADMIN_URL=
+ARG NEXT_PUBLIC_STOREFRONT_URL=http://localhost:3000
+ENV API_INTERNAL_URL=$API_INTERNAL_URL \
+    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
+    NEXT_PUBLIC_ADMIN_URL=$NEXT_PUBLIC_ADMIN_URL \
+    NEXT_PUBLIC_STOREFRONT_URL=$NEXT_PUBLIC_STOREFRONT_URL \
+    NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@10.18.3 --activate
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/admin/package.json apps/admin/
+COPY apps/backend/package.json apps/backend/
+COPY apps/storefront/package.json apps/storefront/
+COPY e2e/package.json e2e/
+COPY packages/config/package.json packages/config/
+COPY packages/shared/package.json packages/shared/
+RUN pnpm install --frozen-lockfile
 COPY . .
-RUN pnpm install --frozen-lockfile && pnpm --filter @roopelle/shared build && pnpm --filter @roopelle/$APP build
+RUN pnpm --filter @roopelle/shared build && pnpm --filter @roopelle/$APP build
+
 FROM node:22-slim
 ARG APP
 ARG PORT=3000
-ENV NODE_ENV=production PORT=$PORT APP=$APP
+ENV NODE_ENV=production \
+    PORT=$PORT \
+    APP=$APP \
+    HOSTNAME=0.0.0.0 \
+    NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 COPY --from=build --chown=node:node /app ./
 USER node
 WORKDIR /app/apps/$APP
-CMD ["sh", "-c", "npx next start -p $PORT"]
+EXPOSE $PORT
+CMD ["sh", "-c", "./node_modules/.bin/next start -p $PORT -H 0.0.0.0"]

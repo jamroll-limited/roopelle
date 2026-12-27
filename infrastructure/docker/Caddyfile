@@ -1,0 +1,35 @@
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	handle /api/v1/* {
+		reverse_proxy backend:4000
+	}
+
+	handle /media/* {
+		reverse_proxy backend:4000
+	}
+
+	handle {
+		reverse_proxy storefront:3000
+	}
+}
+
+www.{$SITE_DOMAIN} {
+	redir https://{$SITE_DOMAIN}{uri} permanent
+}
+
+{$ADMIN_DOMAIN} {
+	encode zstd gzip
+
+	handle /api/v1/* {
+		reverse_proxy backend:4000
+	}
+
+	handle /media/* {
+		reverse_proxy backend:4000
+	}
+
+	handle {
+		reverse_proxy admin:3001
+	}
+}

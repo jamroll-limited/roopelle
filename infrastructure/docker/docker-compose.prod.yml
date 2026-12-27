@@ -1,0 +1,138 @@
+# Production stack: Redis 7, Backend API, Backend Worker, Storefront, Admin, and Caddy (auto HTTPS).
+# Usage:
+#   cp infrastructure/docker/.env.production.example infrastructure/docker/.env.production
+#   # fill in infrastructure/docker/.env.production
+#   ./scripts/deploy-vps.sh
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    image: roopelle-backend:latest
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.backend
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      WORKER_MODE: 'false'
+      COOKIE_SECURE: 'true'
+      TRUST_PROXY: '1'
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - uploads:/app/apps/backend/uploads
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4000/api/v1/health').then(r=>r.json()).then(d=>process.exit(d.status==='ok'&&d.redis==='up'?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  worker:
+    image: roopelle-backend:latest
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      WORKER_MODE: 'true'
+      COOKIE_SECURE: 'true'
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    volumes:
+      - uploads:/app/apps/backend/uploads
+
+  storefront:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.next
+      args:
+        APP: storefront
+        PORT: 3000
+        API_INTERNAL_URL: http://backend:4000
+        NEXT_PUBLIC_SITE_URL: https://${SITE_DOMAIN}
+        NEXT_PUBLIC_ADMIN_URL: https://${ADMIN_DOMAIN}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      API_INTERNAL_URL: http://backend:4000
+      NEXT_PUBLIC_SITE_URL: https://${SITE_DOMAIN}
+      NEXT_PUBLIC_ADMIN_URL: https://${ADMIN_DOMAIN}
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  admin:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.next
+      args:
+        APP: admin
+        PORT: 3001
+        API_INTERNAL_URL: http://backend:4000
+        NEXT_PUBLIC_STOREFRONT_URL: https://${SITE_DOMAIN}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      API_INTERNAL_URL: http://backend:4000
+      NEXT_PUBLIC_STOREFRONT_URL: https://${SITE_DOMAIN}
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+      storefront:
+        condition: service_started
+      admin:
+        condition: service_started
+
+volumes:
+  redisdata:
+  uploads:
+  caddy_data:
+  caddy_config:
