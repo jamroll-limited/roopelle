@@ -29,6 +29,12 @@ done
 
 SITE_DOMAIN="$(read_env_var SITE_DOMAIN)"
 ADMIN_DOMAIN="$(read_env_var ADMIN_DOMAIN)"
+BACKEND_HOST_PORT="$(read_env_var BACKEND_HOST_PORT)"
+STOREFRONT_HOST_PORT="$(read_env_var STOREFRONT_HOST_PORT)"
+ADMIN_HOST_PORT="$(read_env_var ADMIN_HOST_PORT)"
+BACKEND_HOST_PORT="${BACKEND_HOST_PORT:-4200}"
+STOREFRONT_HOST_PORT="${STOREFRONT_HOST_PORT:-3200}"
+ADMIN_HOST_PORT="${ADMIN_HOST_PORT:-3201}"
 
 echo "==> Building production Docker images..."
 "${COMPOSE[@]}" build backend storefront admin
@@ -39,7 +45,7 @@ echo "==> Starting Redis..."
 echo "==> Applying Prisma database migrations..."
 "${COMPOSE[@]}" run --rm --no-deps backend ./node_modules/.bin/prisma migrate deploy
 
-echo "==> Starting all production services (backend, worker, storefront, admin, caddy)..."
+echo "==> Starting production services (backend, worker, storefront, admin)..."
 "${COMPOSE[@]}" up -d --remove-orphans
 
 echo "==> Checking service status..."
@@ -50,8 +56,13 @@ for i in {1..15}; do
   if "${COMPOSE[@]}" exec -T backend node -e "fetch('http://127.0.0.1:4000/api/v1/health').then(r=>r.json()).then(d=>{console.log(JSON.stringify(d));process.exit(d.status==='ok'&&d.redis==='up'?0:1)}).catch(()=>process.exit(1))"; then
     echo ""
     echo "Deployment complete!"
-    echo "  Storefront: https://${SITE_DOMAIN}"
-    echo "  Admin:      https://${ADMIN_DOMAIN}"
+    echo "  Local upstreams (for Host Nginx):"
+    echo "    Backend API: http://127.0.0.1:${BACKEND_HOST_PORT}"
+    echo "    Storefront:  http://127.0.0.1:${STOREFRONT_HOST_PORT}"
+    echo "    Admin:       http://127.0.0.1:${ADMIN_HOST_PORT}"
+    echo "  Public URLs (once Nginx + Certbot are configured):"
+    echo "    Storefront:  https://${SITE_DOMAIN}"
+    echo "    Admin:       https://${ADMIN_DOMAIN}"
     exit 0
   fi
   sleep 2
