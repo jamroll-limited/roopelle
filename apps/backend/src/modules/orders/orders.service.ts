@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
-import { canTransition, fromMinor, isUnpaidOnline, normalizeBdPhone, ORDER_SMS_PURPOSE, ORDER_TRANSITIONS, toMinor, type CheckoutInput, type DeliveryOutcomeInput, type ManualOrderInput, type OrderConfirmInput, type OrderStatus } from '@roopelle/shared';
+import { BD_PHONE_REGEX, canTransition, fromMinor, isUnpaidOnline, normalizeBdPhone, ORDER_SMS_PURPOSE, ORDER_TRANSITIONS, toMinor, type AssignablePartnerOptionDTO, type CheckoutInput, type CustomDeliveryManDTO, type CustomDeliveryManInput, type CustomDeliveryStatus, type CustomDeliveryStatusUpdateInput, type DeliveryOutcomeInput, type DirectHandOverInput, type ManualOrderInput, type OrderConfirmInput, type OrderStatus, type PartnerKind } from '@roopelle/shared';
 import { postOnlinePayment } from '../accounts/post.js';
 import { config } from '../../config.js';
 import { hashToken, newToken, type AppRequest } from '../../common/auth.js';
@@ -39,7 +39,7 @@ const money = (d: Prisma.Decimal) => toMinor(d.toFixed(2));
 
 /** Customer-facing view: no internal costs, stock references, staff IDs, request metadata or token hash. */
 export function orderDto(o: OrderRow) {
-  const { accessTokenHash: _a, ip: _i, userAgent: _u, stockReleased: _s, advances: _adv, packingPartnerId: _partner, createdById: _creator, targetCreditId: _credit, items, ...rest } = o;
+  const { accessTokenHash: _a, ip: _i, userAgent: _u, stockReleased: _s, advances: _adv, packingPartnerId: _partner, customDeliveryPartnerId: _cdPartner, customDeliveryManName: _cdName, customDeliveryManPhone: _cdPhone, customDeliveryManNote: _cdNote, customDeliveryStatus: _cdStatus, createdById: _creator, targetCreditId: _credit, items, ...rest } = o;
   return { ...rest, items: items.map(({ unitCost: _cost, batchId: _batch, ...item }) => item), orderNumber: orderNumber(o.number) };
 }
 
@@ -385,7 +385,7 @@ export class OrdersService implements OnModuleInit {
     if (OUTCOME_STATUSES.includes(order.status)) throw new BadRequestException('The outcome of this order is already set. Only a Manager can change it.');
     this.assertMove(order, input.outcome);
     const s = settleOutcome(order, input);
-    await this.move(tx, order, s.status, actorId, input.note, { outcomeAt: new Date(), outcomeTotal: s.total, cashCollected: s.cashCollected }, s.total);
+    await this.move(tx, order, s.status, actorId, input.note, { outcomeAt: new Date(), outcomeTotal: s.total, cashCollected: s.cashCollected, ...(order.customDeliveryManName ? { customDeliveryStatus: s.status } : {}) }, s.total);
     await this.stampOutcome(tx, order, s, actorId, input.note);
     await postOutcome(tx, { orderId, orderNumber: orderNumber(order.number), status: s.status, cashCollected: s.cashCollected, actorId, changed: false });
     return s;
@@ -419,7 +419,7 @@ export class OrdersService implements OnModuleInit {
       if (refused < missing + received) throw fieldError('lines', `${item.productName} has ${received} units returned and ${missing} missing, more than the ${refused} now refused`);
     }
     const was = order.status; const to = s.status; const cod = order.paymentMethod === 'cod'; const paid = cod && to !== 'RETURNED';
-    const r = await tx.order.updateMany({ where: { id: orderId, status: was, outcomeAt: order.outcomeAt }, data: { status: to, outcomeAt: new Date(), outcomeTotal: s.total, cashCollected: s.cashCollected, ...(cod ? { paymentStatus: paid ? 'PAID' : 'UNPAID' } : {}) } });
+    const r = await tx.order.updateMany({ where: { id: orderId, status: was, outcomeAt: order.outcomeAt }, data: { status: to, outcomeAt: new Date(), outcomeTotal: s.total, cashCollected: s.cashCollected, ...(order.customDeliveryManName ? { customDeliveryStatus: to } : {}), ...(cod ? { paymentStatus: paid ? 'PAID' : 'UNPAID' } : {}) } });
     if (!r.count) throw new ConflictException('The order was changed by someone else. Reload and try again.');
     await this.customers.reverse(tx, order.userId, was === 'RETURNED' ? 'RETURNED' : 'DELIVERED', order.outcomeTotal ?? order.grandTotal);
     await this.customers.record(tx, order.userId, to === 'RETURNED' ? 'RETURNED' : 'DELIVERED', s.total);
@@ -634,6 +634,225 @@ export class OrdersService implements OnModuleInit {
     const fresh = await this.db.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude });
     if (notify) { await this.sendOrderEmail(fresh, 'confirmed'); await this.orderSms.send(orderId, 'confirmed'); }
     return fresh;
+  }
+
+  /** Active Delivery partners staff can pick directly on an Order Detail page (in-house first, then couriers). */
+  async assignablePartners(): Promise<AssignablePartnerOptionDTO[]> {
+    const rows = await this.db.deliveryPartner.findMany({
+      where: assignablePartner,
+      orderBy: [{ kind: 'asc' }, { name: 'asc' }],
+      select: { id: true, name: true, kind: true, phone: true, employee: { select: { phone: true } } },
+    });
+    return rows.map((p) => ({ id: p.id, name: p.name, kind: p.kind as PartnerKind, phone: p.phone ?? p.employee?.phone ?? null }));
+  }
+
+  /**
+   * Assigns an existing Delivery partner or a custom delivery man (name + phone) to an order, or clears it when both are empty.
+   * Allowed while Pending, Confirmed or Packed. Logs to OrderLog and optionally sends an SMS to the customer.
+   */
+  async assignDeliveryMan(orderId: string, actorId: string, input: CustomDeliveryManInput): Promise<CustomDeliveryManDTO | null> {
+    const format = (name: string | null, phone: string | null) => (name ? (phone ? `${name} (${phone})` : name) : null);
+    const cleanPhone = (raw: string | null) => {
+      if (!raw) return null;
+      const normalized = normalizeBdPhone(raw);
+      return BD_PHONE_REGEX.test(normalized) ? normalized : raw;
+    };
+    const result = await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`);
+      const order = await tx.order.findUnique({ where: { id: orderId }, select: { id: true, status: true, customDeliveryPartnerId: true, customDeliveryManName: true, customDeliveryManPhone: true, customDeliveryManNote: true, customDeliveryStatus: true } });
+      if (!order) throw new NotFoundException('Order not found');
+      if (!['PENDING', 'CONFIRMED', 'PACKED'].includes(order.status)) {
+        throw new BadRequestException(`Delivery man can only be assigned while the order is Pending, Confirmed or Packed (this one is ${order.status})`);
+      }
+
+      let partner: { id: string; name: string; kind: PartnerKind; phone: string | null } | null = null;
+      let nextName: string | null = null;
+      let nextPhone: string | null = null;
+      let nextNote: string | null = null;
+      let nextStatus: CustomDeliveryStatus | null = null;
+
+      if (input.partnerId) {
+        const found = await tx.deliveryPartner.findFirst({
+          where: { id: input.partnerId, ...assignablePartner },
+          select: { id: true, name: true, kind: true, phone: true, employee: { select: { phone: true } } },
+        });
+        if (!found) throw fieldError('partnerId', 'Choose an active Delivery partner');
+        partner = { id: found.id, name: found.name, kind: found.kind as PartnerKind, phone: found.phone ?? found.employee?.phone ?? null };
+        nextName = found.name;
+        nextPhone = cleanPhone(input.phone ?? partner.phone);
+        nextNote = input.note ?? null;
+        nextStatus = input.deliveryStatus ?? ((order.customDeliveryStatus as CustomDeliveryStatus | null) ?? 'ASSIGNED');
+      } else if (input.name) {
+        nextName = input.name;
+        nextPhone = cleanPhone(input.phone ?? null);
+        nextNote = input.note ?? null;
+        nextStatus = input.deliveryStatus ?? ((order.customDeliveryStatus as CustomDeliveryStatus | null) ?? 'ASSIGNED');
+      } else if (input.phone || input.note) {
+        throw fieldError('name', 'Enter the delivery man name or choose a Delivery partner');
+      }
+
+      const beforeText = format(order.customDeliveryManName, order.customDeliveryManPhone);
+      const afterText = format(nextName, nextPhone);
+      await tx.order.update({
+        where: { id: orderId },
+        data: { customDeliveryPartnerId: partner?.id ?? null, customDeliveryManName: nextName, customDeliveryManPhone: nextPhone, customDeliveryManNote: nextNote, customDeliveryStatus: nextStatus },
+      });
+      if (beforeText !== afterText || (order.customDeliveryPartnerId ?? null) !== (partner?.id ?? null) || (order.customDeliveryManNote ?? null) !== nextNote) {
+        await tx.orderLog.create({
+          data: { orderId, actorId, field: 'deliveryMan', fromValue: beforeText, toValue: afterText ?? 'Unassigned', note: nextNote ?? undefined },
+        });
+      }
+      if (!nextName) return null;
+      return {
+        partnerId: partner?.id ?? null,
+        partner: partner ? { id: partner.id, name: partner.name, kind: partner.kind } : null,
+        name: nextName,
+        phone: nextPhone,
+        note: nextNote,
+        status: nextStatus,
+        custom: !partner,
+      } satisfies CustomDeliveryManDTO;
+    });
+
+    if (result && input.notifyCustomer) {
+      await this.orderSms.sendDeliveryManAssigned(orderId, { deliveryManName: result.name, deliveryManPhone: result.phone });
+    }
+    return result;
+  }
+
+  /**
+   * Updates the delivery status for an order with an assigned Custom Delivery Man (`ASSIGNED`, `PICKED_UP`, `OUT_FOR_DELIVERY`, `ON_HOLD`, `DELIVERY_FAILED`).
+   * Moving to `PICKED_UP`, `OUT_FOR_DELIVERY`, `ON_HOLD` or `DELIVERY_FAILED` from `CONFIRMED` or `PACKED` also transitions the order to `HANDED_OVER`
+   * (packing first if `CONFIRMED`) so the order lifecycle stays consistent.
+   */
+  async updateDeliveryStatus(orderId: string, actorId: string, input: CustomDeliveryStatusUpdateInput) {
+    const DELIVERY_LABELS: Record<CustomDeliveryStatusUpdateInput['status'], string> = {
+      ASSIGNED: 'Assigned',
+      PICKED_UP: 'Picked up',
+      OUT_FOR_DELIVERY: 'Out for delivery',
+      ON_HOLD: 'On hold',
+      DELIVERY_FAILED: 'Delivery failed',
+    };
+    const out = await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`);
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: {
+          ...orderInclude,
+          customDeliveryPartner: { select: { id: true, name: true, kind: true } },
+          handoverItems: { where: { open: true }, take: 1, select: { id: true } },
+          consignment: { select: { state: true } },
+        },
+      });
+      if (!order) throw new NotFoundException('Order not found');
+      if (!order.customDeliveryManName) throw new BadRequestException('Assign a delivery man before updating delivery status');
+      if (['REJECTED', 'CANCELLED', 'DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'].includes(order.status)) {
+        throw new BadRequestException(`This order is closed (${order.status}), so delivery status cannot be changed`);
+      }
+
+      const prevStatus = order.customDeliveryStatus;
+      let orderStatus: OrderStatus = order.status;
+      let movedToHandedOver = false;
+
+      if (input.status === 'ASSIGNED') {
+        if (order.status === 'HANDED_OVER') throw new BadRequestException('Order is already Handed over; choose Picked up, Out for delivery, On hold or Delivery failed');
+        await tx.order.update({ where: { id: orderId }, data: { customDeliveryStatus: 'ASSIGNED' } });
+      } else {
+        if (order.status === 'PENDING') throw new BadRequestException('Confirm the order before marking it picked up or out for delivery');
+        if (order.status === 'CONFIRMED' || order.status === 'PACKED') {
+          if (order.handoverItems.length) throw new BadRequestException('This order is already in an open Handover');
+          if (order.consignment && ['STARTED', 'BOOKED', 'TIMED_OUT'].includes(order.consignment.state)) {
+            throw new BadRequestException('This order already has a Pathao booking');
+          }
+          if (order.status === 'CONFIRMED') {
+            await this.move(tx, order, 'PACKED', actorId, 'Packed for direct delivery');
+          }
+          const who = order.customDeliveryManPhone ? `${order.customDeliveryManName} (${order.customDeliveryManPhone})` : order.customDeliveryManName;
+          const hoNote = `${DELIVERY_LABELS[input.status]} — ${who}${input.note ? ` (${input.note})` : ''}`;
+          await this.handOverIn(tx, orderId, actorId, hoNote);
+          orderStatus = 'HANDED_OVER';
+          movedToHandedOver = true;
+        }
+        await tx.order.update({ where: { id: orderId }, data: { customDeliveryStatus: input.status } });
+      }
+
+      if (prevStatus !== input.status || input.note) {
+        await tx.orderLog.create({
+          data: { orderId, actorId, field: 'deliveryStatus', fromValue: prevStatus, toValue: input.status, note: input.note },
+        });
+      }
+
+      return {
+        status: orderStatus,
+        movedToHandedOver,
+        deliveryMan: {
+          partnerId: order.customDeliveryPartnerId,
+          partner: order.customDeliveryPartner ? { id: order.customDeliveryPartner.id, name: order.customDeliveryPartner.name, kind: order.customDeliveryPartner.kind as PartnerKind } : null,
+          name: order.customDeliveryManName,
+          phone: order.customDeliveryManPhone,
+          note: order.customDeliveryManNote,
+          status: input.status,
+          custom: !order.customDeliveryPartnerId,
+        } satisfies CustomDeliveryManDTO,
+      };
+    });
+
+    if (input.notifyCustomer) {
+      if (out.movedToHandedOver || input.status === 'OUT_FOR_DELIVERY') {
+        if (out.movedToHandedOver) await this.notifyHandedOver(orderId).catch((e: Error) => this.log.warn(e.message));
+        await this.orderSms.send(orderId, 'handedOver', { deliveryManName: out.deliveryMan.name, deliveryManPhone: out.deliveryMan.phone ?? undefined });
+      } else {
+        await this.orderSms.sendDeliveryStatusUpdate(orderId, DELIVERY_LABELS[input.status], { deliveryManName: out.deliveryMan.name, deliveryManPhone: out.deliveryMan.phone });
+      }
+    }
+    return { id: orderId, status: out.status, deliveryMan: out.deliveryMan };
+  }
+
+  /**
+   * Direct handover of a Packed order to its assigned Custom Delivery Man, bypassing barcode Handover scanning.
+   * Refuses if the order is not Packed, has no assigned delivery man, is in an open Handover, or has a Pathao booking.
+   */
+  async handOverDirect(orderId: string, actorId: string, input: DirectHandOverInput) {
+    const handed = await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`);
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        select: {
+          id: true, status: true, customDeliveryPartnerId: true, customDeliveryManName: true, customDeliveryManPhone: true, customDeliveryManNote: true,
+          customDeliveryPartner: { select: { id: true, name: true, kind: true } },
+          handoverItems: { where: { open: true }, take: 1, select: { id: true } },
+          consignment: { select: { state: true } },
+        },
+      });
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.status !== 'PACKED') throw new BadRequestException(`Only a Packed order can be handed over (this one is ${order.status})`);
+      if (!order.customDeliveryManName) throw new BadRequestException('Assign a delivery man before handing over directly');
+      if (order.handoverItems.length) throw new BadRequestException('This order is already in an open Handover');
+      if (order.consignment && ['STARTED', 'BOOKED', 'TIMED_OUT'].includes(order.consignment.state)) {
+        throw new BadRequestException('This order already has a Pathao booking');
+      }
+      const who = order.customDeliveryManPhone ? `${order.customDeliveryManName} (${order.customDeliveryManPhone})` : order.customDeliveryManName;
+      const note = `Handed over to ${who}${input.note ? ` — ${input.note}` : ''}`;
+      await this.handOverIn(tx, orderId, actorId, note);
+      await tx.order.update({ where: { id: orderId }, data: { customDeliveryStatus: 'OUT_FOR_DELIVERY' } });
+      return {
+        deliveryMan: {
+          partnerId: order.customDeliveryPartnerId,
+          partner: order.customDeliveryPartner ? { id: order.customDeliveryPartner.id, name: order.customDeliveryPartner.name, kind: order.customDeliveryPartner.kind as PartnerKind } : null,
+          name: order.customDeliveryManName,
+          phone: order.customDeliveryManPhone,
+          note: order.customDeliveryManNote,
+          status: 'OUT_FOR_DELIVERY' as const,
+          custom: !order.customDeliveryPartnerId,
+        } satisfies CustomDeliveryManDTO,
+      };
+    });
+
+    if (input.notifyCustomer) {
+      await this.notifyHandedOver(orderId).catch((e: Error) => this.log.warn(e.message));
+      await this.orderSms.send(orderId, 'handedOver', { deliveryManName: handed.deliveryMan.name, deliveryManPhone: handed.deliveryMan.phone ?? undefined });
+    }
+    return { id: orderId, status: 'HANDED_OVER' as const, deliveryMan: handed.deliveryMan };
   }
 
   async expireUnpaid() {

@@ -123,6 +123,11 @@ export type PartnerKind = (typeof PARTNER_KINDS)[number];
 export type PartnerSource = 'station' | 'zone' | 'fallback';
 /** A booked Pathao consignment or its delivery outcome. */
 export const SHIPMENT_STATUSES = ['BOOKED', 'DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'] as const;
+/** Delivery progress statuses for a Custom Delivery Man assigned directly on an order. */
+export const CUSTOM_DELIVERY_PROGRESS_STATUSES = ['ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'ON_HOLD', 'DELIVERY_FAILED'] as const;
+export type CustomDeliveryProgressStatus = (typeof CUSTOM_DELIVERY_PROGRESS_STATUSES)[number];
+export const CUSTOM_DELIVERY_STATUSES = [...CUSTOM_DELIVERY_PROGRESS_STATUSES, 'DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'] as const;
+export type CustomDeliveryStatus = (typeof CUSTOM_DELIVERY_STATUSES)[number];
 
 export const PRODUCT_COLLECTION_SOURCES = ['manual', 'featured', 'bestsellers', 'latest', 'on_sale', 'trending', 'category', 'promotion'] as const;
 export type ProductCollectionSource = (typeof PRODUCT_COLLECTION_SOURCES)[number];

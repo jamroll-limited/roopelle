@@ -14,6 +14,7 @@ const include = {
   addresses: { where: { type: 'SHIPPING' }, include: { policeStation: { select: { id: true, name: true, zoneId: true, deliveryPartnerId: true } } } },
   advances: verifiedAdvances,
   packingPartner: { select: { id: true, name: true, kind: true } },
+  customDeliveryPartner: { select: { id: true, name: true, kind: true } },
 } satisfies Prisma.OrderInclude;
 type Row = Prisma.OrderGetPayload<{ include: typeof include }>;
 
@@ -28,11 +29,14 @@ export function cashToCollect(o: Pick<Row, 'paymentStatus' | 'grandTotal'> & { o
   return fromMinor(Math.max(0, toMinor((o.outcomeTotal ?? o.grandTotal).toFixed(2)) - verifiedTotal(o.advances)));
 }
 
+export interface PrintDeliveryMan { name: string; phone: string | null; partnerId: string | null; custom: boolean }
+const deliveryManOf = (o: Row): PrintDeliveryMan | null => (o.customDeliveryManName ? { name: o.customDeliveryManName, phone: o.customDeliveryManPhone, partnerId: o.customDeliveryPartnerId, custom: !o.customDeliveryPartnerId } : null);
+
 export interface PrintLine { id: string; productName: string; variantName: string | null; sku: string | null; imageUrl: string | null; unitPrice: string; quantity: number; lineTotal: string }
 /** Everything the invoice and the label show for one order. Money is a 2-place string; `deliveryDate` is YYYY-MM-DD. */
 export interface PrintOrder {
   id: string; orderNumber: string; invoiceNumber: number | null; placedAt: Date; deliveryDate: string | null;
-  customerName: string; phone: string; address: string; policeStation: string | null; partner: PartnerRefDTO | null;
+  customerName: string; phone: string; address: string; policeStation: string | null; partner: PartnerRefDTO | null; deliveryMan: PrintDeliveryMan | null;
   paymentMethod: string; paymentStatus: string; items: PrintLine[];
   subtotal: string; discountTotal: string; couponCode: string | null; autoDiscountName: string | null; autoDiscountTotal: string | null; shippingTotal: string; shippingMethodName: string | null;
   packagingName: string | null; packagingTotal: string; grandTotal: string; cashToCollect: string;
@@ -45,7 +49,7 @@ function printData(o: Row, partner: StationPartnerDTO | null): PrintOrder {
   return {
     id: o.id, orderNumber: orderNumber(o.number), invoiceNumber: o.invoiceNumber, placedAt: o.placedAt, deliveryDate: o.deliveryDate?.toISOString().slice(0, 10) ?? null,
     customerName: a?.fullName ?? '', phone: a?.phone ?? o.phone, address: a ? [a.line1, a.line2, a.area, a.city, a.district, a.postcode].filter(Boolean).join(', ') : '',
-    policeStation: a?.policeStation?.name ?? null, partner: o.packingPartner ?? partner?.partner ?? null, paymentMethod: o.paymentMethod, paymentStatus: o.paymentStatus,
+    policeStation: a?.policeStation?.name ?? null, partner: o.customDeliveryPartner ?? o.packingPartner ?? partner?.partner ?? null, deliveryMan: deliveryManOf(o), paymentMethod: o.paymentMethod, paymentStatus: o.paymentStatus,
     items: o.items.map((i) => ({ id: i.id, productName: i.productName, variantName: i.variantName, sku: i.sku, imageUrl: i.imageUrl, unitPrice: i.unitPrice.toFixed(2), quantity: i.quantity, lineTotal: i.lineTotal.toFixed(2) })),
     subtotal: o.subtotal.toFixed(2), discountTotal: o.discountTotal.toFixed(2), couponCode: o.couponCode, autoDiscountName: o.autoDiscountName, autoDiscountTotal: o.autoDiscountTotal?.toFixed(2) ?? null, shippingTotal: o.shippingTotal.toFixed(2), shippingMethodName: o.shippingMethodName,
     packagingName: o.packagingName, packagingTotal: o.packagingTotal.toFixed(2), grandTotal: o.grandTotal.toFixed(2), cashToCollect: cashToCollect(o),
@@ -88,7 +92,7 @@ export class PackingService {
       date: d, kind: (!d ? 'none' : d === tomorrow ? 'tomorrow' : d > today ? 'later' : 'overdue') as Kind,
       stations: [...stations].map(([id, orders]) => ({
         policeStationId: id, name: orders[0].addresses[0]?.policeStation?.name ?? 'No Police station', partner: id ? partners.get(id)?.partner ?? null : null,
-        orders: orders.map((o) => ({ id: o.id, orderNumber: orderNumber(o.number), invoiceNumber: o.invoiceNumber, customerName: o.addresses[0]?.fullName ?? '', phone: o.addresses[0]?.phone ?? o.phone, itemCount: o.items.reduce((n, i) => n + i.quantity, 0), paymentMethod: o.paymentMethod, cashToCollect: cashToCollect(o), partner: o.packingPartner ?? (id ? partners.get(id)?.partner ?? null : null) })),
+        orders: orders.map((o) => ({ id: o.id, orderNumber: orderNumber(o.number), invoiceNumber: o.invoiceNumber, customerName: o.addresses[0]?.fullName ?? '', phone: o.addresses[0]?.phone ?? o.phone, itemCount: o.items.reduce((n, i) => n + i.quantity, 0), paymentMethod: o.paymentMethod, cashToCollect: cashToCollect(o), partner: o.customDeliveryPartner ?? o.packingPartner ?? (id ? partners.get(id)?.partner ?? null : null), deliveryMan: deliveryManOf(o) })),
       })).sort((a, b) => Number(a.policeStationId === null) - Number(b.policeStationId === null) || a.name.localeCompare(b.name)),
     })).sort((a, b) => RANK[a.kind] - RANK[b.kind] || (a.date ?? '').localeCompare(b.date ?? ''));
     return { groups, total: rows.length, today, tomorrow };

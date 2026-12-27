@@ -1,4 +1,4 @@
-import type { AccountCategory, AccountType, DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, MoneyMethod, PartnerKind, PartnerSource, RefundStatus, SHIPMENT_STATUSES } from './enums';
+import type { AccountCategory, AccountType, CustomDeliveryStatus, DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, MoneyMethod, PartnerKind, PartnerSource, RefundStatus, SHIPMENT_STATUSES } from './enums';
 /** API response shapes shared by backend, storefront and admin. Money is always a 2-decimal string. */
 export interface Paginated<T> {
   items: T[];
@@ -142,6 +142,16 @@ export interface DeliveryPartnerDTO {
   zones: number; stations: number; createdAt: string;
 }
 export interface PartnerRefDTO { id: string; name: string; kind: PartnerKind }
+export interface AssignablePartnerOptionDTO extends PartnerRefDTO { phone: string | null }
+export interface CustomDeliveryManDTO {
+  partnerId: string | null;
+  partner: PartnerRefDTO | null;
+  name: string;
+  phone: string | null;
+  note: string | null;
+  status: CustomDeliveryStatus | null;
+  custom: boolean;
+}
 /** Who delivers to a Police station and which level of the Zone lookup said so. */
 export interface StationPartnerDTO { partner: PartnerRefDTO; source: PartnerSource }
 /** A page of a Delivery man's own records. `partner` is null for an Employee who holds the Role but is not set up as a Delivery partner yet. */

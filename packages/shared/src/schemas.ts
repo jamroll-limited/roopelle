@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BD_PHONE_REGEX, normalizeBdPhone } from './bd';
-import { ACCOUNT_TYPES, BANNER_LINK_TYPES, BANNER_PLACEMENTS, CUSTOMER_TAGS, HOMEPAGE_SECTION_TYPES, MONEY_METHODS, ORDER_SOURCES, ORDER_STATUSES, PARTNER_KINDS, PRODUCT_COLLECTION_SOURCES, PRODUCT_SORTS, SUPPLIER_PAYMENT_METHODS } from './enums';
+import { ACCOUNT_TYPES, BANNER_LINK_TYPES, BANNER_PLACEMENTS, CUSTOM_DELIVERY_PROGRESS_STATUSES, CUSTOMER_TAGS, HOMEPAGE_SECTION_TYPES, MONEY_METHODS, ORDER_SOURCES, ORDER_STATUSES, PARTNER_KINDS, PRODUCT_COLLECTION_SOURCES, PRODUCT_SORTS, SUPPLIER_PAYMENT_METHODS } from './enums';
 
 /* ---------- primitives ---------- */
 const trimmed = (max = 255) => z.string().trim().max(max);
@@ -576,6 +576,29 @@ export const incompleteConvertSchema = z.object({
 export type IncompleteConvertInput = z.infer<typeof incompleteConvertSchema>;
 export const shipmentInputSchema = z.object({ carrier: trimmed(80).min(1), trackingNumber: trimmed(120).optional(), trackingUrl: z.url({ protocol: /^https?$/, error: 'Enter a link that starts with https://' }).max(500).optional(), notifyCustomer: z.boolean().default(true) });
 export const courierInputSchema = z.object({ carrier: trimmed(80), trackingNumber: trimmed(120).optional(), trackingUrl: z.union([z.literal(''), z.url({ protocol: /^https?$/, error: 'Enter a link that starts with https://' }).max(500)]).optional(), notifyCustomer: z.boolean().default(false) });
+/** Assigns an existing Delivery partner or a custom delivery man (name + phone) directly to an order, or clears it when both partnerId and name are empty. */
+export const customDeliveryManSchema = z.object({
+  partnerId: z.union([z.literal(''), idSchema]).nullish().transform((v) => (v ? v : null)),
+  name: trimmed(120).nullish().transform((v) => (v ? v : null)),
+  phone: trimmed(30).nullish().transform((v) => (v ? v : null)),
+  note: trimmed(500).nullish().transform((v) => (v ? v : null)),
+  deliveryStatus: z.enum(CUSTOM_DELIVERY_PROGRESS_STATUSES).optional(),
+  notifyCustomer: z.boolean().default(false),
+});
+export type CustomDeliveryManInput = z.infer<typeof customDeliveryManSchema>;
+/** Updates the in-progress delivery status of an order with an assigned Custom Delivery Man. Final outcomes use deliveryOutcomeSchema. */
+export const customDeliveryStatusUpdateSchema = z.object({
+  status: z.enum(CUSTOM_DELIVERY_PROGRESS_STATUSES),
+  note: trimmed(500).optional(),
+  notifyCustomer: z.boolean().default(false),
+});
+export type CustomDeliveryStatusUpdateInput = z.infer<typeof customDeliveryStatusUpdateSchema>;
+/** Hands a Packed order directly to its assigned Custom Delivery Man (without barcode Handover scanning). */
+export const directHandOverSchema = z.object({
+  note: trimmed(500).optional(),
+  notifyCustomer: z.boolean().default(false),
+});
+export type DirectHandOverInput = z.infer<typeof directHandOverSchema>;
 export const packagingInputSchema = z.object({ name: trimmed(80).min(1), imageUrl: z.string().max(500).optional().nullable(), price: moneySchema.default('0'), freeOverAmount: moneySchema.optional().nullable(), features: z.array(trimmed(80).min(1)).max(6).default([]), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0) });
 export const couponInputSchema = z.object({
   code: trimmed(50).min(2).transform((v) => v.toUpperCase()).refine((v) => /^[A-Z0-9_-]+$/.test(v), 'Letters, numbers, _ and - only'),

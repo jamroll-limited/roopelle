@@ -3,7 +3,9 @@ import { BD_PHONE_REGEX, normalizeBdPhone, ORDER_SMS_DEFAULTS, ORDER_SMS_PURPOSE
 import { PrismaService } from '../../infra/prisma.service.js';
 import { SmsService } from '../../infra/sms.service.js';
 
-const PURPOSES: string[] = Object.values(ORDER_SMS_PURPOSE);
+const CUSTOM_DELIVERY_ASSIGNED_PURPOSE = 'ORDER_DELIVERY_ASSIGNED';
+const CUSTOM_DELIVERY_STATUS_PURPOSE = 'ORDER_DELIVERY_STATUS';
+const PURPOSES: string[] = [...Object.values(ORDER_SMS_PURPOSE), CUSTOM_DELIVERY_ASSIGNED_PURPOSE, CUSTOM_DELIVERY_STATUS_PURPOSE];
 
 /** What a handover knows about who carries the parcel (tickets 16, 17, 18). */
 export interface HandoverInfo { deliveryManName?: string; deliveryManPhone?: string; trackingUrl?: string }
@@ -40,6 +42,44 @@ export class OrderSmsService {
       await this.sms.send(phone, message, purpose, undefined, orderId);
     } catch (e) {
       this.log.error(`${event} SMS for order ${orderId} failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** Optional SMS when staff assign a Custom Delivery Man before handover; never throws. */
+  async sendDeliveryManAssigned(orderId: string, info: { deliveryManName: string; deliveryManPhone?: string | null }): Promise<void> {
+    try {
+      const o = await this.db.order.findUnique({ where: { id: orderId }, include: { addresses: { where: { type: 'SHIPPING' }, take: 1 } } });
+      if (!o) return;
+      const name = o.addresses[0]?.fullName ?? 'Customer';
+      const who = [info.deliveryManName, info.deliveryManPhone].filter(Boolean).join(' ');
+      const message = `Hi ${name}, Delivery man: ${who} has been assigned to your Roopelle order RP-${o.number}.`;
+      const phone = normalizeBdPhone(o.phone);
+      if (!BD_PHONE_REGEX.test(phone)) {
+        await this.db.smsLog.create({ data: { phone: o.phone, purpose: CUSTOM_DELIVERY_ASSIGNED_PURPOSE, message, result: 'SKIPPED', error: 'Not sent: the order has no valid Customer phone number', orderId } });
+        return;
+      }
+      await this.sms.send(phone, message, CUSTOM_DELIVERY_ASSIGNED_PURPOSE, undefined, orderId);
+    } catch (e) {
+      this.log.error(`deliveryManAssigned SMS for order ${orderId} failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** Optional SMS when staff update the delivery status of a Custom Delivery Man order; never throws. */
+  async sendDeliveryStatusUpdate(orderId: string, statusLabel: string, info: { deliveryManName: string; deliveryManPhone?: string | null }): Promise<void> {
+    try {
+      const o = await this.db.order.findUnique({ where: { id: orderId }, include: { addresses: { where: { type: 'SHIPPING' }, take: 1 } } });
+      if (!o) return;
+      const name = o.addresses[0]?.fullName ?? 'Customer';
+      const who = [info.deliveryManName, info.deliveryManPhone].filter(Boolean).join(' ');
+      const message = `Hi ${name}, delivery status for your Roopelle order RP-${o.number} is now ${statusLabel}. Delivery man: ${who}.`;
+      const phone = normalizeBdPhone(o.phone);
+      if (!BD_PHONE_REGEX.test(phone)) {
+        await this.db.smsLog.create({ data: { phone: o.phone, purpose: CUSTOM_DELIVERY_STATUS_PURPOSE, message, result: 'SKIPPED', error: 'Not sent: the order has no valid Customer phone number', orderId } });
+        return;
+      }
+      await this.sms.send(phone, message, CUSTOM_DELIVERY_STATUS_PURPOSE, undefined, orderId);
+    } catch (e) {
+      this.log.error(`deliveryStatusUpdate SMS for order ${orderId} failed: ${(e as Error).message}`);
     }
   }
 

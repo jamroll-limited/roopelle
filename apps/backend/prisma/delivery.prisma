@@ -25,7 +25,8 @@ model DeliveryPartner {
   employee    User?           @relation(fields: [employeeId], references: [id])
   zones       Zone[]
   stations    PoliceStation[]
-  packingOrders Order[]
+  packingOrders Order[] @relation("OrderPackingPartner")
+  customDeliveryOrders Order[] @relation("OrderCustomDeliveryPartner")
   handovers   Handover[]
   missingGoods MissingGoods[]
   ledgerEntries PartnerLedgerEntry[]

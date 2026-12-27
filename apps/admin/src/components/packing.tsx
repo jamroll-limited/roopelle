@@ -12,13 +12,14 @@ import { Logo } from './logo';
 import { A, day, Empty, Head, Pick, State, Table, useData, useListState } from './ui';
 
 interface Partner { id: string; name: string; kind: string }
-interface ListOrder { id: string; orderNumber: string; invoiceNumber: number | null; customerName: string; phone: string; itemCount: number; paymentMethod: string; cashToCollect: string; partner: Partner | null }
+interface PrintDeliveryMan { name: string; phone: string | null; partnerId: string | null; custom: boolean }
+interface ListOrder { id: string; orderNumber: string; invoiceNumber: number | null; customerName: string; phone: string; itemCount: number; paymentMethod: string; cashToCollect: string; partner: Partner | null; deliveryMan: PrintDeliveryMan | null }
 interface Station { policeStationId: string | null; name: string; partner: Partner | null; orders: ListOrder[] }
 interface Group { date: string | null; kind: 'tomorrow' | 'later' | 'overdue' | 'none'; stations: Station[] }
 interface Packing { groups: Group[]; total: number }
 interface PrintOrder {
   id: string; orderNumber: string; invoiceNumber: number | null; placedAt: string; deliveryDate: string | null;
-  customerName: string; phone: string; address: string; policeStation: string | null; partner: Partner | null; paymentMethod: string; paymentStatus: string;
+  customerName: string; phone: string; address: string; policeStation: string | null; partner: Partner | null; deliveryMan: PrintDeliveryMan | null; paymentMethod: string; paymentStatus: string;
   items: { id: string; productName: string; variantName: string | null; sku: string | null; imageUrl: string | null; unitPrice: string; quantity: number; lineTotal: string }[];
   subtotal: string; discountTotal: string; couponCode: string | null; autoDiscountName: string | null; autoDiscountTotal: string | null; shippingTotal: string; shippingMethodName: string | null; packagingName: string | null; packagingTotal: string; grandTotal: string; cashToCollect: string;
   confirmedAt: string | null; status: string; outcomeTotal: string | null; paidInAdvance: string; customerNote: string | null; addressLines: string[];
@@ -57,7 +58,7 @@ export function PackingList() {
           return <div key={st.policeStationId ?? 'none'} className="mb-4">
             <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">{box(own, `Select all orders for ${st.name}, ${title}`)}<h3 className="font-semibold text-ink">{st.name}</h3><span className="text-sm">Station default: {st.partner?.name ?? 'None'}</span></div>
             <Table heads={[<span key="s" className="sr-only">Select</span>, 'Invoice', 'Order', 'Customer', 'Phone', 'Delivery partner', 'Items', 'Cash to collect']} empty="">
-              {st.orders.map((o) => <tr key={o.id}><td>{box([o.id], `Select ${o.orderNumber}`)}</td><td className="font-semibold text-ink">{o.invoiceNumber}</td><td><A href={`/orders/${o.id}`}>{o.orderNumber}</A></td><td>{o.customerName}</td><td>{o.phone}</td><td>{o.partner?.name ?? 'Not assigned'}</td><td>{o.itemCount}</td><td>{paid(o.cashToCollect) ? 'Paid' : formatBDT(o.cashToCollect)}</td></tr>)}
+              {st.orders.map((o) => <tr key={o.id}><td>{box([o.id], `Select ${o.orderNumber}`)}</td><td className="font-semibold text-ink">{o.invoiceNumber}</td><td><A href={`/orders/${o.id}`}>{o.orderNumber}</A></td><td>{o.customerName}</td><td>{o.phone}</td><td>{o.deliveryMan ? <>{o.deliveryMan.name}{o.deliveryMan.phone && <span className="block text-xs">{o.deliveryMan.phone}</span>}</> : o.partner?.name ?? 'Not assigned'}</td><td>{o.itemCount}</td><td>{paid(o.cashToCollect) ? 'Paid' : formatBDT(o.cashToCollect)}</td></tr>)}
             </Table>
           </div>;
         })}
@@ -82,7 +83,7 @@ function Label({ o }: { o: PrintOrder }) {
   return <article className={`${SHEET} w-[105mm] max-w-full border-2 border-ink p-4 print:p-3`} aria-label={`Label ${o.invoiceNumber}`}>
     <div className="flex items-start justify-between gap-3 border-b-2 border-ink pb-2"><Logo className="h-7 w-auto text-brand" /><p className="text-right text-sm">{o.orderNumber}<br />Delivery {o.deliveryDate ? day(o.deliveryDate) : 'date not set'}</p></div>
     <p className="mt-3 text-sm">Police station</p><p className="text-2xl font-extrabold text-ink">{o.policeStation ?? 'No Police station'}</p>
-    <p className="mt-2 text-sm">Delivery partner</p><p className="text-lg font-bold text-ink">{o.partner?.name ?? 'Not assigned'}</p>
+    <p className="mt-2 text-sm">{o.deliveryMan ? 'Delivery man' : 'Delivery partner'}</p><p className="text-lg font-bold text-ink">{o.deliveryMan ? o.deliveryMan.name : o.partner?.name ?? 'Not assigned'}</p>{o.deliveryMan?.phone && <p className="text-sm font-semibold text-ink">{o.deliveryMan.phone}</p>}
     <div className="mt-3 border-t border-line pt-3"><p className="font-bold text-ink">{o.customerName}</p><p>{o.phone}</p><p className="text-sm">{o.address}</p></div>
     <div className="mt-3 rounded-xl border-2 border-ink p-2 text-center"><p className="text-sm">Cash to collect</p><p className="text-3xl font-extrabold text-ink">{paid(o.cashToCollect) ? 'Paid, collect nothing' : formatBDT(o.cashToCollect)}</p></div>
     <div className="mt-3">{o.invoiceNumber !== null && <Barcode value={String(o.invoiceNumber)} />}</div>
@@ -112,6 +113,6 @@ export function PackingPrint() {
         </> : <p>No orders selected. Choose orders on the <A href="/packing">packing list</A>.</p>}
       </section>
     </div>
-    <div>{store && good.flatMap(({ order: o }) => [<InvoiceDoc key={`i-${o.id}`} o={{ ...o, shipTo: { name: o.customerName, phone: o.phone, lines: o.addressLines } }} store={store} logo={docLogo} image={docImage} />, <Label key={`l-${o.id}`} o={o} />])}</div>
+    <div>{store && good.flatMap(({ order: o }) => [<InvoiceDoc key={`i-${o.id}`} o={{ ...o, shipTo: { name: o.customerName, phone: o.phone, lines: o.addressLines } }} store={store} logo={docLogo} image={docImage} extra={[o.deliveryMan && `Delivery man: ${o.deliveryMan.name}${o.deliveryMan.phone ? ` (${o.deliveryMan.phone})` : ''}`]} />, <Label key={`l-${o.id}`} o={o} />])}</div>
   </>;
 }

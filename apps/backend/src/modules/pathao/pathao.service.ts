@@ -188,18 +188,40 @@ export class PathaoService implements OnModuleInit {
     return results;
   }
 
+  /** Lightweight readiness check for Order Detail: whether Pathao is in test mode or missing credentials. */
+  availability() {
+    return { driver: config.PATHAO_DRIVER, missingConfig: config.PATHAO_DRIVER === 'http' ? missingPathaoConfig(pathaoCredentials()) : [] };
+  }
+
   /**
-   * Books one Packed order with Pathao and hands it over. The Consignment is written as STARTED before the call because Pathao has no
-   * idempotency key: whatever happens next (success, refusal, silence) is on record, and the unique order id keeps a second click from booking twice.
+   * Books one order with Pathao and hands it over. From the Pathao queue (`direct: false`), only Packed orders whose station uses Pathao are accepted.
+   * From Order Detail (`direct: true`), any Confirmed or Packed order with a shipping address can be sent directly (packing Confirmed orders first).
    */
-  async book(orderId: string, actorId: string): Promise<BookResult> {
-    const o = await this.db.order.findUnique({ where: { id: orderId }, include: orderInclude });
+  book(orderId: string, actorId: string): Promise<BookResult> {
+    return this.bookOrder(orderId, actorId, { direct: false });
+  }
+
+  bookDirect(orderId: string, actorId: string): Promise<BookResult> {
+    return this.bookOrder(orderId, actorId, { direct: true });
+  }
+
+  private async bookOrder(orderId: string, actorId: string, { direct }: { direct: boolean }): Promise<BookResult> {
+    let o = await this.db.order.findUnique({ where: { id: orderId }, include: { ...orderInclude, handoverItems: { where: { open: true }, take: 1, select: { id: true } } } });
     const refuse = (reason: string): BookResult => ({ orderId, orderNumber: o ? orderNumber(o.number) : null, ok: false, reason });
     if (!o) return refuse('Order not found');
-    if (o.status !== 'PACKED') return refuse(`Only a Packed order can be booked (this one is ${o.status})`);
+    if (direct) {
+      if (o.status === 'PENDING') return refuse('Confirm the order first before sending to Pathao');
+      if (o.status !== 'CONFIRMED' && o.status !== 'PACKED') return refuse(`Only a Confirmed or Packed order can be sent to Pathao (this one is ${o.status})`);
+      if (o.handoverItems.length) return refuse('This order is already in an open Handover');
+    } else if (o.status !== 'PACKED') {
+      return refuse(`Only a Packed order can be booked (this one is ${o.status})`);
+    }
     const a = o.addresses[0]; const station = a?.policeStation;
-    if (!a || !station) return refuse('The order has no Police station, so its Delivery partner is unknown');
-    if (!(await this.pathaoStations([station])).has(station.id)) return refuse('This order\'s Delivery partner is not Pathao');
+    if (!a) return refuse('This order has no shipping address');
+    if (!direct) {
+      if (!station) return refuse('The order has no Police station, so its Delivery partner is unknown');
+      if (!(await this.pathaoStations([station])).has(station.id)) return refuse('This order\'s Delivery partner is not Pathao');
+    }
 
     const prior = o.consignment;
     if (prior && prior.state !== 'FAILED') {
@@ -210,6 +232,20 @@ export class PathaoService implements OnModuleInit {
     const cash = cashToCollect(o);
     const amountToCollect = Number(cash);
     if (!Number.isSafeInteger(amountToCollect)) return refuse(`Pathao collects only whole taka. Adjust the order or verified advances so the cash due (${cash}) has no paisa before booking`);
+    if (direct && config.PATHAO_DRIVER === 'http') {
+      const missing = missingPathaoConfig(pathaoCredentials());
+      if (missing.length) return refuse(`Pathao is not configured: set ${missing.join(', ')}`);
+    }
+
+    if (direct && o.status === 'CONFIRMED') {
+      try {
+        await this.orders.transition(orderId, 'PACKED', actorId, 'Packed for Pathao booking', false);
+      } catch (e) {
+        return refuse(e instanceof HttpException ? e.message : 'Could not pack this order before booking with Pathao');
+      }
+      o = await this.db.order.findUniqueOrThrow({ where: { id: orderId }, include: { ...orderInclude, handoverItems: { where: { open: true }, take: 1, select: { id: true } } } });
+    }
+
     const claim = { state: 'STARTED' as const, startedAt: new Date(), failureReason: null, needsStaffCheck: false, staffCheckNote: null, amountToCollect: cash };
     const claimed = prior
       ? (await this.db.consignment.updateMany({ where: { orderId, state: 'FAILED' }, data: claim })).count === 1
@@ -219,12 +255,12 @@ export class PathaoService implements OnModuleInit {
     const weights = new Map((await this.db.productVariant.findMany({ where: { id: { in: o.items.flatMap((i) => i.variantId ?? []) } }, select: { id: true, weightGrams: true } })).map((v) => [v.id, v.weightGrams ?? 0]));
     const grams = o.items.reduce((n, i) => n + (i.variantId ? weights.get(i.variantId) ?? 0 : 0) * i.quantity, 0);
     const phone = normalizeBdPhone(a.phone || o.phone);
-    const mapped = station.pathaoCityId && station.pathaoZoneId;
+    const mapped = !!(station?.pathaoCityId && station.pathaoZoneId);
     let res;
     try {
       res = await this.adapter.createOrder({
         merchantOrderId: orderNumber(o.number), recipientName: a.fullName, recipientPhone: phone, recipientAddress: addressText(a).slice(0, 220),
-        ...(mapped ? { recipientCity: station.pathaoCityId!, recipientZone: station.pathaoZoneId!, ...(station.pathaoAreaId ? { recipientArea: station.pathaoAreaId } : {}) } : {}),
+        ...(mapped && station ? { recipientCity: station.pathaoCityId!, recipientZone: station.pathaoZoneId!, ...(station.pathaoAreaId ? { recipientArea: station.pathaoAreaId } : {}) } : {}),
         itemQuantity: o.items.reduce((n, i) => n + i.quantity, 0), itemWeight: Math.min(10, Math.max(0.5, grams / 1000)), amountToCollect,
       });
     } catch (e) {
@@ -239,6 +275,9 @@ export class PathaoService implements OnModuleInit {
     const url = trackingUrl(res.consignmentId, phone);
     const shipment = await this.db.$transaction(async (tx) => {
       await tx.consignment.update({ where: { orderId }, data: { state: 'BOOKED', consignmentId: res.consignmentId, trackingUrl: url, pathaoStatus: 'Pending', deliveryFee: res.deliveryFee, bookedAt: new Date(), bookedById: actorId, failureReason: null } });
+      if (o.customDeliveryManName || o.customDeliveryPartnerId || o.customDeliveryStatus) {
+        await tx.order.update({ where: { id: orderId }, data: { customDeliveryPartnerId: null, customDeliveryManName: null, customDeliveryManPhone: null, customDeliveryManNote: null, customDeliveryStatus: null } });
+      }
       await tx.orderLog.create({ data: { orderId, actorId, field: 'pathao', toValue: 'booked', note: `Consignment ${res.consignmentId}` } });
       return tx.shipment.create({ data: { orderId, carrier: 'PATHAO', trackingNumber: res.consignmentId, trackingUrl: url } });
     });
@@ -339,6 +378,19 @@ export class PathaoService implements OnModuleInit {
     } else if (rule.to) note = `Order stays ${order.status} (Pathao says ${label})${detail ? `; ${detail}` : ''}`;
     await this.db.orderLog.create({ data: { orderId: c.orderId, actorId: null, field: 'pathao', fromValue: c.pathaoStatus, toValue: label, note } });
     return { from: order.status, to: moved ? rule.to! : order.status, changed: true };
+  }
+
+  /** Refreshes one order's booked Pathao Consignment directly from Order Detail. */
+  async resyncOrder(orderId: string) {
+    const c = await this.db.consignment.findUnique({ where: { orderId }, include: { order: { select: { number: true } } } });
+    if (!c || c.state !== 'BOOKED' || !c.consignmentId) throw new BadRequestException('This order does not have a booked Pathao consignment');
+    const info = await this.adapter.orderInfo(c.consignmentId);
+    const event = STATUS_EVENT[letters(info.statusSlug)] ?? STATUS_EVENT[letters(info.status)];
+    const label = event ?? (info.statusSlug || info.status);
+    const r = await this.apply(c, { event: event ?? `status:${label}`, label, consignmentId: c.consignmentId, updatedAt: info.updatedAt, invoiceId: info.invoiceId ?? undefined }, true);
+    await this.payouts.fromConsignment(c.id);
+    const updated = await this.db.consignment.findUniqueOrThrow({ where: { id: c.id } });
+    return { changed: r.changed, from: c.pathaoStatus ?? c.state, to: r.to === r.from ? label : r.to, consignment: this.consignmentView(updated) };
   }
 
   /**

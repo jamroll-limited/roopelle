@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { ALL_PERMISSIONS, bannerInputSchema, checkOrderSmsTemplate, confirmDeliveryQuery, couponInputSchema, discountInputSchema, homepageSectionInputSchema, manualOrderSchema, moneySchema, needsConfirmPermission, orderCancelSchema, orderConfirmSchema, orderRejectSchema, orderStatusUpdateSchema, packagingInputSchema, PERMISSIONS as P, shipmentInputSchema, slugSchema, staffCreateSchema, staffUpdateSchema } from "@roopelle/shared";
+import { ALL_PERMISSIONS, bannerInputSchema, checkOrderSmsTemplate, confirmDeliveryQuery, couponInputSchema, customDeliveryManSchema, customDeliveryStatusUpdateSchema, directHandOverSchema, discountInputSchema, homepageSectionInputSchema, manualOrderSchema, moneySchema, needsConfirmPermission, orderCancelSchema, orderConfirmSchema, orderRejectSchema, orderStatusUpdateSchema, packagingInputSchema, PERMISSIONS as P, shipmentInputSchema, slugSchema, staffCreateSchema, staffUpdateSchema } from "@roopelle/shared";
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
 import { RequirePermission, type AppRequest } from '../../common/auth.js';
@@ -80,15 +80,34 @@ export class AdminStoreController {
   @RequirePermission(P.ORDER_CONFIRM) @Get('orders/reject-reasons') async rejectReasons() { return { reasons: await this.orders.rejectReasons() }; }
   /** The reasons a Cancel can give (the `order.cancelReasons` setting), for the Cancel dialog. */
   @RequirePermission(P.ORDER_CANCEL) @Get('orders/cancel-reasons') async cancelReasons() { return { reasons: await this.orders.cancelReasons() }; }
+  /** Active Delivery partners staff can assign directly on an Order Detail page. Declared before `orders/:id`. */
+  @RequirePermission(P.ORDER_VIEW) @Get('orders/delivery-partners') deliveryPartners() { return this.orders.assignablePartners(); }
   @RequirePermission(P.ORDER_VIEW) @Get('orders/:id') async order(@Param('id') id: string, @Req() req: AppRequest) {
     const items = { omit: { unitCost: !req.user!.permissions.includes(P.PRODUCT_COST) } };
-    const o = await this.db.order.findUnique({ where: { id }, omit: { accessTokenHash: true, ip: true, userAgent: true }, include: { ...orderInclude, items, advances: false, packingPartner: { select: { id: true, name: true, kind: true } }, addresses: { include: { policeStation: { select: { name: true } } } }, statusHistory: { orderBy: { createdAt: 'asc' } }, notes: { orderBy: { createdAt: 'desc' } }, logs: { orderBy: { createdAt: 'asc' }, include: { actor: { select: { name: true } } } }, smsLogs: { orderBy: { createdAt: 'desc' } }, createdBy: { select: { id: true, name: true } }, targetCredit: { select: { id: true, name: true } }, consignment: true } });
+    const o = await this.db.order.findUnique({ where: { id }, omit: { accessTokenHash: true, ip: true, userAgent: true }, include: { ...orderInclude, items, advances: false, packingPartner: { select: { id: true, name: true, kind: true } }, customDeliveryPartner: { select: { id: true, name: true, kind: true } }, handoverItems: { where: { open: true }, take: 1, select: { id: true } }, addresses: { include: { policeStation: { select: { name: true, pathaoCityId: true, pathaoZoneId: true } } } }, statusHistory: { orderBy: { createdAt: 'asc' } }, notes: { orderBy: { createdAt: 'desc' } }, logs: { orderBy: { createdAt: 'asc' }, include: { actor: { select: { name: true } } } }, smsLogs: { orderBy: { createdAt: 'desc' } }, createdBy: { select: { id: true, name: true } }, targetCredit: { select: { id: true, name: true } }, consignment: true } });
     if (!o) throw new NotFoundException();
     // The customer's record, so staff can see how reliable they are before confirming.
     const u = o.userId ? await this.db.user.findUnique({ where: { id: o.userId }, select: { id: true, ordersCount: true, deliveredCount: true, returnedCount: true, rejectedCount: true, tag: true } }) : null;
     const t = await this.customers.thresholds();
     const customer = u ? { ...u, successRate: rates(u).successRate, risky: u.tag === 'RISKY' || (u.deliveredCount + u.returnedCount >= t.riskyMinOrders && (rates(u).successRate ?? 100) < t.riskyRate), riskyRate: t.riskyRate } : null;
-    return { ...o, orderNumber: orderNumber(o.number), customer, money: await this.advances.money(id) };
+    const { handoverItems, ...rest } = o;
+    const deliveryMan = o.customDeliveryManName ? { partnerId: o.customDeliveryPartnerId, partner: o.customDeliveryPartner, name: o.customDeliveryManName, phone: o.customDeliveryManPhone, note: o.customDeliveryManNote, status: o.customDeliveryStatus, custom: !o.customDeliveryPartnerId } : null;
+    return { ...rest, orderNumber: orderNumber(o.number), customer, deliveryMan, hasOpenHandover: handoverItems.length > 0, money: await this.advances.money(id) };
+  }
+  @RequirePermission(P.ORDER_EDIT) @Put('orders/:id/delivery-man') async deliveryMan(@Param('id') id: string, @ZBody(customDeliveryManSchema) b: z.infer<typeof customDeliveryManSchema>, @Req() req: AppRequest) {
+    const deliveryMan = await this.orders.assignDeliveryMan(id, req.user!.id, b);
+    await this.log(req, 'order.delivery-man', 'Order', id, deliveryMan ?? { cleared: true });
+    return { deliveryMan };
+  }
+  @RequirePermission(P.ORDER_EDIT) @Patch('orders/:id/delivery-status') async deliveryStatus(@Param('id') id: string, @ZBody(customDeliveryStatusUpdateSchema) b: z.infer<typeof customDeliveryStatusUpdateSchema>, @Req() req: AppRequest) {
+    const res = await this.orders.updateDeliveryStatus(id, req.user!.id, b);
+    await this.log(req, 'order.delivery-status', 'Order', id, { status: res.status, deliveryStatus: res.deliveryMan.status, note: b.note });
+    return res;
+  }
+  @RequirePermission(P.ORDER_EDIT) @HttpCode(200) @Post('orders/:id/hand-over') async handOverDirect(@Param('id') id: string, @ZBody(directHandOverSchema) b: z.infer<typeof directHandOverSchema>, @Req() req: AppRequest) {
+    const res = await this.orders.handOverDirect(id, req.user!.id, b);
+    await this.log(req, 'order.hand-over', 'Order', id, { status: res.status, deliveryMan: res.deliveryMan });
+    return res;
   }
   @RequirePermission(P.ORDER_EDIT) @Patch('orders/:id/status') async status(@Param('id') id: string, @ZBody(orderStatusUpdateSchema) b: z.infer<typeof orderStatusUpdateSchema>, @Req() req: AppRequest) {
     if (b.status === 'CANCELLED') throw new BadRequestException('Cancelling needs a reason: use Cancel order');

@@ -24,6 +24,23 @@ export class PathaoController {
   /** Packed orders going to Pathao, and the Consignments staff must follow. */
   @RequirePermission(P.HANDOVER_MANAGE) @Get() queue() { return this.pathao.queueView(); }
 
+  /** Lightweight readiness check for Order Detail (test mode / missing credentials). */
+  @RequirePermission(P.HANDOVER_MANAGE) @Get('availability') availability() { return this.pathao.availability(); }
+
+  /** Send one Confirmed or Packed order directly to Pathao from Order Detail, regardless of its Police station's default partner. */
+  @RequirePermission(P.HANDOVER_MANAGE) @HttpCode(200) @Post('orders/:orderId/send') async sendOne(@Param('orderId') orderId: string, @Req() req: AppRequest) {
+    const res = await this.pathao.bookDirect(orderId, req.user!.id);
+    await this.audit.log(req.user!.id, 'pathao.book', 'Order', orderId, undefined, res, req.ip);
+    return res;
+  }
+
+  /** Refresh one order's booked Pathao consignment status from Order Detail. */
+  @RequirePermission(P.HANDOVER_MANAGE) @HttpCode(200) @Post('orders/:orderId/resync') async resyncOne(@Param('orderId') orderId: string, @Req() req: AppRequest) {
+    const res = await this.pathao.resyncOrder(orderId);
+    await this.audit.log(req.user!.id, 'pathao.resync', 'Order', orderId, undefined, { changed: res.changed, from: res.from, to: res.to }, req.ip);
+    return res;
+  }
+
   /** Each order stands alone: a refusal or failure of one never stops the others. */
   @RequirePermission(P.HANDOVER_MANAGE) @HttpCode(200) @Post('book') async book(@ZBody(bookSchema) b: z.infer<typeof bookSchema>, @Req() req: AppRequest) {
     const results = await this.pathao.bookMany(b.orderIds, req.user!.id);
