@@ -1,0 +1,30 @@
+# Connects Roopelle web/api containers to an existing Caddy container's Docker network
+# (for example `textile-hack_default` on a shared VPS).
+# Enable automatically by setting SHARED_PROXY_NETWORK in infrastructure/docker/.env.production.
+
+services:
+  backend:
+    networks:
+      default:
+      shared_proxy:
+        aliases:
+          - roopelle-backend
+
+  storefront:
+    networks:
+      default:
+      shared_proxy:
+        aliases:
+          - roopelle-storefront
+
+  admin:
+    networks:
+      default:
+      shared_proxy:
+        aliases:
+          - roopelle-admin
+
+networks:
+  shared_proxy:
+    external: true
+    name: ${SHARED_PROXY_NETWORK}

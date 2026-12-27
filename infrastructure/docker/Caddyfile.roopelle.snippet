@@ -1,0 +1,42 @@
+# Append this snippet to the shared Caddyfile (e.g. /opt/textile-hack/src/deploy/Caddyfile)
+# and reload with:
+#   docker exec textile-hack-caddy-1 caddy validate --config /etc/caddy/Caddyfile
+#   docker exec textile-hack-caddy-1 caddy reload --config /etc/caddy/Caddyfile
+
+# --- Roopelle ---
+demo.roopelle.com {
+	encode zstd gzip
+
+	handle /api/v1/* {
+		reverse_proxy roopelle-backend:4000
+	}
+
+	handle /media/* {
+		reverse_proxy roopelle-backend:4000
+	}
+
+	handle {
+		reverse_proxy roopelle-storefront:3000
+	}
+}
+
+admin.roopelle.com {
+	encode zstd gzip
+
+	handle /api/v1/* {
+		reverse_proxy roopelle-backend:4000
+	}
+
+	handle /media/* {
+		reverse_proxy roopelle-backend:4000
+	}
+
+	handle {
+		reverse_proxy roopelle-admin:3001
+	}
+}
+
+api.roopelle.com {
+	encode zstd gzip
+	reverse_proxy roopelle-backend:4000
+}

@@ -29,12 +29,19 @@ done
 
 SITE_DOMAIN="$(read_env_var SITE_DOMAIN)"
 ADMIN_DOMAIN="$(read_env_var ADMIN_DOMAIN)"
+API_DOMAIN="$(read_env_var API_DOMAIN)"
+SHARED_PROXY_NETWORK="$(read_env_var SHARED_PROXY_NETWORK)"
 BACKEND_HOST_PORT="$(read_env_var BACKEND_HOST_PORT)"
 STOREFRONT_HOST_PORT="$(read_env_var STOREFRONT_HOST_PORT)"
 ADMIN_HOST_PORT="$(read_env_var ADMIN_HOST_PORT)"
 BACKEND_HOST_PORT="${BACKEND_HOST_PORT:-4200}"
 STOREFRONT_HOST_PORT="${STOREFRONT_HOST_PORT:-3200}"
 ADMIN_HOST_PORT="${ADMIN_HOST_PORT:-3201}"
+
+if [[ -n "$SHARED_PROXY_NETWORK" ]]; then
+  echo "==> Attaching web/api services to shared Docker network: ${SHARED_PROXY_NETWORK}"
+  COMPOSE+=(-f "$DOCKER_DIR/docker-compose.shared-caddy.yml")
+fi
 
 echo "==> Building production Docker images..."
 "${COMPOSE[@]}" build backend storefront admin
@@ -56,13 +63,11 @@ for i in {1..15}; do
   if "${COMPOSE[@]}" exec -T backend node -e "fetch('http://127.0.0.1:4000/api/v1/health').then(r=>r.json()).then(d=>{console.log(JSON.stringify(d));process.exit(d.status==='ok'&&d.redis==='up'?0:1)}).catch(()=>process.exit(1))"; then
     echo ""
     echo "Deployment complete!"
-    echo "  Local upstreams (for Host Nginx):"
-    echo "    Backend API: http://127.0.0.1:${BACKEND_HOST_PORT}"
-    echo "    Storefront:  http://127.0.0.1:${STOREFRONT_HOST_PORT}"
-    echo "    Admin:       http://127.0.0.1:${ADMIN_HOST_PORT}"
-    echo "  Public URLs (once Nginx + Certbot are configured):"
-    echo "    Storefront:  https://${SITE_DOMAIN}"
-    echo "    Admin:       https://${ADMIN_DOMAIN}"
+    echo "  Storefront: https://${SITE_DOMAIN}"
+    echo "  Admin:      https://${ADMIN_DOMAIN}"
+    if [[ -n "$API_DOMAIN" ]]; then
+      echo "  API:        https://${API_DOMAIN}/api/v1/health"
+    fi
     exit 0
   fi
   sleep 2
