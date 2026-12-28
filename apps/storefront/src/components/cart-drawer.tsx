@@ -1,11 +1,9 @@
 'use client';
 import { formatBDT } from '@roopelle/shared/money';
-import type { CartDTO, CartLineDTO } from '@roopelle/shared';
+import type { CartLineDTO } from '@roopelle/shared';
 import { Minus, Plus, Trash2 } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { useState } from 'react';
-import { api } from '@/lib/client';
 import { Dialog } from './dialog';
 import { useStore } from './store-provider';
 
@@ -20,9 +18,7 @@ export function Quantity({ value, max, onChange, label, disabled, small }: { val
   );
 }
 export function CartLine({ line, onNavigate }: { line: CartLineDTO; onNavigate?: () => void }) {
-  const { setCart, notify } = useStore();
-  const [busy, setBusy] = useState(false);
-  const change = async (q: number) => { setBusy(true); try { setCart(await api<CartDTO>(`/cart/items/${line.id}`, q ? 'PATCH' : 'DELETE', q ? { quantity: q } : undefined)); } catch (e) { notify((e as Error).message); } finally { setBusy(false); } };
+  const { setQuantity } = useStore(); const change = (q: number) => setQuantity(line.id, q);
   const opts = Object.entries(line.attributes).map(([k, v]) => `${k}: ${v}`).join(', ');
   return (
     <li className="flex gap-4 border-b border-line py-4" data-testid="cart-line">
@@ -32,23 +28,26 @@ export function CartLine({ line, onNavigate }: { line: CartLineDTO; onNavigate?:
         {opts && <p className="text-sm">{opts}</p>}
         {line.issue && <p className="text-sm font-semibold text-brand">{line.issue}</p>}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <Quantity value={line.quantity} max={line.maxPurchasable} disabled={busy} onChange={change} label={`Quantity of ${line.name}`} />
+          <Quantity value={line.quantity} max={line.maxPurchasable} onChange={change} label={`Quantity of ${line.name}`} />
           <span className="font-semibold text-ink tabular-nums">{formatBDT(line.lineTotal)}</span>
-          <button type="button" disabled={busy} onClick={() => change(0)} className="grid size-11 place-items-center hover:text-brand" aria-label={`Remove ${line.name}`}><Trash2 size={17} aria-hidden /></button>
+          <button type="button" onClick={() => change(0)} className="grid size-11 place-items-center hover:text-brand" aria-label={`Remove ${line.name}`}><Trash2 size={17} aria-hidden /></button>
         </div>
       </div>
     </li>
   );
 }
+/** Holds the place of a product that is being added. */
+const AddingLine = () => <li aria-busy className="flex gap-4 border-b border-line py-4"><span className="size-20 shrink-0 animate-pulse bg-mist" /><span className="grid flex-1 content-center gap-2"><span className="text-ink" role="status">Adding to your cart…</span><span className="h-3 w-2/3 animate-pulse bg-mist" /></span></li>;
 export function CartDrawer() {
-  const { cart, drawer, setDrawer } = useStore();
+  const { cart, drawer, adding, message, setDrawer } = useStore();
   const close = () => setDrawer(false);
   return (
     <Dialog open={drawer} onClose={close} title="Shopping cart" side="right">
+      {message && <p role="alert" className="bg-soft px-5 py-3 text-sm text-ink">{message}</p>}
       {cart?.items.length ? (<>
-        <ul className="flex-1 overflow-y-auto px-5">{cart.items.map((l) => <CartLine key={l.id} line={l} onNavigate={close} />)}</ul>
+        <ul className="flex-1 overflow-y-auto px-5">{cart.items.map((l) => <CartLine key={l.id} line={l} onNavigate={close} />)}{adding > 0 && <AddingLine />}</ul>
         <div className="border-t border-line p-5"><p className="mb-4 flex justify-between font-semibold text-ink"><span>Subtotal</span><span data-testid="drawer-subtotal" className="tabular-nums">{formatBDT(cart.subtotal)}</span></p><div className="grid gap-2"><Link href="/checkout" onClick={close} className="btn">Checkout</Link><Link href="/cart" onClick={close} className="btn btn-outline">View cart</Link></div></div>
-      </>) : (<div className="grid flex-1 place-content-center gap-4 p-8 text-center"><p>Your cart is empty.</p><Link href="/shop" onClick={close} className="btn">Browse products</Link></div>)}
+      </>) : adding > 0 ? <ul className="flex-1 px-5"><AddingLine /></ul> : (<div className="grid flex-1 place-content-center gap-4 p-8 text-center"><p>Your cart is empty.</p><Link href="/shop" onClick={close} className="btn">Browse products</Link></div>)}
     </Dialog>
   );
 }

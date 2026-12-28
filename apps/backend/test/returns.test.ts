@@ -2,7 +2,7 @@ import { PERMISSIONS as P, fromMinor, toMinor, type DeliveryPartnerDTO, type Mer
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Order } from '../src/generated/prisma/client.js';
 import { OPENING_SUPPLIER_ID } from '../src/modules/stock/stock.service.js';
-import { address, boot, productBody, uniq } from './helpers.js';
+import { address, boot, buyStock, productBody, uniq } from './helpers.js';
 import type { TestClient } from './helpers.js';
 
 const t = await boot(); const admin = await t.admin();
@@ -31,7 +31,7 @@ const supplier = async () => (await admin.post('/admin/suppliers').send({ name: 
 const stocked = async (s: { id: string }, quantity = 20, unitCost = '25') => {
   const p = (await admin.post('/admin/products').send(productBody({}, { regularPrice: '1000', stockQuantity: 0 })).expect(201)).body as { name: string; variants: { id: string }[] };
   const variantId = p.variants[0].id;
-  const r = (await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: today, lines: [{ variantId, quantity, unitCost, batchCode: uniq('B') }] }).expect(201)).body as { lines: { batchId: string }[] };
+  const r = (await buyStock(admin, { supplierId: s.id, purchasedAt: today, lines: [{ variantId, quantity, unitCost, batchCode: uniq('B') }] })) as { lines: { batchId: string }[] };
   return { variantId, batchId: r.lines[0].batchId, name: p.name };
 };
 const onHand = async (variantId: string) => (await t.db.inventory.findUniqueOrThrow({ where: { variantId } })).quantity;
@@ -315,7 +315,7 @@ describe('Supplier return', () => {
     const m = await man(); const s = await supplier(); const v = await stocked(s, 20, '25'); // 500.00 unpaid, bought today
     const day = (n: number) => new Date(Date.now() - n * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
     const other = (await admin.post('/admin/products').send(productBody({}, { stockQuantity: 0 })).expect(201)).body.variants[0].id as string;
-    const buy = async (days: number, unitCost: string, o = {}) => (await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: day(days), lines: [{ variantId: other, quantity: 1, unitCost, batchCode: uniq('B') }], ...o }).expect(201)).body.id as string;
+    const buy = async (days: number, unitCost: string, o = {}) => (await buyStock(admin, { supplierId: s.id, purchasedAt: day(days), lines: [{ variantId: other, quantity: 1, unitCost, batchCode: uniq('B') }], ...o })).id as string;
     const oldest = await buy(20, '300'); await buy(10, '200', { paidNow: '200', paymentMethod: 'CASH' });
     const latest = (await t.db.purchase.findFirstOrThrow({ where: { supplierId: s.id, id: { not: oldest } }, orderBy: { number: 'asc' } })).id;
     const row = async () => {

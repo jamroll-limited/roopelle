@@ -34,7 +34,7 @@ export class AccountsController {
   @RequirePermission(P.ACCOUNT_VIEW) @Get('overview') overview(@Req() req: AppRequest) { return this.summary.overview(req.user!.permissions); }
 
   /** Names for the wallet pickers: anyone who records money, never with a balance. */
-  @RequireAnyPermission(P.ACCOUNT_VIEW, P.ADVANCE_VERIFY, P.ORDER_REFUND, P.LEDGER_RECEIVE, P.LEDGER_PAY, P.EXPENSE_CREATE, P.EXPENSE_MANAGE, P.PURCHASE_MANAGE) @Get('options')
+  @RequireAnyPermission(P.ACCOUNT_VIEW, P.ADVANCE_VERIFY, P.ORDER_REFUND, P.LEDGER_RECEIVE, P.LEDGER_PAY, P.EXPENSE_CREATE, P.EXPENSE_MANAGE, P.PURCHASE_MANAGE, P.PURCHASE_APPROVE) @Get('options')
   options() { return this.accounts.options(); }
 
   /** Money on record that is in no wallet. */

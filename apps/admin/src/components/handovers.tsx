@@ -5,6 +5,7 @@ import { formatBDT } from '@roopelle/shared/money';
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { api } from '@/lib/client';
+import { CutoffBanner, LockNote, useCutoffLock } from './cutoff';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
 import { A, Badge, date, day, Dialog, Head, Pager, Pick, State, Table, useData, useListState } from './ui';
@@ -19,13 +20,14 @@ const tomorrow = () => new Date(Date.now() + 86_400_000).toLocaleDateString('sv-
 
 /** Handovers not accepted yet, oldest first, so the longest wait leads; Store opens a new one here. */
 export function HandoverList() {
-  const { can, notify } = useAdmin(); const allowed = can(P.HANDOVER_MANAGE); const router = useRouter(); const s = useListState();
+  const { can, notify } = useAdmin(); const allowed = can(P.HANDOVER_MANAGE); const router = useRouter(); const s = useListState(); const locked = useCutoffLock().locked('dispatch');
   const [open, setOpen] = useState(false);
   const r = useData<Paginated<HandoverRowDTO>>(allowed ? `/admin/handovers?page=${s.page}&perPage=25${s.status ? `&status=${s.status}` : ''}` : null);
   const partners = useData<PartnerOption[]>(allowed && open ? '/admin/handovers/partners' : null);
   if (!allowed) return <><Head title="Handovers" /><p role="alert" className="panel">You do not have permission to manage Handovers.</p></>;
   return <>
-    <Head title="Handovers"><button type="button" className="btn" onClick={() => setOpen(true)}>Open a Handover</button></Head>
+    <Head title="Handovers"><button type="button" className="btn" disabled={locked} title={locked ? 'Dispatch is locked by the daily cutoff' : undefined} onClick={() => setOpen(true)}>Open a Handover</button></Head>
+    <CutoffBanner scope="dispatch" />
     <p className="mb-4">Scan Packed parcels into a Handover for one Delivery man. He accepts it on his phone; until then it waits here.</p>
     <div className="filterbar">
       <Pick id="ho-status" label="Show" on={!!s.status}><select id="ho-status" value={s.status} onChange={(e) => s.set({ status: e.target.value })}><option value="">Not accepted yet</option><option value="ACCEPTED">Accepted</option><option value="all">All</option></select></Pick>
@@ -47,7 +49,7 @@ export function HandoverList() {
 
 /** One Handover: the scan box (a scanner types the invoice number then Enter), what is in it, and what the Delivery man will collect. */
 export function HandoverDetail({ id }: { id: string }) {
-  const { can, notify } = useAdmin(); const router = useRouter(); const allowed = can(P.HANDOVER_MANAGE);
+  const { can, notify } = useAdmin(); const router = useRouter(); const allowed = can(P.HANDOVER_MANAGE); const locked = useCutoffLock().locked('dispatch');
   const r = useData<HandoverDTO>(allowed ? `/admin/handovers/${id}` : null); const h = r.data;
   const input = useRef<HTMLInputElement>(null); const [error, setError] = useState(''); const [added, setAdded] = useState(''); const [warning, setWarning] = useState(''); const [warned, setWarned] = useState<Record<string, string>>({}); // warned: orderId -> the partner it is assigned to; the server does not keep it, so a reload drops it
   if (!allowed) return <><Head title="Handover" /><p role="alert" className="panel">You do not have permission to manage Handovers.</p></>;
@@ -68,10 +70,12 @@ export function HandoverDetail({ id }: { id: string }) {
   const waiting = h?.status === 'OPEN';
   return <State {...r}>{h && <>
     <Head title={`Handover for ${h.partner.name}`}>{waiting && <button type="button" className="btn btn-outline btn-sm" onClick={cancel}>Cancel Handover</button>}</Head>
+    {waiting && <CutoffBanner scope="dispatch" />}
     <p className="mb-4"><A href="/handovers">All Handovers</A> · Delivery date {day(h.deliveryDate)} · {waiting ? `Waiting ${waited(h.ageMinutes)} for ${h.partner.name} to accept` : `Accepted ${date(h.acceptedAt)} by ${h.acceptedBy}`}</p>
     {waiting && <form className="panel mb-4 flex flex-wrap items-end gap-3" onSubmit={scan}>
-      <div className="min-w-56 flex-1"><label className="label" htmlFor="scan-code">Scan invoice number</label><input id="scan-code" ref={input} autoFocus autoComplete="off" className="field" placeholder="Scan the barcode on the label" /></div>
-      <button type="submit" className="btn">Add parcel</button>
+      <div className="min-w-56 flex-1"><label className="label" htmlFor="scan-code">Scan invoice number</label><input id="scan-code" ref={input} autoFocus autoComplete="off" className="field" placeholder="Scan the barcode on the label" disabled={locked} /></div>
+      <button type="submit" className="btn" disabled={locked}>Add parcel</button>
+      <LockNote scope="dispatch" />
     </form>}
     {error && <p role="alert" className="mb-4 rounded-2xl border border-brand bg-soft p-4 text-ink">{error}</p>}
     {added && !error && <p role="status" className={`mb-4 rounded-2xl p-4 ${warning ? 'bg-[#fff2d6] text-warn' : 'bg-[#e3f5ec] text-ok'}`}>{warning || added}</p>}

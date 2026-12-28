@@ -1,7 +1,8 @@
 import { HttpException, Injectable } from '@nestjs/common';
-import { fromMinor, toMinor, type PartnerRefDTO, type StationPartnerDTO } from '@roopelle/shared';
+import { fromMinor, toMinor, type PartnerRefDTO, type SessionUserDTO, type StationPartnerDTO } from '@roopelle/shared';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
+import { CutoffService } from '../cutoff/cutoff.service.js';
 import { resolvePartners } from '../delivery/partners.js';
 import { verifiedAdvances, verifiedTotal } from './advances.js';
 import { OrdersService, orderNumber } from './orders.service.js';
@@ -63,7 +64,7 @@ const RANK: Record<Kind, number> = { tomorrow: 0, later: 1, overdue: 2, none: 3 
 
 @Injectable()
 export class PackingService {
-  constructor(private readonly db: PrismaService, private readonly orders: OrdersService) {}
+  constructor(private readonly db: PrismaService, private readonly orders: OrdersService, private readonly cutoff: CutoffService) {}
 
   /** The Delivery partner of every Police station in `rows`, by station id, with one query for the Zones. */
   private async partners(rows: Row[]) {
@@ -92,15 +93,19 @@ export class PackingService {
       date: d, kind: (!d ? 'none' : d === tomorrow ? 'tomorrow' : d > today ? 'later' : 'overdue') as Kind,
       stations: [...stations].map(([id, orders]) => ({
         policeStationId: id, name: orders[0].addresses[0]?.policeStation?.name ?? 'No Police station', partner: id ? partners.get(id)?.partner ?? null : null,
-        orders: orders.map((o) => ({ id: o.id, orderNumber: orderNumber(o.number), invoiceNumber: o.invoiceNumber, customerName: o.addresses[0]?.fullName ?? '', phone: o.addresses[0]?.phone ?? o.phone, itemCount: o.items.reduce((n, i) => n + i.quantity, 0), paymentMethod: o.paymentMethod, cashToCollect: cashToCollect(o), partner: o.customDeliveryPartner ?? o.packingPartner ?? (id ? partners.get(id)?.partner ?? null : null), deliveryMan: deliveryManOf(o) })),
+        orders: orders.map((o) => ({ id: o.id, orderNumber: orderNumber(o.number), invoiceNumber: o.invoiceNumber, placedAt: o.placedAt, customerName: o.addresses[0]?.fullName ?? '', phone: o.addresses[0]?.phone ?? o.phone, itemCount: o.items.reduce((n, i) => n + i.quantity, 0), paymentMethod: o.paymentMethod, cashToCollect: cashToCollect(o), partner: o.customDeliveryPartner ?? o.packingPartner ?? (id ? partners.get(id)?.partner ?? null : null), deliveryMan: deliveryManOf(o) })),
       })).sort((a, b) => Number(a.policeStationId === null) - Number(b.policeStationId === null) || a.name.localeCompare(b.name)),
     })).sort((a, b) => RANK[a.kind] - RANK[b.kind] || (a.date ?? '').localeCompare(b.date ?? ''));
     return { groups, total: rows.length, today, tomorrow };
   }
 
-  /** The print itself: Confirmed becomes Packed, Packed is only logged as reprinted, anything else is refused. Each order stands alone. */
-  async print(ids: string[], actorId: string): Promise<PrintResult[]> {
-    const wanted = [...new Set(ids)];
+  /**
+   * The print itself: Confirmed becomes Packed, Packed is only logged as reprinted, anything else is refused. Each order stands alone. While the daily
+   * cutoff locks packing, a print that would pack anything is refused whole (423) and changes nothing; reprinting Packed orders still works.
+   */
+  async print(ids: string[], user: SessionUserDTO): Promise<PrintResult[]> {
+    const wanted = [...new Set(ids)]; const actorId = user.id;
+    if (await this.db.order.count({ where: { id: { in: wanted }, status: 'CONFIRMED' } })) await this.cutoff.check('packing', user);
     const done = new Map<string, { number: number; action: 'packed' | 'reprinted' }>(); const refused = new Map<string, { number: number | null; reason: string }>();
     for (const id of wanted) {
       const o = await this.db.order.findUnique({ where: { id }, select: { number: true, status: true } });
@@ -110,7 +115,7 @@ export class PackingService {
           await this.db.orderLog.create({ data: { orderId: id, actorId, field: 'print', fromValue: 'PACKED', toValue: 'reprinted', note: 'Reprinted' } });
           done.set(id, { number: o.number, action: 'reprinted' });
         } else if (o.status === 'CONFIRMED') {
-          await this.orders.transition(id, 'PACKED', actorId, 'Invoice and label printed', false);
+          await this.orders.transition(id, 'PACKED', actorId, 'Invoice and label printed', false, user);
           done.set(id, { number: o.number, action: 'packed' });
         } else refused.set(id, { number: o.number, reason: `Only a Confirmed or Packed order can be printed (this one is ${o.status})` });
       } catch (e) {

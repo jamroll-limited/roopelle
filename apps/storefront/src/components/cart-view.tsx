@@ -13,13 +13,13 @@ export function Totals({ cart }: { cart: CartDTO }) {
   return <dl>{row('Subtotal', formatBDT(cart.subtotal), 'subtotal')}{cart.discount && row(`Discount: ${cart.discount.name}`, `−${formatBDT(cart.discount.amount)}`, 'auto-discount')}{cart.coupon && row(`Coupon ${cart.coupon.code}`, cart.coupon.freeShipping ? 'Free delivery' : `−${formatBDT(cart.coupon.discount)}`, 'discount')}{Number(cart.packagingTotal) > 0 && row(`Packaging: ${cart.packagingOptions.find((p) => p.id === cart.selectedPackagingId)?.name ?? ''}`, formatBDT(cart.packagingTotal), 'packaging')}<div className="mt-2 flex justify-between border-t border-line pt-4 text-lg font-semibold text-ink"><dt>Total</dt><dd className="tabular-nums" data-testid="total">{formatBDT(fromMinor(toMinor(cart.grandTotal) - toMinor(cart.shippingTotal ?? '0')))}</dd></div><p className="pt-2 text-sm">Delivery charge is added at checkout.</p></dl>;
 }
 export function CouponBox({ cart }: { cart: CartDTO }) {
-  const { setCart, notify } = useStore();
-  if (cart.coupon) return <p className="flex items-center justify-between bg-soft px-4 py-2 text-ink"><span>Coupon <b>{cart.coupon.code}</b> applied</span><button type="button" className="min-h-11 underline" onClick={() => api<CartDTO>('/cart/coupon', 'DELETE').then(setCart, (e) => notify(e.message))}>Remove</button></p>;
-  return <Form className="grid grid-cols-[1fr_auto] items-end gap-2 *:data-[x]:col-span-2 [&>p]:col-span-2 [&>p]:order-last" submit="Apply" onSubmit={async (v) => setCart(await api<CartDTO>('/cart/coupon', 'POST', { code: v.code }))}><Field name="code" label="Coupon code" autoComplete="off" /></Form>;
+  const { send, notify } = useStore();
+  if (cart.coupon) return <p className="flex items-center justify-between bg-soft px-4 py-2 text-ink"><span>Coupon <b>{cart.coupon.code}</b> applied</span><button type="button" className="min-h-11 underline" onClick={() => { send(() => api<CartDTO>('/cart/coupon', 'DELETE')).catch((e: Error) => notify(e.message)); }}>Remove</button></p>;
+  return <Form className="grid grid-cols-[1fr_auto] items-end gap-2 *:data-[x]:col-span-2 [&>p]:col-span-2 [&>p]:order-last" submit="Apply" onSubmit={(v) => send(() => api<CartDTO>('/cart/coupon', 'POST', { code: v.code }))}><Field name="code" label="Coupon code" autoComplete="off" /></Form>;
 }
 export function CartView() {
-  const { cart, ready } = useStore();
-  if (!ready) return <div aria-busy className="h-64 animate-pulse bg-soft" />;
+  const { cart, ready, adding } = useStore();
+  if (!ready || (adding > 0 && !cart?.items.length)) return <div aria-busy className="h-64 animate-pulse bg-soft" />;
   if (!cart?.items.length) return <div className="py-12 text-center"><p className="mb-6 text-lg text-ink">Your cart is currently empty.</p><Link href="/shop" className="btn">Browse products</Link></div>;
   return (
     <div className="grid gap-10 lg:grid-cols-[1fr_380px]"><div><ul className="border-t border-line">{cart.items.map((l) => <CartLine key={l.id} line={l} />)}</ul></div>

@@ -1,11 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { fromMinor, manualOrderSchema, type IncompleteCheckoutInput, type IncompleteConvertInput, type IncompleteOrderStatus } from '@roopelle/shared';
+import { fromMinor, manualOrderSchema, type IncompleteCheckoutInput, type IncompleteConvertInput, type IncompleteOrderStatus, type SessionUserDTO } from '@roopelle/shared';
 import { AuditService } from '../../common/audit.service.js';
 import type { AppRequest } from '../../common/auth.js';
 import { Prisma, type CustomerTag } from '../../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
 import { StorageService } from '../../infra/storage.service.js';
-import { CartService, cartInclude } from '../cart/cart.service.js';
+import { CartService, type CartRow } from '../cart/cart.service.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { OrdersService, orderNumber } from '../orders/orders.service.js';
 import { DropService } from './drop.service.js';
@@ -56,24 +56,28 @@ export class IncompleteOrdersService {
   /**
    * Saves what the customer has typed so far, with the cart as the server prices it. Nothing is saved without a valid phone and a cart with items.
    * Repeated edits update the open record of this cart, or of this phone in the last 24 hours. The cart row is locked, as in checkout, so a late
-   * save cannot bring back a record that a placed order just closed: it finds the cart empty.
+   * save cannot bring back a record that a placed order just closed: it finds the cart empty. Everything is read and priced before the lock, because
+   * placing the order waits for that lock.
    */
   async capture(req: AppRequest, b: IncompleteCheckoutInput): Promise<{ saved: boolean }> {
     const phone = this.customers.phoneKey(b.phone);
     if (phone?.length !== 11) return { saved: false }; // exactly 01XXXXXXXXX: a doubled country code is not a number to call
-    const found = await this.carts.find(req);
-    if (!found?.items.length) return { saved: false };
+    const signedIn = req.user && !req.user.isStaff ? req.user.id : undefined;
+    const [seen, station, owner] = await Promise.all([
+      this.carts.find(req),
+      b.policeStationId ? this.db.policeStation.findFirst({ where: { id: b.policeStationId, isActive: true }, select: { id: true, district: { select: { name: true } } } }) : null,
+      signedIn ? null : this.db.user.findFirst({ where: { isStaff: false, OR: [{ phoneKey: phone }, { extraPhones: { some: { phoneKey: phone } } }] }, select: { id: true } }),
+    ]);
+    if (!seen?.items.length) return { saved: false };
+    const customer = signedIn ?? owner?.id;
+    const placeOf = (cart: CartRow) => (station ? { district: station.district.name, policeStationId: station.id } : { district: b.district ?? cart.district, policeStationId: b.policeStationId === undefined ? cart.policeStationId : null });
+    const price = (cart: CartRow, tx?: Tx) => this.carts.quote({ ...cart, ...placeOf(cart), packagingOptionId: b.packagingOptionId ?? cart.packagingOptionId }, { userId: signedIn, email: b.email, phone }, tx);
+    const ready = await price(seen);
     const saved = await this.db.$transaction(async (tx) => {
-      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Cart" WHERE id = ${found.id} FOR UPDATE`);
-      const cart = await tx.cart.findUnique({ where: { id: found.id }, include: cartInclude });
+      const cart = await this.carts.lock(tx, seen);
       if (!cart?.items.length) return false;
       if (await this.settledByStaff(tx, phone, cart.items)) return false;
-
-      const station = b.policeStationId ? await tx.policeStation.findFirst({ where: { id: b.policeStationId, isActive: true }, select: { id: true, district: { select: { name: true } } } }) : null;
-      const place = station ? { district: station.district.name, policeStationId: station.id } : { district: b.district ?? cart.district, policeStationId: b.policeStationId === undefined ? cart.policeStationId : null };
-      const signedIn = req.user && !req.user.isStaff ? req.user.id : undefined;
-      const customer = signedIn ?? (await tx.user.findFirst({ where: { isStaff: false, OR: [{ phoneKey: phone }, { extraPhones: { some: { phoneKey: phone } } }] }, select: { id: true } }))?.id;
-      const q = await this.carts.quote({ ...cart, ...place, packagingOptionId: b.packagingOptionId ?? cart.packagingOptionId }, { userId: signedIn, email: b.email, phone }, tx);
+      const place = placeOf(cart); const q = cart === seen ? ready : await price(cart, tx);
       const items: LeadItem[] = q.lines.map(({ item, unit, line }) => ({
         variantId: item.variantId, productId: item.variant.productId, productName: item.variant.product.name, variantName: item.variant.name, sku: item.variant.sku,
         imageUrl: (item.variant.image ?? item.variant.product.images[0])?.url ?? null, unitPrice: fromMinor(unit), quantity: item.quantity, lineTotal: fromMinor(line),
@@ -186,7 +190,8 @@ export class IncompleteOrdersService {
    * transaction, so two people cannot both make an order from it. A dismissed record can be accepted too: the customer may call back.
    * With `confirm`, short stock leaves the order saved as Pending (409 with `saved`), exactly like a manual order.
    */
-  async convert(id: string, b: IncompleteConvertInput, actorId: string, ip?: string) {
+  async convert(id: string, b: IncompleteConvertInput, user: SessionUserDTO, ip?: string) {
+    const actorId = user.id;
     const lead = await this.db.incompleteOrder.findUnique({ where: { id }, include: { convertedOrder: { select: { number: true } } } });
     if (!lead) throw new NotFoundException('Incomplete order not found');
     if (lead.status === 'CONVERTED') throw this.converted(lead.convertedOrder?.number);
@@ -198,7 +203,7 @@ export class IncompleteOrdersService {
     });
     if (!merged.success) throw new BadRequestException({ message: 'Validation failed', errors: merged.error.issues.map((i) => ({ path: i.path.join('.').replace(/^name$/, 'fullName'), message: i.message })) });
     const log = (action: string, orderId: string, after: object) => this.audit.log(actorId, action, 'Order', orderId, undefined, after, ip);
-    return this.orders.enterManual(actorId, merged.data, log, async (tx, order) => {
+    return this.orders.enterManual(user, merged.data, log, async (tx, order) => {
       const r = await tx.incompleteOrder.updateMany({ where: { id, status: { not: 'CONVERTED' } }, data: { status: 'CONVERTED', convertedOrderId: order.id, convertedById: actorId, convertedAt: new Date(), dismissReason: null, dismissedById: null, dismissedAt: null } });
       if (!r.count) throw this.converted();
       await this.audit.log(actorId, 'incomplete.convert', 'IncompleteOrder', id, { status: lead.status, dismissReason: lead.dismissReason }, { status: 'CONVERTED', orderId: order.id, orderNumber: order.orderNumber, grandTotal: order.grandTotal }, ip, tx);

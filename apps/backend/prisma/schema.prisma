@@ -67,7 +67,13 @@ model User {
   stockMovements        StockMovement[]
   adjustmentsMade       Adjustment[]                 @relation("AdjustmentCreatedBy")
   adjustmentsDecided    Adjustment[]                 @relation("AdjustmentDecidedBy")
-  purchases             Purchase[]
+  purchases             Purchase[]                   @relation("PurchaseCreatedBy")
+  purchasesReceived     Purchase[]                   @relation("PurchaseReceivedBy")
+  purchasesVerified     Purchase[]                   @relation("PurchaseQaVerifiedBy")
+  purchasesHeld         Purchase[]                   @relation("PurchaseHeldBy")
+  purchasesApproved     Purchase[]                   @relation("PurchaseApprovedBy")
+  purchasesCancelled    Purchase[]                   @relation("PurchaseCancelledBy")
+  purchaseActivities    PurchaseActivity[]
   purchaseIssues        PurchaseIssue[]
   purchasePlanLines     PurchasePlanLine[]
   supplierPayments      SupplierPayment[]

@@ -1,6 +1,6 @@
 import { PERMISSIONS as P } from '@roopelle/shared';
 import { afterAll, describe, expect, it } from 'vitest';
-import { boot, productBody, uniq, type TestClient } from './helpers.js';
+import { boot, buyStock, productBody, uniq, type TestClient } from './helpers.js';
 
 const t = await boot(); const admin = await t.admin();
 afterAll(async () => { await t.app.close(); });
@@ -25,6 +25,8 @@ const ofVariant = (lines: PlanLine[], id: string) => lines.filter((l) => l.varia
 const ofRequest = (lines: PlanLine[], id: string) => lines.filter((l) => l.request?.id === id);
 const supplier = async () => (await admin.post('/admin/suppliers').send({ name: uniq('Shop ') }).expect(201)).body as { id: string };
 const buy = (supplierId: string, lines: { variantId: string; quantity: number }[], o: Record<string, unknown> = {}) => admin.post('/admin/purchases').send({ supplierId, purchasedAt: today, lines: lines.map((l) => ({ unitCost: '25', batchCode: uniq('B'), ...l })), ...o });
+/** The same invoice, received, checked and approved: its stock is in. */
+const bought = (supplierId: string, lines: { variantId: string; quantity: number }[], o: Record<string, unknown> = {}) => buyStock(admin, { supplierId, purchasedAt: today, lines: lines.map((l) => ({ unitCost: '25', batchCode: uniq('B'), ...l })), ...o });
 
 describe('the plan lists what is low and what is asked for', () => {
   it('lists every variant at or below its alert level, with the suggested quantity, and nothing above it', async () => {
@@ -34,8 +36,9 @@ describe('the plan lists what is low and what is asked for', () => {
     const untracked = await make(0); await t.db.inventory.update({ where: { variantId: untracked.id }, data: { trackInventory: false } });
 
     const lines = await plan();
-    // Every variant the Low stock page shows is on the plan, one line each.
-    const low = (await admin.get('/admin/inventory/low-stock').expect(200)).body as { variantId: string }[];
+    // Every variant the Low stock page shows is on the plan, one line each, unless units of it are on the way.
+    const coming = new Set((await t.db.purchaseLine.findMany({ where: { purchase: { status: { notIn: ['APPROVED', 'CANCELLED'] } } }, select: { variantId: true } })).map((l) => l.variantId));
+    const low = ((await admin.get('/admin/inventory/low-stock').expect(200)).body as { variantId: string }[]).filter((x) => !coming.has(x.variantId));
     expect(low.length).toBeGreaterThanOrEqual(4);
     for (const x of low) expect(ofVariant(lines, x.variantId), x.variantId).toHaveLength(1);
     // Suggested quantity reaches twice the alert level, and is at least one.
@@ -102,9 +105,9 @@ describe('lines can be edited, removed and added by hand', () => {
     const v = await make(0, 2); const line = ofVariant(await plan(), v.id)[0];
     await admin.delete(`/admin/purchase-plan/lines/${line.id}`).expect(204);
     const s = await supplier();
-    await buy(s.id, [{ variantId: v.id, quantity: 2 }]).expect(201);
+    await bought(s.id, [{ variantId: v.id, quantity: 2 }]);
     expect(ofVariant(await plan(), v.id)).toEqual([]);
-    const receipt = (await buy(s.id, [{ variantId: v.id, quantity: 1 }]).expect(201)).body;
+    const receipt = await bought(s.id, [{ variantId: v.id, quantity: 1 }]);
     const [reason] = (await admin.get('/admin/adjustments/reasons').expect(200)).body as string[];
     await admin.post('/admin/adjustments').field('variantId', v.id).field('batchId', receipt.lines[0].batchId).field('direction', 'MINUS').field('quantity', '1').field('reason', reason).field('note', 'Broken bottle').expect(201);
     expect(ofVariant(await plan(), v.id)).toMatchObject([{ source: 'AUTO', quantity: 2 }]);
@@ -183,7 +186,7 @@ describe('lines can be edited, removed and added by hand', () => {
   });
 });
 
-describe('saving a Purchase settles the plan lines it carries', () => {
+describe('a Purchase settles the plan lines it carries', () => {
   it('marks the lines done with the Purchase, and moves the linked Product requests to Resolved with a note', async () => {
     const s = await supplier();
     const low = await make(1); const asked = await make(0); const other = await make(0); const r = await request('NEW'); const working = await request('IN_PROGRESS');
@@ -194,17 +197,17 @@ describe('saving a Purchase settles the plan lines it carries', () => {
     await admin.patch(`/admin/purchase-plan/lines/${reqLine.id}`).send({ variantId: asked.id, quantity: 4 }).expect(200);
     const bystander = ofVariant(lines, other.id)[0];
 
-    const bought = (await buy(s.id, [{ variantId: low.id, quantity: lowLine.quantity }, { variantId: asked.id, quantity: 4 }], { planLineIds: [lowLine.id, reqLine.id] }).expect(201)).body;
+    const purchase = await bought(s.id, [{ variantId: low.id, quantity: lowLine.quantity }, { variantId: asked.id, quantity: 4 }], { planLineIds: [lowLine.id, reqLine.id] });
     const rows = await t.db.purchasePlanLine.findMany({ where: { id: { in: [lowLine.id, reqLine.id, workLine.id, bystander.id] } } });
     const by = new Map(rows.map((x) => [x.id, x]));
-    expect(by.get(lowLine.id)).toMatchObject({ status: 'DONE', purchaseId: bought.id });
-    expect(by.get(reqLine.id)).toMatchObject({ status: 'DONE', purchaseId: bought.id, variantId: asked.id, productRequestId: r.id });
+    expect(by.get(lowLine.id)).toMatchObject({ status: 'DONE', purchaseId: purchase.id });
+    expect(by.get(reqLine.id)).toMatchObject({ status: 'DONE', purchaseId: purchase.id, variantId: asked.id, productRequestId: r.id });
     // Lines the Purchase did not carry are untouched.
     expect(by.get(workLine.id)).toMatchObject({ status: 'OPEN', purchaseId: null }); expect(by.get(bystander.id)).toMatchObject({ status: 'OPEN', purchaseId: null });
     // The linked request moved on, with its history and who did it.
     expect((await t.db.productRequest.findUniqueOrThrow({ where: { id: r.id } })).status).toBe('RESOLVED');
     const me = await t.db.user.findUniqueOrThrow({ where: { email: 'admin@test.local' } });
-    expect(await t.db.productRequestStatusChange.findMany({ where: { requestId: r.id } })).toMatchObject([{ fromStatus: 'NEW', toStatus: 'RESOLVED', note: `Bought in ${bought.purchaseNumber}`, actorId: me.id }]);
+    expect(await t.db.productRequestStatusChange.findMany({ where: { requestId: r.id } })).toMatchObject([{ fromStatus: 'NEW', toStatus: 'RESOLVED', note: `Bought in ${purchase.purchaseNumber}`, actorId: me.id }]);
     expect((await t.db.productRequest.findUniqueOrThrow({ where: { id: working.id } })).status).toBe('IN_PROGRESS');
     expect(await t.db.auditLog.count({ where: { action: 'request.status', entityType: 'ProductRequest', entityId: r.id } })).toBe(1);
     // And the plan shows it: done lines and the resolved request are gone, the rest remains.
@@ -213,7 +216,7 @@ describe('saving a Purchase settles the plan lines it carries', () => {
     expect(now.some((l) => l.id === workLine.id) && now.some((l) => l.id === bystander.id)).toBe(true);
     // The request page shows the note too.
     const shown = ((await admin.get('/admin/requests/products').expect(200)).body as { id: string; statusChanges: { toStatus: string; note: string }[] }[]).find((x) => x.id === r.id)!;
-    expect(shown.statusChanges[0]).toMatchObject({ toStatus: 'RESOLVED', note: `Bought in ${bought.purchaseNumber}` });
+    expect(shown.statusChanges[0]).toMatchObject({ toStatus: 'RESOLVED', note: `Bought in ${purchase.purchaseNumber}` });
   });
 
   it('leaves a request alone that someone already closed, and still marks its line done', async () => {
@@ -221,7 +224,7 @@ describe('saving a Purchase settles the plan lines it carries', () => {
     const line = ofRequest(await plan(), r.id)[0];
     await admin.patch(`/admin/purchase-plan/lines/${line.id}`).send({ variantId: v.id }).expect(200);
     await t.db.productRequest.update({ where: { id: r.id }, data: { status: 'CLOSED' } });
-    await buy(s.id, [{ variantId: v.id, quantity: 1 }], { planLineIds: [line.id] }).expect(201);
+    await bought(s.id, [{ variantId: v.id, quantity: 1 }], { planLineIds: [line.id] });
     expect(await t.db.purchasePlanLine.findUniqueOrThrow({ where: { id: line.id } })).toMatchObject({ status: 'DONE' });
     expect((await t.db.productRequest.findUniqueOrThrow({ where: { id: r.id } })).status).toBe('CLOSED');
     expect(await t.db.productRequestStatusChange.count({ where: { requestId: r.id } })).toBe(0);
@@ -244,7 +247,7 @@ describe('saving a Purchase settles the plan lines it carries', () => {
     expect(await t.db.purchasePlanLine.findMany({ where: { id: { in: [a.id, q.id] } } })).toMatchObject([{ status: 'OPEN' }, { status: 'OPEN' }]);
     expect((await t.db.productRequest.findUniqueOrThrow({ where: { id: r.id } })).status).toBe('NEW');
     // The same lines cannot be bought twice: after one save they are done.
-    await buy(s.id, [{ variantId: v.id, quantity: 5 }], { planLineIds: [a.id] }).expect(201);
+    await bought(s.id, [{ variantId: v.id, quantity: 5 }], { planLineIds: [a.id] });
     await buy(s.id, [{ variantId: v.id, quantity: 5 }], { planLineIds: [a.id] }).expect(400);
     expect((await t.db.inventory.findUniqueOrThrow({ where: { variantId: v.id } })).quantity).toBe(5);
   });
@@ -261,8 +264,8 @@ describe('saving a Purchase settles the plan lines it carries', () => {
 
   it('is optional: a Purchase without plan lines saves as before', async () => {
     const s = await supplier(); const v = await make(0);
-    await buy(s.id, [{ variantId: v.id, quantity: 3 }]).expect(201);
-    await buy(s.id, [{ variantId: v.id, quantity: 3 }], { planLineIds: [] }).expect(201);
+    await bought(s.id, [{ variantId: v.id, quantity: 3 }]);
+    await bought(s.id, [{ variantId: v.id, quantity: 3 }], { planLineIds: [] });
     expect((await t.db.inventory.findUniqueOrThrow({ where: { variantId: v.id } })).quantity).toBe(6);
   });
 });

@@ -1,4 +1,5 @@
-import type { AccountCategory, AccountType, CustomDeliveryStatus, DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, MoneyMethod, PartnerKind, PartnerSource, RefundStatus, SHIPMENT_STATUSES } from './enums';
+import type { CutoffOverrideMode, CutoffScope } from './cutoff';
+import type { AccountCategory, AccountType, CustomDeliveryStatus, DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, MoneyMethod, PartnerKind, PartnerSource, PurchaseActivityKind, PurchaseLineQaStatus, PurchaseStatus, RefundStatus, SHIPMENT_STATUSES } from './enums';
 /** API response shapes shared by backend, storefront and admin. Money is always a 2-decimal string. */
 export interface Paginated<T> {
   items: T[];
@@ -414,6 +415,35 @@ export interface TargetProgressDTO {
   candidates?: TargetCandidateDTO[];
 }
 
+/** One row of the Purchase list. `paid` can only be above zero once the Purchase is approved. */
+export interface PurchaseRowDTO {
+  id: string; purchaseNumber: string; status: PurchaseStatus; supplier: { id: string; name: string; isSystem: boolean }; invoiceNo: string | null; purchasedAt: string;
+  total: string; paid: string; units: number; lineCount: number;
+}
+/** `counts` is how many Purchases match the other filters in each status, whatever status is chosen; `ALL` is their sum. */
+export interface PurchaseListDTO extends Paginated<PurchaseRowDTO> { counts: Record<PurchaseStatus | 'ALL', number> }
+/** `batchId` is null until the Purchase is approved. `damagedQuantity` and `qaNote` are from the latest check. `unitCost` and `lineTotal` need Product cost. */
+export interface PurchaseLineDTO {
+  id: string; variantId: string; sku: string | null; productId: string; productName: string; variantName: string | null; quantity: number; unitCost?: string; lineTotal?: string;
+  batchId: string | null; batchCode: string; expiresAt: string | null; qaStatus: PurchaseLineQaStatus; damagedQuantity: number; qaNote: string | null;
+}
+/** The lines a step was about: the damaged units found, or the units replaced (with the Batch number and expiry they came with). */
+export interface PurchaseActivityLineDTO { lineId: string; name: string; quantity: number; of: number; note: string | null; batchCode?: string; expiresAt?: string | null }
+export interface PurchaseActivityDTO {
+  id: string; kind: PurchaseActivityKind; note: string | null; actorName: string | null; createdAt: string;
+  /** `recheck`: the check followed a replacement. `paid`: paid to the Supplier while approving. */
+  meta: { lines?: PurchaseActivityLineDTO[]; recheck?: boolean; paid?: string } | null;
+}
+/** A Purchase with its lines, payments and timeline, oldest step first. Purchases from before approval steps existed have an empty timeline. `balance` is 0 until approval: nothing is owed yet. */
+export interface PurchaseDetailDTO extends Omit<PurchaseRowDTO, 'units' | 'lineCount'> {
+  issueId: string | null; note: string | null; createdAt: string; createdByName: string | null; balance: string;
+  receivedAt: string | null; receivedByName: string | null; qaVerifiedAt: string | null; qaVerifiedByName: string | null;
+  holdReason: string | null; heldAt: string | null; heldByName: string | null; approvedAt: string | null; approvedByName: string | null;
+  cancelledAt: string | null; cancelledByName: string | null; cancelReason: string | null;
+  payments: { id: string; amount: string; method: string; reference: string | null; paidAt: string }[];
+  lines: PurchaseLineDTO[]; activities: PurchaseActivityDTO[];
+}
+
 /** One row of the Supplier payments history; a reversal is its own row with a negative amount. */
 export interface SupplierPaymentRowDTO {
   id: string; supplier: { id: string; name: string }; purchase: { id: string; purchaseNumber: string } | null; amount: string; method: string; reference: string | null; note: string | null; paidAt: string; createdBy: string | null;
@@ -446,3 +476,31 @@ export interface ProfitExtrasDTO {
 }
 export interface ProfitTrendDTO { month: string; netSale: string; grossProfit: string; netProfit: string }
 export interface UnplacedDTO { type: 'advance' | 'refund' | 'cash-receipt' | 'supplier-payment' | 'expense' | 'payment'; id: string; label: string; href: string; direction: 'IN' | 'OUT'; method: string | null; amount: string; at: string }
+
+/* ---------- daily operations cutoff ---------- */
+export type CutoffState = 'DISABLED' | 'OPEN' | 'WARNING' | 'LOCKED';
+/** An exception for one Bangladesh day. It stops counting at midnight, so nobody has to remember to undo it. */
+export interface CutoffOverride { date: string; mode: CutoffOverrideMode; extendedCutoffTime?: string; reason: string; updatedByName: string; updatedAt: string }
+export interface CutoffSettings {
+  enabled: boolean;
+  /** "HH:mm" in Bangladesh, as is `reopenTime`. A reopen time that is not after the cutoff means the next day. */
+  cutoffTime: string; reopenTime: string;
+  /** 0 (Sunday) to 6 (Saturday): the days whose cutoff locks. The lock of an active day runs on past midnight even when the next day is not active. */
+  activeDays: number[];
+  lockScope: Record<CutoffScope, boolean>;
+  allowSuperAdminBypass: boolean;
+  override: CutoffOverride | null;
+}
+export interface CutoffStatusDTO {
+  enabled: boolean; locked: boolean; state: CutoffState;
+  serverNowIso: string; /** "3:42 PM" */ bdTimeLabel: string; bdDate: string;
+  /** The regular cutoff; `effectiveCutoffTime` is today's, extended or not. */
+  cutoffTime: string; effectiveCutoffTime: string; reopenTime: string; activeDays: number[];
+  /** Until the lock starts (open) or ends (locked); null when nothing will change. `nextChangeIso` is the same moment. */
+  secondsUntilChange: number | null; nextChangeIso: string | null;
+  /** Orders placed before this moment belong to the current cycle, later ones to the next. Null when the cutoff is off. */
+  cycleCutoffIso: string | null;
+  lockScope: Record<CutoffScope, boolean>; allowSuperAdminBypass: boolean; override: CutoffOverride | null;
+  reasonText: string;
+}
+export interface PublicCutoffDTO { enabled: boolean; locked: boolean; cutoffTime: string; reopenTime: string }

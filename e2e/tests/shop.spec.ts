@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { registerCustomer, smsCode } from './register';
 const unique = () => `e2e${Date.now()}${Math.floor(Math.random() * 1e6)}@test.local`;
-const addFirst = async (page: Page) => { await page.goto('/shop?inStock=true'); await page.getByRole('button', { name: /^Add to cart: / }).first().click(); await expect(page.getByRole('dialog', { name: 'Shopping cart' })).toBeVisible(); };
+const addFirst = async (page: Page) => { await page.goto('/shop?inStock=true'); await page.getByRole('button', { name: /^Add to cart: / }).first().click(); await expect(page.getByRole('dialog', { name: 'Shopping cart' }).getByTestId('cart-line').first()).toBeVisible(); };
 
 test('homepage shows dynamic sections and links work', async ({ page }) => {
   await page.goto('/');

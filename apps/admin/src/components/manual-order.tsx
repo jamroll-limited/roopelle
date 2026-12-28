@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
+import { LockNote, useCutoffLock } from './cutoff';
 import { Field, Form } from './form';
 import { useAdmin } from './shell';
 import { A, Head, label, useData } from './ui';
@@ -46,7 +47,7 @@ export function ProductSearch({ onPick }: { onPick: (v: Hit) => void }) {
 
 /** An order taken by phone or Facebook: find the customer by phone, enter the address and products, save it Pending or save and confirm. */
 export function ManualOrderForm() {
-  const { can, notify } = useAdmin(); const router = useRouter(); const allowed = can(P.ORDER_CREATE); const confirmer = can(P.ORDER_CONFIRM);
+  const { can, notify } = useAdmin(); const router = useRouter(); const allowed = can(P.ORDER_CREATE); const confirmer = can(P.ORDER_CONFIRM); const confirmLocked = useCutoffLock().locked('confirm');
   const [phone, setPhone] = useState(''); const [name, setName] = useState(''); const [districtId, setDistrictId] = useState(''); const [stationId, setStationId] = useState(''); const [line1, setLine1] = useState('');
   const [lines, setLines] = useState<Line[]>([]); const [discount, setDiscount] = useState(''); const [charge, setCharge] = useState(''); const [edited, setEdited] = useState(false); const [source, setSource] = useState('PHONE');
   const [saved, setSaved] = useState<Saved | null>(null); const confirming = useRef(false);
@@ -78,8 +79,8 @@ export function ManualOrderForm() {
     if (unknown && mode === 'existing' && !chosen) throw new RequestError(400, 'Choose the customer this number belongs to, or choose New customer');
     const confirm = confirming.current;
     try {
-      const o = await api<{ id: string; orderNumber: string }>('/admin/orders/manual', 'POST', { phone: key, name: name.trim(), policeStationId: stationId, line1: line1.trim(), items: lines.map((l) => ({ variantId: l.id, quantity: Number(l.quantity) })), discount: discount.trim() || '0', ...(charge.trim() ? { deliveryCharge: charge.trim() } : {}), source, confirm, ...(unknown && mode === 'existing' && chosen ? { customerId: chosen.id } : {}) });
-      notify(confirm ? `${o.orderNumber} saved and confirmed` : `${o.orderNumber} saved as Pending`); router.push(`/orders/${o.id}`);
+      const o = await api<{ id: string; orderNumber: string; confirmLocked?: string }>('/admin/orders/manual', 'POST', { phone: key, name: name.trim(), policeStationId: stationId, line1: line1.trim(), items: lines.map((l) => ({ variantId: l.id, quantity: Number(l.quantity) })), discount: discount.trim() || '0', ...(charge.trim() ? { deliveryCharge: charge.trim() } : {}), source, confirm, ...(unknown && mode === 'existing' && chosen ? { customerId: chosen.id } : {}) });
+      notify(o.confirmLocked ? `${o.orderNumber} saved as Pending. Confirming is locked until the next cycle.` : confirm ? `${o.orderNumber} saved and confirmed` : `${o.orderNumber} saved as Pending`); router.push(`/orders/${o.id}`);
     } catch (e) {
       const b = (e as RequestError).body as { saved?: Saved; short?: Short[] } | undefined;
       if (!b?.saved) throw e;
@@ -134,7 +135,7 @@ export function ManualOrderForm() {
       </section>
       <section className="panel flex flex-wrap items-end justify-between gap-4">
         <dl className="flex flex-wrap gap-x-8 gap-y-2">{([['Items', formatBDT(sub, { isMinor: true })], ['Discount', formatBDT(off, { isMinor: true })], ['Delivery', formatBDT(money(charge), { isMinor: true })], ['Total, cash on delivery', formatBDT(after + money(charge), { isMinor: true })]] as const).map(([k, v]) => <div key={k}><dt className="text-sm">{k}</dt><dd className="text-xl font-semibold text-ink">{v}</dd></div>)}</dl>
-        <div className="grid gap-3">{error}<div className="flex flex-wrap gap-2"><button className="btn" disabled={busy || !!saved} onClick={() => { confirming.current = false; }}>Save order</button>{confirmer && <button className="btn btn-outline" disabled={busy || !!saved} onClick={() => { confirming.current = true; }}>Save and confirm</button>}</div></div>
+        <div className="grid gap-3">{error}<div className="flex flex-wrap gap-2"><button className="btn" disabled={busy || !!saved} onClick={() => { confirming.current = false; }}>Save order</button>{confirmer && <button className="btn btn-outline" disabled={busy || !!saved || confirmLocked} onClick={() => { confirming.current = true; }}>Save and confirm</button>}</div>{confirmer && <LockNote scope="confirm" />}</div>
       </section>
     </fieldset>}</Form>
   </>;

@@ -32,6 +32,14 @@ export function State({ data, error, reload, children }: { data: unknown; error:
 }
 /** Set while a page holds unsaved work, so leaving by any route can ask first. */
 export const unsaved = { on: false, ask: () => !unsaved.on || confirm('Leave without saving your changes?') };
+/** Asks before the page is left while `dirty`, whichever way that happens. */
+export function useUnsaved(dirty: boolean) {
+  // Links inside the admin do not reload the page, so the browser's own warning never appears for them.
+  useEffect(() => { if (!dirty) return; const h = (e: MouseEvent) => { const a = (e.target as HTMLElement).closest?.('a[href]') as HTMLAnchorElement | null; if (!a || a.target === '_blank' || a.getAttribute('href')!.startsWith('#') || e.metaKey || e.ctrlKey || e.shiftKey || a.origin !== location.origin) return; if (!unsaved.ask()) { e.preventDefault(); e.stopPropagation(); } }; document.addEventListener('click', h, true); return () => document.removeEventListener('click', h, true); }, [dirty]);
+  // Browser Back, where the browser lets a page ask.
+  useEffect(() => { unsaved.on = dirty; if (!dirty) return; const nav = (window as { navigation?: EventTarget }).navigation; const h = (e: Event) => { const n = e as Event & { navigationType: string; destination: { sameDocument: boolean } }; if (n.navigationType === 'traverse' && n.cancelable && n.destination.sameDocument && !unsaved.ask()) e.preventDefault(); }; nav?.addEventListener('navigate', h); return () => { unsaved.on = false; nav?.removeEventListener('navigate', h); }; }, [dirty]);
+  useEffect(() => { if (!dirty) return; const h = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener('beforeunload', h); return () => window.removeEventListener('beforeunload', h); }, [dirty]);
+}
 /** Browser tab title. */
 export function useTitle(title: string) { useEffect(() => { document.title = `${title} | Roopelle admin`; }, [title]); }
 export function Head({ title, children }: { title: string; children?: React.ReactNode }) { useTitle(title); return <div className="relative isolate mb-4 flex min-h-16 flex-wrap items-center justify-between gap-3 overflow-hidden rounded-(--radius-card) bg-white py-3 pr-4 pl-5 shadow-[0_1px_2px_rgb(42_7_18/.04),0_0_0_1px_rgb(42_7_18/.03)]"><Mark className="bloom pointer-events-none absolute top-1/2 right-[18%] -z-10 w-36 -translate-y-1/2 rotate-[14deg] text-brand opacity-[.13] max-md:hidden" /><h1 className="min-w-0 break-words">{title}</h1><div className="flex flex-wrap gap-2 no-print [&>.btn]:min-h-9 [&>.btn]:px-4 [&>.btn]:text-sm">{children}</div></div>; }

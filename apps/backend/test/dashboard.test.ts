@@ -5,7 +5,7 @@ import type { Order } from '../src/generated/prisma/client.js';
 import { config } from '../src/config.js';
 import { RedisService } from '../src/infra/redis.service.js';
 import { OrdersService } from '../src/modules/orders/orders.service.js';
-import { address, boot, productBody, uniq } from './helpers.js';
+import { address, boot, buyStock, productBody, uniq } from './helpers.js';
 import type { TestClient } from './helpers.js';
 
 const t = await boot(); const admin = await t.admin(); const redis = t.app.get(RedisService);
@@ -45,7 +45,7 @@ let supplierId = '';
 const stock = async (quantity: number, unitCost: string, expiresAt?: string): Promise<Prod> => {
   const p = (await admin.post('/admin/products').send(productBody({}, { regularPrice: '1000', stockQuantity: 0 })).expect(201)).body as { id: string; name: string; variants: { id: string; sku: string }[] };
   const variantId = p.variants[0].id;
-  const r = (await admin.post('/admin/purchases').send({ supplierId, purchasedAt: today, lines: [{ variantId, quantity, unitCost, batchCode: uniq('B'), ...(expiresAt ? { expiresAt } : {}) }] }).expect(201)).body as { lines: { batchId: string }[] };
+  const r = (await buyStock(admin, { supplierId, purchasedAt: today, lines: [{ variantId, quantity, unitCost, batchCode: uniq('B'), ...(expiresAt ? { expiresAt } : {}) }] })) as { lines: { batchId: string }[] };
   return { productId: p.id, name: p.name, variantId, sku: p.variants[0].sku, batchId: r.lines[0].batchId };
 };
 

@@ -79,7 +79,7 @@ export class CustomersService {
       : outcome === 'DELIVERED' ? { deliveredCount: { increment: 1 }, totalSpent: { increment: amount } }
       : outcome === 'RETURNED' ? { returnedCount: { increment: 1 } }
       : { rejectedCount: { increment: 1 } };
-    if ((await tx.user.updateMany({ where: { id: userId, isStaff: false }, data })).count) await this.retag(tx, Prisma.sql`"id" = ${userId}`);
+    if ((await tx.user.updateMany({ where: { id: userId, isStaff: false }, data })).count && outcome !== 'PLACED') await this.retag(tx, Prisma.sql`"id" = ${userId}`); // the tag looks at finished orders only
   }
 
   /** Takes one counted outcome back (a Manager changed the delivery outcome): counts never go below zero, then the tag is refreshed. */
@@ -97,17 +97,27 @@ export class CustomersService {
 
   /* ---------- phone identity ---------- */
 
+  /** `forGuestOrder` without creating anybody: undefined when no Customer has this phone yet. */
+  async knownByPhone(rawPhone: string, db: Tx = this.db): Promise<string | null | undefined> {
+    const key = this.phoneKey(rawPhone);
+    if (!key) return null;
+    const [linked, unresolved, own] = await Promise.all([
+      db.customerPhone.findUnique({ where: { phoneKey: key }, select: { userId: true } }),
+      db.user.count({ where: { isStaff: false, phone: key, phoneKey: null } }),
+      db.user.findUnique({ where: { phoneKey: key }, select: { id: true } }),
+    ]);
+    // A number staff linked to a Customer leads to them, from the storefront as from a manual order.
+    if (linked) return linked.userId;
+    return unresolved ? null : own?.id;
+  }
   /**
    * The Customer a guest order belongs to: the one with this phone, created (without a password) when there is none.
    * Null when the phone is invalid or is shared by legacy duplicate rows that a person has not resolved yet.
    */
   async forGuestOrder(tx: Tx, rawPhone: string, name: string) {
-    const key = this.phoneKey(rawPhone);
-    if (!key) return null;
-    // A number staff linked to a Customer leads to them, from the storefront as from a manual order.
-    const linked = await tx.customerPhone.findUnique({ where: { phoneKey: key }, select: { userId: true } });
-    if (linked) return linked.userId;
-    if (await tx.user.count({ where: { isStaff: false, phone: key, phoneKey: null } })) return null;
+    const known = await this.knownByPhone(rawPhone, tx);
+    if (known !== undefined) return known;
+    const key = this.phoneKey(rawPhone)!;
     // ON CONFLICT upsert: two simultaneous first orders for one phone must not abort the transaction.
     return (await tx.user.upsert({ where: { phoneKey: key }, create: { name, phone: key, phoneKey: key, profile: { create: {} } }, update: {}, select: { id: true } })).id;
   }

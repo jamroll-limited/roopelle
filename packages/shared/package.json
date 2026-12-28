@@ -21,6 +21,14 @@
       "types": "./dist/enums.d.ts",
       "default": "./dist/enums.js"
     },
+    "./cutoff": {
+      "types": "./dist/cutoff.d.ts",
+      "default": "./dist/cutoff.js"
+    },
+    "./purchase-sheet": {
+      "types": "./dist/purchase-sheet.d.ts",
+      "default": "./dist/purchase-sheet.js"
+    },
     "./bd-areas": {
       "types": "./dist/bd-areas.d.ts",
       "default": "./dist/bd-areas.js"

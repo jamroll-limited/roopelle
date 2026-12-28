@@ -5,6 +5,7 @@ import type { AssignablePartnerOptionDTO, CustomDeliveryManDTO, OrderMoneyDTO } 
 import { Phone, RefreshCw, Send, Trash2, Truck, UserCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
+import { LockNote, useCutoffLock } from './cutoff';
 import { useAdmin } from './shell';
 import { Badge, TONE, date, label, useData, type Tone } from './ui';
 
@@ -250,6 +251,10 @@ export function OrderDeliveryManSection({
   onDone: () => Promise<void>;
 }) {
   const { notify } = useAdmin();
+  const { locked } = useCutoffLock();
+  const dispatchLocked = locked('dispatch');
+  // Sending or handing over a Confirmed order packs it first, so the packing lock counts too.
+  const packLocked = order.status === 'CONFIRMED' && locked('packing');
   const closed = ['REJECTED', 'CANCELLED', 'DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'].includes(order.status);
   const editable = canEdit && ['PENDING', 'CONFIRMED', 'PACKED'].includes(order.status);
   const hasActivePathao = !!order.consignment && ['STARTED', 'BOOKED', 'TIMED_OUT'].includes(order.consignment.state);
@@ -432,6 +437,8 @@ export function OrderDeliveryManSection({
     if (order.status === 'HANDED_OVER') return s !== 'ASSIGNED';
     return true;
   });
+
+  const handsOver = (order.status === 'CONFIRMED' || order.status === 'PACKED') && deliveryStatus !== 'ASSIGNED';
 
   const c = order.consignment;
   const pathaoBookable = canPathao && ['CONFIRMED', 'PACKED'].includes(order.status) && !order.hasOpenHandover && (!c || c.state === 'FAILED');
@@ -626,11 +633,12 @@ export function OrderDeliveryManSection({
               {error && <p role="alert" className="rounded-xl border border-brand bg-soft p-3 text-sm text-ink">{error}</p>}
 
               <div className="flex flex-wrap gap-2">
-                <button type="submit" className="btn btn-soft" disabled={busy}>
+                <button type="submit" className="btn btn-soft" disabled={busy || dispatchLocked}>
                   <UserCheck size={16} aria-hidden />
                   {cur ? 'Update delivery man' : 'Assign delivery man'}
                 </button>
               </div>
+              <LockNote scope="dispatch" />
             </form>
           )}
 
@@ -676,7 +684,7 @@ export function OrderDeliveryManSection({
                       />
                     </div>
                   </div>
-                  {(order.status === 'CONFIRMED' || order.status === 'PACKED') && deliveryStatus !== 'ASSIGNED' && (
+                  {handsOver && (
                     <p className="text-xs">
                       Setting <b>{DELIVERY_STATUS_LABEL[deliveryStatus]}</b> will automatically mark this order as <b>Handed over</b> to {cur.name} (without needing a barcode Handover).
                     </p>
@@ -687,11 +695,12 @@ export function OrderDeliveryManSection({
                   </label>
                   {statusError && <p role="alert" className="rounded-xl border border-brand bg-soft p-3 text-sm text-ink">{statusError}</p>}
                   <div>
-                    <button type="submit" className="btn btn-sm" disabled={statusBusy}>
+                    <button type="submit" className="btn btn-sm" disabled={statusBusy || (handsOver && (dispatchLocked || packLocked))}>
                       <Send size={15} aria-hidden />
                       Update delivery status
                     </button>
                   </div>
+                  {handsOver && <LockNote scope={packLocked && !dispatchLocked ? 'packing' : 'dispatch'} />}
                 </>
               )}
             </form>
@@ -828,10 +837,11 @@ export function OrderDeliveryManSection({
 
               {pathaoBookable && (
                 <div>
-                  <button type="button" className="btn" disabled={pathaoBusy !== null || pathaoUnavailable || !ship} onClick={() => void sendToPathao()}>
+                  <button type="button" className="btn" disabled={pathaoBusy !== null || pathaoUnavailable || !ship || dispatchLocked || packLocked} onClick={() => void sendToPathao()}>
                     <Send size={16} aria-hidden />
                     {pathaoBusy === 'send' ? 'Sending to Pathao…' : c?.state === 'FAILED' ? 'Retry send to Pathao' : 'Send to Pathao'}
                   </button>
+                  <div className="mt-2"><LockNote scope={packLocked && !dispatchLocked ? 'packing' : 'dispatch'} /></div>
                 </div>
               )}
             </div>

@@ -67,6 +67,22 @@ export const DASHBOARD_ALERT_DEFAULTS = { pendingHours: 2, cashDays: 1, pathaoDa
 /** The seven Dashboard alerts, in the order they are shown. */
 export const DASHBOARD_ALERTS = ['pending', 'handovers', 'cash', 'pathao', 'lowStock', 'expiry', 'belowCost'] as const;
 export type DashboardAlertName = (typeof DASHBOARD_ALERTS)[number];
+/** One bulk purchase save: how many invoices it may hold, and how many lines between them (they share one transaction). */
+export const BULK_PURCHASE_MAX = 20;
+export const BULK_PURCHASE_MAX_LINES = 200;
+/**
+ * Where a Purchase stands: invoice entered, goods here and waiting for the quality check, held for damaged units, checked, approved, or called off.
+ * Stock, cost prices and what is owed to the Supplier change only on the step to APPROVED.
+ */
+export const PURCHASE_STATUSES = ['INVOICED', 'RECEIVED', 'ON_HOLD', 'QA_PASSED', 'APPROVED', 'CANCELLED'] as const;
+export type PurchaseStatus = (typeof PURCHASE_STATUSES)[number];
+/** Entered but not in stock yet: these can still be cancelled. */
+export const PURCHASE_OPEN_STATUSES = ['INVOICED', 'RECEIVED', 'ON_HOLD', 'QA_PASSED'] as const satisfies readonly PurchaseStatus[];
+export const PURCHASE_LINE_QA_STATUSES = ['PENDING', 'PASSED', 'DAMAGED'] as const;
+export type PurchaseLineQaStatus = (typeof PURCHASE_LINE_QA_STATUSES)[number];
+/** The steps on a Purchase's timeline. */
+export const PURCHASE_ACTIVITY_KINDS = ['INVOICED', 'RECEIVED', 'QA_FAILED', 'REPLACED', 'QA_PASSED', 'APPROVED', 'CANCELLED'] as const;
+export type PurchaseActivityKind = (typeof PURCHASE_ACTIVITY_KINDS)[number];
 /** How a Supplier was paid. */
 export const SUPPLIER_PAYMENT_METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD'] as const;
 /** Days a Delivery partner has held an order's cash, or a Supplier has waited: 0-1, 2-3, 4-7, 8 and more. */
@@ -157,7 +173,8 @@ export const PERMISSIONS = {
   DELIVERY_OWN: 'delivery.own', // Delivery man: own orders and outcomes
   ORDER_OUTCOME_CHANGE: 'order.outcome.change', // Manager: change a delivery outcome after it was set (note required)
   PURCHASE_VIEW: 'purchase.view',
-  PURCHASE_MANAGE: 'purchase.manage', // purchases, opening stock, Purchase plan
+  PURCHASE_MANAGE: 'purchase.manage', // invoices, receiving, quality check, replacements, opening stock, Purchase plan
+  PURCHASE_APPROVE: 'purchase.approve', // approve a checked Purchase into stock and the Supplier ledger, or cancel one; Admin only by default
   RETURN_CREATE: 'return.create',
   RETURN_CHECK: 'return.check', // fit / Unfit check, Unfit list
   ADJUSTMENT_CREATE: 'adjustment.create',

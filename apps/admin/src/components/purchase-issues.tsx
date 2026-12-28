@@ -1,6 +1,6 @@
 'use client';
 import type { Paginated, PurchaseIssueInput } from '@roopelle/shared';
-import { PERMISSIONS as P } from '@roopelle/shared/enums';
+import { PERMISSIONS as P, type PurchaseStatus } from '@roopelle/shared/enums';
 import { formatBDT } from '@roopelle/shared/money';
 import { Download, Plus } from 'lucide-react';
 import Link from 'next/link';
@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api, RequestError } from '@/lib/client';
 import { Field, Form } from './form';
+import { PurchaseBadge } from './purchase-status';
 import { VariantPicker, writeIssueDraft } from './purchases';
 import { useAdmin } from './shell';
 import { download } from './supplier-payments';
@@ -16,7 +17,7 @@ import { A, date, day, Dialog, Head, Pager, Pick, State, SyncInput, Table, useDa
 interface Issue extends PurchaseIssueInput {
   id: string; createdAt: string; createdByName: string | null; supplierName: string;
   productName: string; variantName: string | null; sku: string | null; onHand: number; canBuy: boolean;
-  purchaseId: string | null; purchaseNumber: string | null; purchasedAt: string | null;
+  purchaseId: string | null; purchaseNumber: string | null; purchaseStatus: PurchaseStatus | null; purchasedAt: string | null;
   boughtQuantity: number; boughtUnitPrice?: string | null; boughtTotal?: string;
 }
 interface Choice { id: string; name: string }
@@ -72,7 +73,7 @@ export function PurchaseIssues() {
       {can(P.REPORT_VIEW) && <button type="button" className="btn btn-outline btn-sm" disabled={exporting} onClick={downloadIssues}><Download size={16} aria-hidden />Export CSV</button>}
       {manage && <button type="button" className="btn btn-sm" disabled={!options.data} onClick={() => setRecording(true)}><Plus size={16} aria-hidden />Record issue</button>}
     </Head>
-    <p className="mb-4">Compare supplier offers with what you bought. Starting a purchase opens a draft. Saving it closes the offer, even if you buy fewer units.</p>
+    <p className="mb-4">Compare supplier offers with what you bought. Starting a purchase opens a draft. Saving it closes the offer, even if you buy fewer units; cancelling that purchase opens it again.</p>
     <State {...options}>{options.data && <form role="search" className="filterbar" onSubmit={(e) => {
       e.preventDefault(); const f = new FormData(e.currentTarget);
       s.set(Object.fromEntries(filters.map((k) => [k, String(f.get(k) ?? '')])));
@@ -95,7 +96,7 @@ export function PurchaseIssues() {
           <td className="whitespace-nowrap">{x.requestedQuantity} units<span className="block text-sm">Max {formatBDT(x.maxUnitPrice)} each</span></td>
           <td className="whitespace-nowrap">{x.availableQuantity} units<span className="block text-sm">{formatBDT(x.quotedUnitPrice)} each</span></td>
           <td className="whitespace-nowrap">{x.boughtQuantity ? <>{x.boughtQuantity} units{x.boughtUnitPrice && x.boughtTotal && <> · {formatBDT(x.boughtTotal)}<span className="block text-sm">Avg. {formatBDT(x.boughtUnitPrice)} each</span></>}</> : '—'}</td>
-          <td>{x.purchaseId ? <><A href={`/purchases/${x.purchaseId}`}>{x.purchaseNumber}</A><span className="block whitespace-nowrap text-sm">{day(x.purchasedAt)}</span></> : !x.availableQuantity ? 'No stock' : !x.canBuy ? 'Inactive supplier or product' : manage ? <button type="button" className="btn btn-outline btn-sm whitespace-nowrap" onClick={() => start(x, product)}>Start purchase</button> : 'Open'}</td>
+          <td>{x.purchaseId ? <><A href={`/purchases/${x.purchaseId}`}>{x.purchaseNumber}</A><span className="block whitespace-nowrap text-sm">{day(x.purchasedAt)}</span>{x.purchaseStatus && x.purchaseStatus !== 'APPROVED' && <PurchaseBadge status={x.purchaseStatus} />}</> : !x.availableQuantity ? 'No stock' : !x.canBuy ? 'Inactive supplier or product' : manage ? <button type="button" className="btn btn-outline btn-sm whitespace-nowrap" onClick={() => start(x, product)}>Start purchase</button> : 'Open'}</td>
           <td className="max-w-64 whitespace-pre-wrap break-words">{x.note || '—'}</td>
         </tr>;
       })}</Table>

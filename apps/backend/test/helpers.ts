@@ -61,6 +61,15 @@ export async function boot(): Promise<TestApp> {
   };
   return { app, db, mail, sms, register, client, admin, handOver, raw: () => request(app.getHttpServer()) };
 }
+/** Takes a saved invoice through receiving, a clean quality check and approval, so its stock is in; `payment` is what is paid while approving. Resolves to the approved Purchase. */
+export const approvePurchase = async (admin: TestClient, id: string, payment: Record<string, unknown> = {}) => {
+  const p = (await admin.post(`/admin/purchases/${id}/receive`).send({}).expect(200)).body as { lines: { id: string }[] };
+  await admin.post(`/admin/purchases/${id}/qa`).send({ lines: p.lines.map((l) => ({ lineId: l.id, damagedQuantity: 0 })) }).expect(200);
+  return (await admin.post(`/admin/purchases/${id}/approve`).send(payment).expect(200)).body;
+};
+/** Buys stock from a Supplier: saves the invoice and approves it. */
+export const buyStock = async (admin: TestClient, { paidNow, paymentMethod, paymentReference, accountId, ...invoice }: Record<string, unknown>) =>
+  approvePurchase(admin, (await admin.post('/admin/purchases').send(invoice).expect(201)).body.id, { paidNow, paymentMethod, paymentReference, accountId });
 let n = 0;
 export const uniq = (p: string) => `${p}${Date.now().toString(36)}${n++}`;
 export const productBody = (o: Record<string, unknown> = {}, v: Record<string, unknown> = {}) => ({ name: uniq('Product '), type: 'SIMPLE', status: 'ACTIVE', variants: [{ sku: uniq('SKU-'), regularPrice: '1000', stockQuantity: 10, ...v }], ...o });

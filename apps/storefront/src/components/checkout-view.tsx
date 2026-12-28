@@ -1,11 +1,12 @@
 'use client';
+import { timeLabel } from '@roopelle/shared/cutoff';
 import { formatBDT } from '@roopelle/shared/money';
-import type { CartDTO, CartLineDTO, PaymentMethodDTO } from '@roopelle/shared';
+import type { CartDTO, CartLineDTO, PaymentMethodDTO, PublicCutoffDTO } from '@roopelle/shared';
 import { Check, X } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
 import { Quantity } from './cart-drawer';
 import { Field, Form } from './form';
@@ -17,31 +18,39 @@ const cost = (free: boolean, v: string) => (free ? 'FREE' : formatBDT(v));
 const isZero = (v: string) => Number(v) === 0;
 const short = (v: string) => formatBDT(v).replace(/\.00$/, '');
 
-function Line({ line, run, busy }: { line: CartLineDTO; run: (p: () => Promise<CartDTO>) => void; busy: boolean }) {
+function Line({ line }: { line: CartLineDTO }) {
+  const { setQuantity } = useStore();
   const opts = Object.entries(line.attributes).map(([k, v]) => `${k}: ${v}`).join(', ');
-  return <li className="flex items-center gap-3 border-b border-line py-4" data-testid="checkout-line"><button type="button" disabled={busy} onClick={() => run(() => api<CartDTO>(`/cart/items/${line.id}`, 'DELETE'))} aria-label={`Remove ${line.name}`} className="grid size-8 shrink-0 place-items-center hover:text-brand"><X size={16} aria-hidden /></button><span className="relative size-16 shrink-0 bg-mist">{line.image && <Image src={line.image.url} alt="" fill sizes="64px" className="object-contain mix-blend-multiply" />}</span><div className="min-w-0 flex-1"><Link href={`/product/${line.slug}`} className="leading-5 text-ink hover:text-brand">{line.name}</Link>{opts && <p className="text-sm">{opts}</p>}{line.issue && <p className="text-sm font-semibold text-brand">{line.issue}</p>}<div className="mt-2"><Quantity small value={line.quantity} max={line.maxPurchasable} disabled={busy} onChange={(quantity) => run(() => api<CartDTO>(`/cart/items/${line.id}`, 'PATCH', { quantity }))} label={`Quantity of ${line.name}`} /></div></div><span className="font-semibold text-brand tabular-nums">{formatBDT(line.lineTotal)}</span></li>;
+  return <li className="flex items-center gap-3 border-b border-line py-4" data-testid="checkout-line"><button type="button" onClick={() => setQuantity(line.id, 0)} aria-label={`Remove ${line.name}`} className="grid size-8 shrink-0 place-items-center hover:text-brand"><X size={16} aria-hidden /></button><span className="relative size-16 shrink-0 bg-mist">{line.image && <Image src={line.image.url} alt="" fill sizes="64px" className="object-contain mix-blend-multiply" />}</span><div className="min-w-0 flex-1"><Link href={`/product/${line.slug}`} className="leading-5 text-ink hover:text-brand">{line.name}</Link>{opts && <p className="text-sm">{opts}</p>}{line.issue && <p className="text-sm font-semibold text-brand">{line.issue}</p>}<div className="mt-2"><Quantity small value={line.quantity} max={line.maxPurchasable} onChange={(quantity) => setQuantity(line.id, quantity)} label={`Quantity of ${line.name}`} /></div></div><span className="font-semibold text-brand tabular-nums">{formatBDT(line.lineTotal)}</span></li>;
 }
 /** Sits inside the order form, so Enter must apply the coupon instead of placing the order. */
-function Coupon({ cart, setCart }: { cart: CartDTO; setCart: (c: CartDTO) => void }) {
+function Coupon({ cart }: { cart: CartDTO }) {
+  const { send } = useStore();
   const [code, setCode] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  const run = async (p: () => Promise<CartDTO>) => { setBusy(true); setError(''); try { setCart(await p()); setCode(''); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
+  const run = async (p: () => Promise<CartDTO>) => { setBusy(true); setError(''); try { await send(p); setCode(''); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
   const apply = () => { if (!code.trim()) { setError('Enter a coupon code'); return; } void run(() => api<CartDTO>('/cart/coupon', 'POST', { code: code.trim() })); };
   return <div className="border-b border-line py-4">{cart.coupon ? <p className="flex items-center justify-between bg-soft px-4 py-1 text-ink"><span>Coupon <b>{cart.coupon.code}</b> applied</span><button type="button" disabled={busy} className="min-h-11 underline" onClick={() => run(() => api<CartDTO>('/cart/coupon', 'DELETE'))}>Remove</button></p> : <><label htmlFor="co-coupon" className="label">Have a coupon code?</label><div className="flex gap-2.5"><input id="co-coupon" className="field" placeholder="Enter coupon code" autoComplete="off" value={code} aria-invalid={!!error} aria-describedby={error ? 'co-coupon-e' : undefined} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } }} /><button type="button" className="btn min-w-22" disabled={busy} onClick={apply}>Apply</button></div></>}{error && <p id="co-coupon-e" role="alert" className="mt-1 text-sm text-brand">{error}</p>}{cart.couponError && <p role="alert" className="mt-1 text-sm text-brand">{cart.couponError}</p>}</div>;
 }
+/** After the daily cutoff the order is still taken; this only says when work on it starts. Nothing shows if the answer does not come. */
+function CutoffNotice() {
+  const [cutoff, setCutoff] = useState<PublicCutoffDTO | null>(null);
+  useEffect(() => { api<PublicCutoffDTO>('/store/cutoff').then(setCutoff, () => undefined); }, []);
+  return cutoff?.enabled && cutoff.locked ? <p role="status" className="mb-4 bg-soft px-4 py-3 text-sm text-ink" data-testid="cutoff-notice">You can order at any time. Orders placed now are processed when our team is back at {timeLabel(cutoff.reopenTime)}.</p> : null;
+}
 export function CheckoutView() {
-  const { cart, ready, user, setCart, refresh, notify } = useStore(); const router = useRouter();
-  const [methods, setMethods] = useState<PaymentMethodDTO[] | null>(null); const [methodError, setMethodError] = useState(''); const [pay, setPay] = useState(''); const [saved, setSaved] = useState<Record<string, string>[] | null>(null); const [placed, setPlaced] = useState(false); const [pending, setPending] = useState(0); const [chosen, setChosen] = useState<{ district?: string; policeStationId?: string; packagingOptionId?: string }>({}); const queue = useRef(Promise.resolve()); const waiting = useRef(0);
+  // Once the order is placed the form stays as it was until the next page is ready: an emptied, shorter page would jump to the footer.
+  const store = useStore(); const { ready, user, pending, adding, send, refresh, notify } = store; const router = useRouter(); const [placed, setPlaced] = useState<CartDTO | null>(null); const cart = placed ?? store.cart;
+  const [methods, setMethods] = useState<PaymentMethodDTO[] | null>(null); const [methodError, setMethodError] = useState(''); const [pay, setPay] = useState(''); const [saved, setSaved] = useState<Record<string, string>[] | null>(null); const [picked, setPicked] = useState<{ district?: string; policeStationId?: string; packagingOptionId?: string }>({});
+  // A choice shows at once; when the server has answered, its cart replaces it.
+  const chosen = pending > 0 ? picked : {};
   useEffect(() => { api<PaymentMethodDTO[]>('/checkout/payment-methods').then((m) => { setMethods(m); setPay(m.find((x) => x.available)?.id ?? ''); }, (e: Error) => setMethodError(e.message)); }, []);
   useEffect(() => { if (user) api<Record<string, string>[]>('/account/addresses').then(setSaved, () => setSaved([])); }, [user]);
   const district = chosen.district ?? cart?.district ?? ''; const policeStationId = chosen.policeStationId ?? cart?.policeStationId ?? '';
   const draft = useIncompleteCheckout(cart, { district, policeStationId, packagingOptionId: chosen.packagingOptionId ?? cart?.selectedPackagingId ?? undefined, paymentMethod: pay });
   // Saved addresses load before the form is shown, so they never replace something already typed.
-  if (!ready || placed || (user && !saved)) return <div aria-busy className="h-96 animate-pulse bg-mist" />;
+  if (!ready || (user && !saved) || (adding > 0 && !cart?.items.length)) return <div aria-busy className="h-96 animate-pulse bg-mist" />;
   if (!cart?.items.length) return <div className="py-12 text-center"><p className="mb-6 text-lg text-ink">Your cart is empty, so there’s nothing to check out yet.</p><Link href="/shop" className="btn">Browse products</Link></div>;
-  // Cart changes are sent one after another, so a slow earlier answer can never overwrite a later choice.
-  const run = (p: () => Promise<CartDTO>) => { setPending(++waiting.current); queue.current = queue.current.then(p).then(setCart, (e: Error) => notify(e.message)).then(() => { setPending(--waiting.current); if (!waiting.current) setChosen({}); }); };
-  // A choice shows at once; the server's answer then replaces it.
-  const ship = (b: typeof chosen, body: object = b) => { setChosen((c) => ({ ...c, ...b })); run(() => api<CartDTO>('/cart/shipping', 'PUT', body)); }; const busyCart = pending > 0;
+  const ship = (b: typeof picked, body: object = b) => { setPicked({ ...chosen, ...b }); send(() => api<CartDTO>('/cart/shipping', 'PUT', body)).catch((e: Error) => notify(e.message)); }; const busyCart = pending > 0;
   const def = saved?.find((a) => a.isDefaultShipping) ?? saved?.[0]; const pack = cart.packagingOptions.find((p) => p.id === (chosen.packagingOptionId ?? cart.selectedPackagingId)); const codBlocked = cart.delivery?.codAllowed === false;
   const row = (l: string, v: string, id: string) => <div className="flex justify-between gap-4 py-2"><dt>{l}</dt><dd className="font-semibold text-brand tabular-nums" data-testid={id}>{v}</dd></div>;
   return (
@@ -52,10 +61,10 @@ export function CheckoutView() {
       try {
         const get = (k: string) => v[`shippingAddress.${k}`];
         const r = await api<{ orderNumber: string; accessToken: string; redirectUrl: string | null }>('/checkout', 'POST', { email: v.email, phone: get('phone'), shippingAddress: { fullName: get('fullName'), phone: get('phone'), line1: get('line1'), area: get('area'), district, policeStationId }, packagingOptionId: pack?.id, paymentMethod: pay, customerNote: v.customerNote, saveAddress: v.saveAddress === 'on', acceptTerms: v.acceptTerms === 'on', expectedTotal: cart.grandTotal });
-        draft.stop(); setPlaced(true);
+        draft.stop(); setPlaced(cart);
         sessionStorage.setItem(`order:${r.orderNumber}`, r.accessToken); // lets a guest see this confirmation in this tab only
         if (r.redirectUrl) { window.location.assign(r.redirectUrl); return; }
-        await refresh(); router.replace(`/order/${r.orderNumber}`);
+        void refresh().catch(() => undefined); router.replace(`/order/${r.orderNumber}`);
       } catch (e) { if ((e as RequestError).status === 409) await refresh(); throw e; }
     }}>{({ busy, error }) => <>
       <div className="card">
@@ -68,15 +77,16 @@ export function CheckoutView() {
       </div>
       <div className="card">
         <section aria-labelledby="co-o"><div className="flex items-baseline justify-between"><h2 id="co-o" className="co-h font-semibold">Your Order</h2><span className="text-brand">{cart.itemCount} {cart.itemCount === 1 ? 'item' : 'items'}</span></div>
-          <ul>{cart.items.map((i) => <Line key={i.id} line={i} run={run} busy={busyCart} />)}</ul>{cart.issues.map((x) => <p key={x} role="alert" className="mt-2 text-brand">{x}</p>)}
-          <Coupon cart={cart} setCart={setCart} />
+          <ul>{cart.items.map((i) => <Line key={i.id} line={i} />)}</ul>{cart.issues.map((x) => <p key={x} role="alert" className="mt-2 text-brand">{x}</p>)}
+          <Coupon cart={cart} />
           <dl className="py-3">{row(`Subtotal (${cart.itemCount} ${cart.itemCount === 1 ? 'product' : 'products'})`, formatBDT(cart.subtotal), 'subtotal')}{cart.discount && row(`Discount: ${cart.discount.name}`, `−${formatBDT(cart.discount.amount)}`, 'auto-discount')}{cart.coupon && row(`Coupon ${cart.coupon.code}`, cart.coupon.freeShipping ? 'Free delivery' : `−${formatBDT(cart.coupon.discount)}`, 'discount')}{row('Shipping', !policeStationId ? 'Choose an area' : cart.shippingTotal === null ? (busyCart ? 'Calculating…' : 'Not available here') : cost(isZero(cart.shippingTotal), cart.shippingTotal), 'shipping')}{pack && row(`Packaging: ${pack.name}`, cost(isZero(cart.packagingTotal), cart.packagingTotal), 'packaging')}</dl>
           <p className="flex items-baseline justify-between border-y border-line py-4 text-lg text-ink" aria-live="polite"><span>Total</span><span className="text-2xl font-semibold text-brand tabular-nums" data-testid="total">{formatBDT(cart.grandTotal)}</span></p></section>
         {cart.deliveryZones.length > 0 && <section aria-labelledby="co-c" className="border-b border-line py-6"><h2 id="co-c" className="co-h mb-3">Delivery Charge</h2><ul>{cart.deliveryZones.map((z) => <li key={z.id} className={`flex min-h-10 items-center gap-4 pl-3 ${z.isSelected ? 'text-brand' : ''}`}><span className="flex-1">{z.name}{z.isSelected && <span className="sr-only"> (selected)</span>}</span><span className="font-semibold tabular-nums">{cost(z.isFree, z.cost)}</span><span aria-hidden className={`radio ${z.isSelected ? 'radio-on' : ''}`} /></li>)}</ul><p className="mt-2 text-sm">Delivery charge is set automatically from the area you select.{cart.delivery?.estimatedDays && ` Delivery takes ${cart.delivery.estimatedDays}.`}</p></section>}
         <fieldset className="border-b border-line py-6"><legend className="co-h float-left mb-3 w-full">Select Payment Method</legend><div className="clear-both">{methodError ? <p role="alert" className="text-brand">{methodError}</p> : !methods ? <div aria-busy className="h-24 animate-pulse bg-mist" /> : methods.map((m) => { const off = !m.available || (m.id === 'cod' && codBlocked); const on = pay === m.id; return <div key={m.id}><label className={`flex min-h-11 items-center gap-4 pl-3 ${off ? '' : 'cursor-pointer'} ${on ? 'text-brand' : off ? '' : 'text-ink'}`}><span className="flex-1">{m.label}{off && <span className="ml-2 text-sm">({m.available ? 'not available for this delivery' : 'not connected yet'})</span>}</span><input type="radio" name="pay" className="radio" checked={on} disabled={off} aria-label={m.label} onChange={() => setPay(m.id)} /></label>{on && m.description && <p className="mb-2 rounded bg-mist px-3 py-2.5 text-sm">{m.description}</p>}</div>; })}</div></fieldset>
         <label className="flex items-start gap-3 py-5"><input type="checkbox" name="acceptTerms" required className="tick" /><span className="mark">I agree to the {[['Terms', '/terms-and-conditions'], ['Privacy Policy', '/privacy-policy'], ['Return Policy', '/refund-returns']].map(([l, h], i) => <span key={h}>{i === 2 ? ', and ' : i ? ', ' : ''}<Link href={h} target="_blank" className="font-semibold text-ink underline">{l}</Link></span>)}.</span></label>
+        <CutoffNotice />
         {error && <div className="mb-4">{error}</div>}
-        <button className="btn btn-lg w-full rounded" disabled={busy || busyCart || !pay}>{busy ? 'Placing order…' : 'Place order'}</button>
+        <button className="btn btn-lg w-full rounded" disabled={busy || !!placed || busyCart || !pay}>{busy || placed ? 'Placing order…' : 'Place order'}</button>
       </div></>}
     </Form></div>
   );

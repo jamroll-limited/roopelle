@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
 import { StatusTabs } from './accounts';
 import { CallFields, callForm, Calls, Denied, type Call, type Caller } from './drop';
+import { LockNote, useCutoffLock } from './cutoff';
 import { Field, Form } from './form';
 import { money, ProductSearch, stock, type Hit } from './manual-order';
 import { PathaoRate, phoneKey, type PathaoRates } from './orders';
@@ -27,7 +28,7 @@ interface Detail extends Lead { items: (Item & { current: Hit | null })[] }
 interface Summary { total: number; newCount: number; contactedCount: number; convertedCount: number; dismissedCount: number; selfCompletedCount: number; duplicateCount: number; convertedAmount: string; conversionRate: number }
 interface List extends Paginated<Lead> { summary: Summary; outcomes: string[]; callers: Caller[] }
 interface Line extends Hit { quantity: string; /** The price when the customer left. */ seen?: string; /** No longer sold: it must be removed. */ gone?: boolean }
-interface Made { id: string; orderNumber: string; problem?: string }
+interface Made { id: string; orderNumber: string; problem?: string; confirmLocked?: string }
 type Action = 'call' | 'accept' | 'dismiss' | 'assign';
 
 const base = '/admin/drop/incomplete-orders';
@@ -85,7 +86,7 @@ function LeadCard({ l, pathao, act }: { l: Lead; pathao: { data: PathaoRates | n
 
 /** The order as staff agree it with the customer on the phone. It starts from what the customer typed; prices and stock are the current ones. */
 function Accept({ lead, tree, onDone }: { lead: Detail; tree: LocationDivisionDTO[]; onDone: (m: Made) => void }) {
-  const { can } = useAdmin(); const confirming = useRef(false);
+  const { can } = useAdmin(); const confirming = useRef(false); const confirmLocked = useCutoffLock().locked('confirm');
   const districts = tree.flatMap((d) => d.districts.map((x) => ({ ...x, division: d.name })));
   const home = districts.find((d) => d.stations.some((x) => x.id === lead.policeStationId)); const start = home ?? districts.find((d) => d.name === lead.district);
   const [districtId, setDistrictId] = useState(start?.id ?? ''); const [stationId, setStationId] = useState(home ? lead.policeStationId! : '');
@@ -100,7 +101,8 @@ function Accept({ lead, tree, onDone }: { lead: Detail; tree: LocationDivisionDT
     if (lines.some((l) => l.gone)) throw new RequestError(400, 'Remove the products that are no longer sold');
     const confirm = confirming.current;
     try {
-      onDone(await api<Made>(`${base}/${lead.id}/convert`, 'POST', { fullName: v.fullName, phone: v.phone, email: v.email ?? '', line1: v.line1, area: v.area ?? '', policeStationId: stationId, items: lines.map((l) => ({ variantId: l.id, quantity: Number(l.quantity) })), discount: discount.trim() || '0', ...(charge.trim() ? { deliveryCharge: charge.trim() } : {}), customerNote: v.customerNote ?? '', confirm }));
+      const m = await api<Made>(`${base}/${lead.id}/convert`, 'POST', { fullName: v.fullName, phone: v.phone, email: v.email ?? '', line1: v.line1, area: v.area ?? '', policeStationId: stationId, items: lines.map((l) => ({ variantId: l.id, quantity: Number(l.quantity) })), discount: discount.trim() || '0', ...(charge.trim() ? { deliveryCharge: charge.trim() } : {}), customerNote: v.customerNote ?? '', confirm });
+      onDone({ ...m, problem: m.confirmLocked });
     } catch (e) {
       const b = (e as RequestError).body as { saved?: Made; short?: { needed: number; available: number; message: string }[] } | undefined;
       if (!b?.saved) throw e;
@@ -132,7 +134,7 @@ function Accept({ lead, tree, onDone }: { lead: Detail; tree: LocationDivisionDT
     <div className="border-t border-line pt-4">
       <p className="flex justify-between gap-3 text-ink"><span className="text-lg">Total, cash on delivery</span><b className="text-xl tabular-nums">{formatBDT(after + money(charge), { isMinor: true })}</b></p>
       <p className="mb-4 text-sm">The customer saw {formatBDT(lead.grandTotal)}{lead.packagingName ? ` with ${lead.packagingName}` : ''}{lead.paymentMethod && lead.paymentMethod !== 'cod' ? ', to pay online' : ''}. Packaging is not charged on an order staff enter.</p>
-      {error}<div className="mt-3 flex flex-wrap gap-2"><button className={can(P.ORDER_CONFIRM) ? 'btn btn-outline' : 'btn'} disabled={busy} onClick={() => { confirming.current = false; }}>Create Pending order</button>{can(P.ORDER_CONFIRM) && <button className="btn" disabled={busy} onClick={() => { confirming.current = true; }}>Create and confirm order</button>}</div>
+      {error}<div className="mt-3 flex flex-wrap gap-2"><button className={can(P.ORDER_CONFIRM) ? 'btn btn-outline' : 'btn'} disabled={busy} onClick={() => { confirming.current = false; }}>Create Pending order</button>{can(P.ORDER_CONFIRM) && <button className="btn" disabled={busy || confirmLocked} onClick={() => { confirming.current = true; }}>Create and confirm order</button>}</div>{can(P.ORDER_CONFIRM) && <LockNote scope="confirm" />}
     </div></>}</Form>;
 }
 function AcceptDialog({ lead, onClose, onDone }: { lead: Lead | null; onClose: () => void; onDone: (m: Made) => void }) {

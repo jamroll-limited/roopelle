@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { Prisma } from '../src/generated/prisma/client.js';
 import type { Order } from '../src/generated/prisma/client.js';
 import { SOLD_ORDERS } from '../src/modules/reports/sold.js';
-import { address, boot, productBody, uniq } from './helpers.js';
+import { address, boot, buyStock, productBody, uniq } from './helpers.js';
 import type { TestClient } from './helpers.js';
 
 const t = await boot(); const admin = await t.admin();
@@ -31,7 +31,7 @@ const man = async (): Promise<Man> => {
 const stocked = async (s: { id: string }, quantity = 30) => {
   const p = (await admin.post('/admin/products').send(productBody({}, { regularPrice: '1000', stockQuantity: 0 })).expect(201)).body as { id: string; name: string; variants: { id: string }[] };
   const variantId = p.variants[0].id;
-  await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: today, lines: [{ variantId, quantity, unitCost: '25', batchCode: uniq('B') }] }).expect(201);
+  await buyStock(admin, { supplierId: s.id, purchasedAt: today, lines: [{ variantId, quantity, unitCost: '25', batchCode: uniq('B') }] });
   return { productId: p.id, variantId, name: p.name };
 };
 const buyer = async () => {

@@ -1,6 +1,6 @@
 import { PERMISSIONS as P } from '@roopelle/shared';
 import { afterAll, describe, expect, it } from 'vitest';
-import { boot, productBody, uniq, type TestClient } from './helpers.js';
+import { approvePurchase, boot, buyStock, productBody, uniq, type TestClient } from './helpers.js';
 
 const t = await boot(); const admin = await t.admin();
 afterAll(async () => { await t.app.close(); });
@@ -17,6 +17,8 @@ const make = async (stockQuantity = 0, o: Record<string, unknown> = {}) => (awai
 const onHand = async (variantId: string) => (await t.db.inventory.findUniqueOrThrow({ where: { variantId } })).quantity;
 const line = (variantId: string, o: Record<string, unknown> = {}) => ({ variantId, quantity: 10, unitCost: '25', batchCode: uniq('B'), ...o });
 const buy = (supplierId: string, lines: unknown[], o: Record<string, unknown> = {}) => admin.post('/admin/purchases').send({ supplierId, purchasedAt: today, lines, ...o });
+/** The same invoice, received, checked and approved: its stock is in. */
+const bought = (supplierId: string, lines: unknown[], o: Record<string, unknown> = {}) => buyStock(admin, { supplierId, purchasedAt: today, lines, ...o });
 const offer = (supplierId: string, variantId: string, o: Record<string, unknown> = {}) => ({ supplierId, variantId, requestedQuantity: 8, availableQuantity: 5, maxUnitPrice: '25', quotedUnitPrice: '25.00', ...o });
 const openingId = async () => (await admin.get('/admin/suppliers').expect(200)).body.find((s: { isSystem: boolean }) => s.isSystem).id as string;
 
@@ -25,14 +27,14 @@ describe('Purchase save', () => {
     const p = await make(); const s = await supplier();
     const query = { ids: p.id, inStock: 'true' };
     expect((await t.client().get('/products').query(query).expect(200)).body.items).toEqual([]);
-    await buy(s.id, [line(p.variants[0].id)]).expect(201);
+    await bought(s.id, [line(p.variants[0].id)]);
     expect((await t.client().get('/products').query(query).expect(200)).body.items).toMatchObject([{ id: p.id, inStock: true }]);
   });
 
-  it('saves several lines in one transaction: on-hand rises, each line has its own Batch with cost and expiry, and a PURCHASE movement', async () => {
+  it('approves several lines in one transaction: on-hand rises, each line has its own Batch with cost and expiry, and a PURCHASE movement', async () => {
     const s = await supplier(); const a = await make(5); const b = await make(0);
     const va = a.variants[0].id; const vb = b.variants[0].id;
-    const r = (await buy(s.id, [line(va, { quantity: 10, unitCost: '25.50', batchCode: 'A-1', expiresAt: '2030-06-30' }), line(vb, { quantity: 4, unitCost: '100', batchCode: 'B-1' })], { invoiceNo: 'INV-77', note: 'Weekly stock' }).expect(201)).body;
+    const r = await bought(s.id, [line(va, { quantity: 10, unitCost: '25.50', batchCode: 'A-1', expiresAt: '2030-06-30' }), line(vb, { quantity: 4, unitCost: '100', batchCode: 'B-1' })], { invoiceNo: 'INV-77', note: 'Weekly stock' });
     expect(r).toMatchObject({ supplierId: s.id, invoiceNo: 'INV-77', note: 'Weekly stock', total: '655.00', paid: '0.00', balance: '655.00' });
     expect(r.purchaseNumber).toBe(`PU-${r.number}`);
     expect(r.lines).toHaveLength(2);
@@ -51,9 +53,9 @@ describe('Purchase save', () => {
 
   it('saves nothing when any line fails: no Purchase, Batch, movement, payment or on-hand change', async () => {
     const s = await supplier(); const good = await make(3); const bad = await make(0);
-    // A variant with no stock record cannot receive stock, so StockService fails on the second line.
+    // A variant with no stock record could never be approved, so its invoice is refused.
     await t.db.inventory.delete({ where: { variantId: bad.variants[0].id } });
-    const r = await buy(s.id, [line(good.variants[0].id, { quantity: 6 }), line(bad.variants[0].id)], { paidNow: '10' }).expect(400);
+    const r = await buy(s.id, [line(good.variants[0].id, { quantity: 6 }), line(bad.variants[0].id)]).expect(400);
     expect(r.body.errors[0].path).toBe('lines.1.variantId');
     expect(await onHand(good.variants[0].id)).toBe(3);
     expect(await t.db.purchase.count({ where: { supplierId: s.id } })).toBe(0);
@@ -112,15 +114,55 @@ describe('Purchase save', () => {
     expect([s.id, brand.id, cat.id].every(Boolean)).toBe(true);
     const p = (await admin.post('/admin/products').send(productBody({ brandId: brand.id, categoryIds: [cat.id] }, { stockQuantity: 0 })).expect(201)).body;
     expect((await admin.get('/admin/purchases/variants').query({ q: p.name }).expect(200)).body.map((x: { id: string }) => x.id)).toContain(p.variants[0].id);
-    await buy(s.id, [line(p.variants[0].id, { quantity: 3 })]).expect(201);
+    await bought(s.id, [line(p.variants[0].id, { quantity: 3 })]);
     expect(await onHand(p.variants[0].id)).toBe(3);
+  });
+});
+
+describe('Bulk purchase save', () => {
+  const bulk = (purchases: unknown[]) => admin.post('/admin/purchases/bulk').send({ purchases });
+  const one = (supplierId: string, lines: unknown[], o: Record<string, unknown> = {}) => ({ supplierId, purchasedAt: today, lines, ...o });
+
+  it('saves one Purchase per invoice, in order, each approved on its own into stock and debt, with its own audit entry', async () => {
+    const [a, b] = [await supplier(), await supplier()]; const [p, q] = [await make(1), await make(0)]; const v = p.variants[0].id;
+    const r = await bulk([one(a.id, [line(v, { quantity: 4 }), line(q.variants[0].id, { quantity: 2 })], { invoiceNo: 'A-1' }), one(b.id, [line(v, { quantity: 6, unitCost: '30' })])]).expect(201);
+    expect(r.body.purchases.map((x: { supplierId: string; total: string; paid: string }) => [x.supplierId, x.total, x.paid])).toEqual([[a.id, '150.00', '0.00'], [b.id, '180.00', '0.00']]);
+    expect(r.body.purchases.map((x: { status: string }) => x.status)).toEqual(['INVOICED', 'INVOICED']);
+    expect(await onHand(v)).toBe(1); expect((await admin.get(`/admin/suppliers/${a.id}/ledger`).expect(200)).body.balanceToPay).toBe('0.00');
+    await approvePurchase(admin, r.body.purchases[0].id, { paidNow: '50' }); await approvePurchase(admin, r.body.purchases[1].id);
+    expect(await onHand(v)).toBe(11); expect(await onHand(q.variants[0].id)).toBe(2);
+    expect((await t.db.productVariant.findUniqueOrThrow({ where: { id: v } })).costPrice?.toFixed(2)).toBe('30.00');
+    expect((await admin.get(`/admin/suppliers/${a.id}/ledger`).expect(200)).body.balanceToPay).toBe('100.00');
+    expect(await t.db.auditLog.count({ where: { action: 'purchase.create', entityId: { in: r.body.purchases.map((x: { id: string }) => x.id) } } })).toBe(2);
+  });
+
+  it('saves none when a later invoice fails, before or inside the transaction, and names the invoice', async () => {
+    const s = await supplier(); const good = await make(3); const bad = await make(0); const v = good.variants[0].id;
+    await t.db.inventory.delete({ where: { variantId: bad.variants[0].id } });
+    const first = one(s.id, [line(v)]);
+    const late = await bulk([first, one(s.id, [line(v), line(bad.variants[0].id)])]).expect(400);
+    expect(late.body.errors[0].path).toBe('purchases.1.lines.1.variantId'); expect(late.body.message).toMatch(/^Purchase 2: Line 2: /);
+    expect((await bulk([first, one(s.id, [line(v)], { paidNow: '999999' })]).expect(400)).body.errors[0].path).toBe('purchases.1.paidNow');
+    expect((await bulk([first, one(s.id, [line(v, { quantity: 0 })])]).expect(400)).body.errors[0].path).toBe('purchases.1.lines.0.quantity');
+    expect(await onHand(v)).toBe(3);
+    expect(await t.db.purchase.count({ where: { supplierId: s.id } })).toBe(0);
+    expect(await t.db.supplierPayment.count({ where: { supplierId: s.id } })).toBe(0);
+  });
+
+  it('limits one save to 20 invoices and 200 lines, and needs purchase.manage', async () => {
+    const s = await supplier(); const v = (await make(0)).variants[0].id;
+    await bulk([]).expect(400);
+    await bulk(Array.from({ length: 21 }, () => one(s.id, [line(v)]))).expect(400);
+    await bulk([one(s.id, Array.from({ length: 200 }, () => line(v))), one(s.id, [line(v)])]).expect(400);
+    await (await as([P.PURCHASE_VIEW])).post('/admin/purchases/bulk').send({ purchases: [one(s.id, [line(v)])] }).expect(403);
+    expect(await t.db.purchase.count({ where: { supplierId: s.id } })).toBe(0);
   });
 });
 
 describe('Supplier ledger', () => {
   it('shows a Purchase as a debit and paid-now as a payment, with a running balance; balance to pay is total minus paid', async () => {
     const s = await supplier({ openingBalance: '100' }); const p = await make(0); const v = p.variants[0].id;
-    const first = (await buy(s.id, [line(v, { quantity: 10, unitCost: '45' })], { paidNow: '150', paymentMethod: 'BKASH', paymentReference: 'TX123' }).expect(201)).body;
+    const first = await bought(s.id, [line(v, { quantity: 10, unitCost: '45' })], { paidNow: '150', paymentMethod: 'BKASH', paymentReference: 'TX123' });
     expect(first).toMatchObject({ total: '450.00', paid: '150.00', balance: '300.00' });
     expect(first.payments).toHaveLength(1);
     expect(first.payments[0]).toMatchObject({ purchaseId: first.id, supplierId: s.id, amount: '150.00', method: 'BKASH', reference: 'TX123' });
@@ -130,8 +172,8 @@ describe('Supplier ledger', () => {
     expect(l.lines[1]).toMatchObject({ purchaseId: first.id, note: expect.stringContaining(first.purchaseNumber) });
     expect(l.lines[2]).toMatchObject({ purchaseId: first.id, note: expect.stringMatching(/bkash TX123/) });
     // a second Purchase, unpaid, and a Purchase paid in full
-    await buy(s.id, [line(v, { quantity: 2, unitCost: '10.10' })]).expect(201);
-    await buy(s.id, [line(v, { quantity: 1, unitCost: '80' })], { paidNow: '80' }).expect(201);
+    await bought(s.id, [line(v, { quantity: 2, unitCost: '10.10' })]);
+    await bought(s.id, [line(v, { quantity: 1, unitCost: '80' })], { paidNow: '80' });
     l = (await admin.get(`/admin/suppliers/${s.id}/ledger`).expect(200)).body;
     expect([l.totalPurchased, l.totalPaid, l.balanceToPay]).toEqual(['550.20', '230.00', '420.20']);
     expect(l.lines.at(-1).balance).toBe(l.balanceToPay);
@@ -142,11 +184,16 @@ describe('Supplier ledger', () => {
 
   it('keeps paid-now within the Purchase total and records it only when something was paid', async () => {
     const s = await supplier(); const p = await make(0); const v = p.variants[0].id;
-    const none = (await buy(s.id, [line(v, { quantity: 1, unitCost: '30' })]).expect(201)).body;
+    const none = await bought(s.id, [line(v, { quantity: 1, unitCost: '30' })]);
     expect(none.payments).toEqual([]);
-    expect((await buy(s.id, [line(v, { quantity: 1, unitCost: '30' })], { paidNow: '30.01' }).expect(400)).body.errors[0].path).toBe('paidNow');
-    const full = (await buy(s.id, [line(v, { quantity: 1, unitCost: '30' })], { paidNow: '30' }).expect(201)).body;
-    expect(full).toMatchObject({ paid: '30.00', balance: '0.00' });
+    // Nothing can be paid while the invoice is entered, only with its approval and up to its total.
+    expect((await buy(s.id, [line(v, { quantity: 1, unitCost: '30' })], { paidNow: '30' }).expect(400)).body.errors[0].path).toBe('paidNow');
+    const full = (await buy(s.id, [line(v, { quantity: 1, unitCost: '30' })]).expect(201)).body;
+    await admin.post(`/admin/purchases/${full.id}/receive`).send({}).expect(200);
+    await admin.post(`/admin/purchases/${full.id}/qa`).send({ lines: [{ lineId: full.lines[0].id, damagedQuantity: 0 }] }).expect(200);
+    const approve = (paidNow: string) => admin.post(`/admin/purchases/${full.id}/approve`).send({ paidNow });
+    expect((await approve('30.01').expect(400)).body.errors[0].path).toBe('paidNow');
+    expect((await approve('30').expect(200)).body).toMatchObject({ paid: '30.00', balance: '0.00' });
     expect(await t.db.supplierPayment.count({ where: { supplierId: s.id } })).toBe(1);
   });
 
@@ -178,9 +225,9 @@ describe('Purchase reports', () => {
   it('totals by Supplier and by product equal the sum of saved Purchases in the date range', async () => {
     const s1 = await supplier(); const s2 = await supplier(); const a = await make(0); const b = await make(0);
     const va = a.variants[0].id; const vb = b.variants[0].id;
-    await buy(s1.id, [line(va, { quantity: 10, unitCost: '25.50' }), line(vb, { quantity: 4, unitCost: '10' })], { purchasedAt: '2025-03-10' }).expect(201);
-    await buy(s1.id, [line(va, { quantity: 2, unitCost: '30' })], { purchasedAt: '2025-03-20' }).expect(201);
-    await buy(s2.id, [line(va, { quantity: 1, unitCost: '99.99' })], { purchasedAt: '2025-04-05' }).expect(201);
+    await bought(s1.id, [line(va, { quantity: 10, unitCost: '25.50' }), line(vb, { quantity: 4, unitCost: '10' })], { purchasedAt: '2025-03-10' });
+    await bought(s1.id, [line(va, { quantity: 2, unitCost: '30' })], { purchasedAt: '2025-03-20' });
+    await bought(s2.id, [line(va, { quantity: 1, unitCost: '99.99' })], { purchasedAt: '2025-04-05' });
     const sum = async (where: object) => (await t.db.purchaseLine.findMany({ where })).reduce((n, l) => n + Math.round(Number(l.unitCost) * 100) * l.quantity, 0) / 100;
 
     const bySup = (await admin.get('/admin/reports/purchases').query({ by: 'supplier', supplierId: s1.id, from: '2025-03-01', to: '2025-03-31' }).expect(200)).body;
@@ -210,7 +257,7 @@ describe('Purchase reports', () => {
 
   it('exports the same rows to CSV with a total line, and records the export', async () => {
     const s = await supplier({ name: uniq('=Shop, "Q" ') }); const p = await make(0);
-    await buy(s.id, [line(p.variants[0].id, { quantity: 3, unitCost: '12.50' })], { purchasedAt: '2025-06-15' }).expect(201);
+    await bought(s.id, [line(p.variants[0].id, { quantity: 3, unitCost: '12.50' })], { purchasedAt: '2025-06-15' });
     const res = await admin.get('/admin/reports/purchases/export.csv').query({ by: 'supplier', supplierId: s.id, from: '2025-06-01', to: '2025-06-30' }).expect(200);
     expect(res.headers['content-type']).toMatch(/text\/csv/);
     expect(res.headers['content-disposition']).toBe('attachment; filename="purchases-by-supplier.csv"');
@@ -229,7 +276,7 @@ describe('Purchase reports', () => {
 describe('Saved Purchases are read-only', () => {
   it('has no edit or delete route, and a saved Purchase is unchanged after trying', async () => {
     const s = await supplier(); const p = await make(0);
-    const r = (await buy(s.id, [line(p.variants[0].id, { quantity: 5 })]).expect(201)).body;
+    const r = await bought(s.id, [line(p.variants[0].id, { quantity: 5 })]);
     const before = await t.db.purchase.findUniqueOrThrow({ where: { id: r.id }, include: { lines: true } });
     for (const m of ['put', 'patch', 'delete'] as const) await admin[m](`/admin/purchases/${r.id}`).send({ note: 'changed', lines: [] }).expect(404);
     await admin.post(`/admin/purchases/${r.id}`).send({}).expect(404);
@@ -297,7 +344,7 @@ describe('Purchase issues', () => {
   it('checks the supplier, exact variant and combined batch quantity; a late failure keeps the offer open for one partial buy', async () => {
     const s = await supplier(); const p = await make(); const v = p.variants[0].id; const other = (await make()).variants[0].id;
     const x = (await admin.post(issues).send(offer(s.id, v, { quotedUnitPrice: '27.25', note: '=limited' })).expect(201)).body;
-    const link = { issueId: x.id, paidNow: '10.50', paymentMethod: 'BANK', paymentReference: 'B-123' };
+    const link = { issueId: x.id };
     await buy(s.id, [line(v, { quantity: 1 })], { issueId: 'missing' }).expect(400);
     await buy((await supplier()).id, [line(v, { quantity: 1 })], link).expect(400);
     await buy(s.id, [line(other)], link).expect(400);
@@ -307,7 +354,7 @@ describe('Purchase issues', () => {
     await buy(s.id, [line(v, { quantity: 2 }), line(broken)], link).expect(400);
     expect((await admin.get(issues).query({ supplierId: s.id }).expect(200)).body.items).toMatchObject([{ id: x.id, purchaseId: null, boughtQuantity: 0, canBuy: true }]);
     await expectNoPurchase(s.id, v);
-    const purchase = (await buy(s.id, [line(v, { quantity: 2, unitCost: '24.01', expiresAt: '2035-04-01' }), line(v, { quantity: 1, unitCost: '25.00' }), line(other)], link).expect(201)).body;
+    const purchase = await bought(s.id, [line(v, { quantity: 2, unitCost: '24.01', expiresAt: '2035-04-01' }), line(v, { quantity: 1, unitCost: '25.00' }), line(other)], { ...link, paidNow: '10.50', paymentMethod: 'BANK', paymentReference: 'B-123' });
     expect(purchase).toMatchObject({ issueId: x.id, total: '323.02', paid: '10.50', balance: '312.52', payments: [{ method: 'BANK', reference: 'B-123' }] });
     expect(purchase.lines[0].expiresAt).toContain('2035-04-01');
     await buy(s.id, [line(v, { quantity: 2 })], link).expect(409);
@@ -335,9 +382,9 @@ describe('Purchase issues', () => {
   it('lets only one concurrent purchase take the offer, including at the exact quantity cap', async () => {
     const s = await supplier(); const v = (await make()).variants[0].id;
     const { id } = (await admin.post(issues).send(offer(s.id, v)).expect(201)).body;
-    const results = await Promise.all([1, 2].map(() => buy(s.id, [line(v, { quantity: 5 })], { issueId: id, paidNow: '100' })));
+    const results = await Promise.all([1, 2].map(() => buy(s.id, [line(v, { quantity: 5 })], { issueId: id })));
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
-    const purchase = results.find((r) => r.status === 201)!.body;
+    const purchase = await approvePurchase(admin, results.find((r) => r.status === 201)!.body.id, { paidNow: '100' });
     expect(purchase).toMatchObject({ issueId: id, total: '125.00', paid: '100.00', balance: '25.00' });
     expect(await stockCard(v)).toMatchObject({ onHand: 5, movements: [received(purchase.id, 5)] });
     await expectOnePurchase(s.id, purchase);
@@ -424,15 +471,15 @@ describe('Purchase turns on tracking and sets cost price', () => {
   it('an untracked variant with no cost price becomes tracked, gains on-hand, takes the unit cost and shows in stock', async () => {
     const s = await supplier(); const p = await make(0); const v = p.variants[0].id;
     await untrack(v);
-    await buy(s.id, [line(v, { quantity: 7, unitCost: '42.50' })]).expect(201);
+    await bought(s.id, [line(v, { quantity: 7, unitCost: '42.50' })]);
     expect(await t.db.inventory.findUniqueOrThrow({ where: { variantId: v } })).toMatchObject({ trackInventory: true, quantity: 7, stockStatus: 'IN_STOCK' });
     expect((await t.db.productVariant.findUniqueOrThrow({ where: { id: v } })).costPrice?.toFixed(2)).toBe('42.50');
     expect((await t.db.product.findUniqueOrThrow({ where: { id: p.id } })).inStock).toBe(true);
   });
   it('the latest purchase price replaces the cost price', async () => {
     const s = await supplier(); const p = await make(0, {}); const v = p.variants[0].id;
-    await buy(s.id, [line(v, { unitCost: '20' })]).expect(201);
-    await buy(s.id, [line(v, { unitCost: '35' })]).expect(201);
+    await bought(s.id, [line(v, { unitCost: '20' })]);
+    await bought(s.id, [line(v, { unitCost: '35' })]);
     expect((await t.db.productVariant.findUniqueOrThrow({ where: { id: v } })).costPrice?.toFixed(2)).toBe('35.00');
   });
   it('a 0.00 Opening stock line keeps a cost price already set, but fills an empty one', async () => {

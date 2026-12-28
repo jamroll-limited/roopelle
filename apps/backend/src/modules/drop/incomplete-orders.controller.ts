@@ -39,6 +39,6 @@ export class IncompleteOrdersController {
   @RequirePermission(P.ORDER_CREATE) @Post(':id/convert')
   convert(@Param('id') id: string, @ZBody(incompleteConvertSchema) b: IncompleteConvertInput, @Req() req: AppRequest) {
     if (b.confirm && !req.user!.permissions.includes(P.ORDER_CONFIRM)) throw new ForbiddenException('You do not have permission to confirm orders');
-    return this.leads.convert(id, b, req.user!.id, req.ip);
+    return this.leads.convert(id, b, req.user!, req.ip);
   }
 }

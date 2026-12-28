@@ -4,6 +4,7 @@ import type { DeliveryManLedgerDTO, DeliveryManPageDTO, DeliveryOrderDTO, Handov
 import { formatBDT } from '@roopelle/shared/money';
 import { useState } from 'react';
 import { api, RequestError } from '@/lib/client';
+import { CutoffBanner, LockNote, useCutoffLock } from './cutoff';
 import { useAdmin } from './shell';
 import { cash, waited } from './handovers';
 import { holds, LedgerTable } from './partner-ledger';
@@ -74,6 +75,7 @@ export function MyOrders() {
 
 /** One waiting Handover. He ticks the parcels he did not receive (with an optional reason) and accepts the rest; accepting is final. */
 function HandoverCard({ h, done }: { h: HandoverDTO; done: () => void }) {
+  const locked = useCutoffLock().locked('dispatch');
   const [missing, setMissing] = useState<Record<string, string>>({}); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const lost = h.items.filter((i) => i.orderId in missing);
   const accept = async () => {
@@ -91,14 +93,15 @@ function HandoverCard({ h, done }: { h: HandoverDTO; done: () => void }) {
       {i.orderId in missing && <input className="field mt-1" aria-label={`Why ${i.invoiceNumber} was not received`} placeholder="Reason (optional)" maxLength={200} value={missing[i.orderId]} onChange={(e) => setMissing((m) => ({ ...m, [i.orderId]: e.target.value }))} />}
     </li>)}</ul>
     {error && <p role="alert" className="mb-3 rounded-xl border border-brand bg-soft p-3 text-ink">{error}</p>}
-    <button type="button" className="btn w-full sm:w-auto" disabled={busy} onClick={accept}>{lost.length ? `Accept ${h.parcels - lost.length} of ${h.parcels}, report ${lost.length} missing` : `Accept ${h.parcels === 1 ? 'parcel' : `all ${h.parcels} parcels`}`}</button>
+    <button type="button" className="btn w-full sm:w-auto" disabled={busy || locked} onClick={accept}>{lost.length ? `Accept ${h.parcels - lost.length} of ${h.parcels}, report ${lost.length} missing` : `Accept ${h.parcels === 1 ? 'parcel' : `all ${h.parcels} parcels`}`}</button>
+    {locked && <div className="mt-2"><LockNote scope="dispatch" /></div>}
   </section>;
 }
 
 export function MyHandovers() {
   const { can } = useAdmin(); const allowed = can(P.HANDOVER_ACCEPT); const r = useData<DeliveryManPageDTO<HandoverDTO>>(allowed ? '/admin/me/handovers?perPage=50' : null);
   if (!allowed) return <><Head title="My handovers" /><p role="alert" className="panel">You do not have permission to see handovers.</p></>;
-  return <><Head title="My handovers" /><p className="mb-4">Parcels the office hands to you. Accept each one when you receive it.</p>
+  return <><Head title="My handovers" /><CutoffBanner scope="dispatch" /><p className="mb-4">Parcels the office hands to you. Accept each one when you receive it.</p>
     <State {...r}>{r.data && (!r.data.partner ? <Empty>{NO_PARTNER}</Empty> : r.data.items.length ? r.data.items.map((h) => <HandoverCard key={h.id} h={h} done={r.reload} />) : <Empty>No handovers waiting for you.</Empty>)}</State></>;
 }
 

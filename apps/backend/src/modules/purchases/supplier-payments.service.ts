@@ -60,7 +60,7 @@ export class SupplierPaymentsService {
 
   /**
    * Cancels a payment with a second, negative row that points back at it: nothing is edited or deleted, a payment is reversed once,
-   * and a reversal cannot itself be reversed. Reversing a Purchase's paid-now payment puts its balance back.
+   * and a reversal cannot itself be reversed. Reversing the payment made with a Purchase's approval puts its balance back.
    */
   async reverse(id: string, note: string, actorId: string) {
     const reversalId = await this.db.$transaction(async (tx) => {
@@ -115,13 +115,13 @@ export class SupplierPaymentsService {
   }
 
   /**
-   * What Roopelle owes each Supplier: opening balance plus Purchases minus payments (reversals are negative payments) minus goods sent
+   * What Roopelle owes each Supplier: opening balance plus approved Purchases minus payments (reversals are negative payments) minus goods sent
    * back, one row per Supplier with a balance, so the total is the sum of the rows. A negative balance is an advance to that Supplier.
    */
   async payable() {
     const [suppliers, bought, paid, sentBack] = await Promise.all([
       this.db.supplier.findMany({ where: { isSystem: false }, select: { id: true, name: true, phone: true, isActive: true, openingBalance: true, creditDays: true, createdAt: true } }),
-      this.db.purchase.groupBy({ by: ['supplierId'], _sum: { total: true } }),
+      this.db.purchase.groupBy({ by: ['supplierId'], where: { status: 'APPROVED' }, _sum: { total: true } }),
       this.db.supplierPayment.groupBy({ by: ['supplierId', 'purchaseId'], _sum: { amount: true } }),
       this.db.supplierReturn.groupBy({ by: ['supplierId'], _sum: { amount: true } }),
     ]);
@@ -141,7 +141,7 @@ export class SupplierPaymentsService {
       })
       .filter((r) => r.balance !== 0)
       .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
-    const bills = await this.db.purchase.findMany({ where: { supplierId: { in: rows.filter((r) => r.balance > 0).map((r) => r.id) } }, orderBy: [{ purchasedAt: 'asc' }, { number: 'asc' }], select: { id: true, supplierId: true, number: true, invoiceNo: true, purchasedAt: true, total: true } });
+    const bills = await this.db.purchase.findMany({ where: { status: 'APPROVED', supplierId: { in: rows.filter((r) => r.balance > 0).map((r) => r.id) } }, orderBy: [{ purchasedAt: 'asc' }, { number: 'asc' }], select: { id: true, supplierId: true, number: true, invoiceNo: true, purchasedAt: true, total: true } });
     const unpaid = new Map(rows.map((r) => [r.id, r.balance > 0 ? this.open(r, bills.filter((b) => b.supplierId === r.id), r.paid + r.returned, linked) : []]));
     const overdueOf = (id: string) => unpaid.get(id)!.filter((o) => o.dueInDays !== null && o.dueInDays < 0).reduce((n, o) => n + toMinor(o.remaining), 0);
     const owed = rows.filter((r) => r.balance > 0).reduce((n, r) => n + r.balance, 0);

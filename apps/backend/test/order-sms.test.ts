@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { ORDER_SMS_DEFAULTS, ORDER_SMS_EVENTS, orderSmsKey, PERMISSIONS as P } from '@roopelle/shared';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { MemorySmsDriver } from '../src/infra/sms.service.js';
 import { OrderSmsService } from '../src/modules/orders/order-sms.service.js';
 import { OrdersService } from '../src/modules/orders/orders.service.js';
@@ -19,7 +19,10 @@ const place = async (variantId: string, as: TestClient = t.client()) => {
   await as.post('/cart/items').send({ variantId, quantity: 2 }).expect(201);
   await as.put('/cart/shipping').send({ district: 'Dhaka' }).expect(200);
   const r = await as.post('/checkout').send({ email: 'buyer@test.local', phone: '01712345678', shippingAddress: await checkoutAddress(t.db), paymentMethod: 'cod', acceptTerms: true }).expect(201);
-  return t.db.order.findUniqueOrThrow({ where: { number: Number(r.body.orderNumber.slice(3)) } });
+  const order = await t.db.order.findUniqueOrThrow({ where: { number: Number(r.body.orderNumber.slice(3)) } });
+  // Checkout answers without waiting for the gateway, so the SMS may still be on its way.
+  await vi.waitFor(async () => expect(await t.db.smsLog.count({ where: { orderId: order.id, purpose: 'ORDER_PLACED', result: { not: 'PENDING' } } })).toBe(1), { timeout: 5000 });
+  return order;
 };
 /** The messages the memory driver got for one order (matched by its number, so other tests' orders never count). */
 const sentFor = (o: { number: number }) => driver.sent.filter((m) => new RegExp(`\\bRP-${o.number}\\b`).test(m.message));
@@ -62,6 +65,18 @@ describe('order SMS: placed, rejected, confirmed', () => {
     // The order screen and the SMS log both show them.
     expect((await admin.get(`/admin/orders/${a.id}`).expect(200)).body.smsLogs).toHaveLength(2);
     expect((await admin.get(`/admin/sms-log?orderId=${b.id}`).expect(200)).body).toMatchObject({ total: 2 });
+  });
+
+  it('checkout answers while the SMS gateway is still busy', async () => {
+    const v = await variant(); const c = t.client(); const real = driver.send.bind(driver); let release = () => {};
+    const busy = new Promise<void>((done) => { release = done; }); driver.send = async (to, message) => { await busy; return real(to, message); };
+    try {
+      await c.post('/cart/items').send({ variantId: v, quantity: 1 }).expect(201);
+      const r = await c.post('/checkout').send({ email: 'buyer@test.local', phone: '01712345678', shippingAddress: await checkoutAddress(t.db), paymentMethod: 'cod', acceptTerms: true }).expect(201);
+      const o = { number: Number(r.body.orderNumber.slice(3)) };
+      expect(sentFor(o)).toEqual([]); release();
+      await vi.waitFor(() => expect(sentFor(o)).toHaveLength(1), { timeout: 5000 });
+    } finally { release(); driver.send = real; }
   });
 
   it('sends nothing when the order change is saved without notifying the Customer', async () => {

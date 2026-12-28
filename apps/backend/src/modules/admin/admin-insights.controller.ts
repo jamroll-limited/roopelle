@@ -13,12 +13,13 @@ import { orderNumber, OrdersService } from '../orders/orders.service.js';
 import { rates } from '../customers/customers.controller.js';
 import { pageQuery } from './admin-catalog.controller.js';
 import { enteredWhere, UNPAID_ONLINE } from '../dashboard/order-filters.js';
+import { CutoffService } from '../cutoff/cutoff.service.js';
 import { StockService } from '../stock/stock.service.js';
 
 const COUNTED = Prisma.sql`o.status NOT IN ('CANCELLED','REJECTED')`;
 const money = z.string().regex(/^\d{1,9}(\.\d{1,2})?$/);
 /** Unknown filter values are ignored, so an old or edited link still opens. */
-const orderQuery = pageQuery.extend({ status: z.enum(ORDER_STATUSES).optional().catch(undefined), entered: z.string().transform((v) => v.split(',').filter((s): s is OrderStatus => (ORDER_STATUSES as readonly string[]).includes(s))).optional().catch(undefined), enteredFrom: day.optional().catch(undefined), enteredTo: day.optional().catch(undefined), awaiting: z.stringbool().optional().catch(undefined), payment: z.enum(PAYMENT_STATUSES).optional().catch(undefined), courier: z.string().trim().max(80).optional(), from: day.optional().catch(undefined), to: day.optional().catch(undefined), deliveryFrom: day.optional().catch(undefined), deliveryTo: day.optional().catch(undefined), division: z.string().trim().max(64).optional(), district: z.string().trim().max(64).optional(), customer: z.string().trim().max(64).optional(), station: z.string().trim().max(64).optional(), phone: z.string().trim().max(20).optional(), min: money.optional().catch(undefined), max: money.optional().catch(undefined) });
+const orderQuery = pageQuery.extend({ status: z.enum(ORDER_STATUSES).optional().catch(undefined), entered: z.string().transform((v) => v.split(',').filter((s): s is OrderStatus => (ORDER_STATUSES as readonly string[]).includes(s))).optional().catch(undefined), enteredFrom: day.optional().catch(undefined), enteredTo: day.optional().catch(undefined), awaiting: z.stringbool().optional().catch(undefined), payment: z.enum(PAYMENT_STATUSES).optional().catch(undefined), courier: z.string().trim().max(80).optional(), from: day.optional().catch(undefined), to: day.optional().catch(undefined), deliveryFrom: day.optional().catch(undefined), deliveryTo: day.optional().catch(undefined), division: z.string().trim().max(64).optional(), district: z.string().trim().max(64).optional(), customer: z.string().trim().max(64).optional(), station: z.string().trim().max(64).optional(), phone: z.string().trim().max(20).optional(), min: money.optional().catch(undefined), max: money.optional().catch(undefined), /** Placed before or after the cutoff of the current cycle; ignored while the daily cutoff is off. */ cycle: z.enum(['before', 'after']).optional().catch(undefined) });
 type OrderQuery = z.infer<typeof orderQuery>;
 const rangeQuery = z.object({ range: z.enum(['all', 'today', 'week', 'month']).default('all') });
 const topQuery = rangeQuery.extend({ by: z.enum(['category', 'brand', 'product']) });
@@ -40,7 +41,7 @@ function outcome(o: Prisma.OrderGetPayload<{ select: typeof outcomeSelect }>) {
 
 @Controller('admin')
 export class AdminInsightsController {
-  constructor(private readonly db: PrismaService, private readonly orders: OrdersService, private readonly audit: AuditService, private readonly stock: StockService) {}
+  constructor(private readonly db: PrismaService, private readonly orders: OrdersService, private readonly audit: AuditService, private readonly stock: StockService, private readonly cutoff: CutoffService) {}
 
   /** Start of a period in Bangladesh time. */
   private since(range: 'all' | 'today' | 'week' | 'month') {
@@ -84,7 +85,8 @@ export class AdminInsightsController {
   }
 
   /* ---------- orders ---------- */
-  private where(q: OrderQuery): Prisma.OrderWhereInput {
+  private async cycleAt(q: OrderQuery) { const at = q.cycle && (await this.cutoff.getStatus()).cycleCutoffIso; return at ? new Date(at) : undefined; }
+  private where(q: OrderQuery, cycleAt?: Date): Prisma.OrderWhereInput {
     const n = q.q ? this.orders.parseNumber(q.q) : -1; const at = (d: string, end = false) => new Date(new Date(`${d}T00:00:00+06:00`).getTime() + (end ? 86_400_000 : 0)); const dayOnly = (d: string) => new Date(`${d}T00:00:00.000Z`);
     return { AND: [
       q.status ? { status: q.status } : {}, q.status === 'PENDING' ? { NOT: UNPAID_ONLINE } : {}, q.awaiting ? UNPAID_ONLINE : {}, q.payment ? { paymentStatus: q.payment } : {},
@@ -93,6 +95,7 @@ export class AdminInsightsController {
       q.from ? { placedAt: { gte: at(q.from) } } : {}, q.to ? { placedAt: { lt: at(q.to, true) } } : {}, q.min ? { grandTotal: { gte: q.min } } : {}, q.max ? { grandTotal: { lte: q.max } } : {},
       q.deliveryFrom ? { deliveryDate: { gte: dayOnly(q.deliveryFrom) } } : {}, q.deliveryTo ? { deliveryDate: { lte: dayOnly(q.deliveryTo) } } : {},
       q.customer ? { userId: q.customer } : {},
+      cycleAt ? { placedAt: q.cycle === 'before' ? { lt: cycleAt } : { gte: cycleAt } } : {},
       q.station || q.district || q.division ? { addresses: { some: { type: 'SHIPPING', policeStationId: q.station || undefined, policeStation: { districtId: q.district || undefined, district: { divisionId: q.division || undefined } } } } } : {},
       q.phone?.replace(/\D/g, '') ? { phone: { contains: q.phone.replace(/\D/g, '').replace(/^88(?=01)/, '') } } : {},
       q.q ? { OR: [{ email: { contains: q.q, mode: 'insensitive' } }, { phone: { contains: q.q.replace(/[\s-]/g, '').replace(/^\+?88(?=01)/, '') } }, { addresses: { some: { type: 'SHIPPING', fullName: { contains: q.q, mode: 'insensitive' } } } }, ...(n > 0 ? [{ number: n }] : [])] } : {},
@@ -119,7 +122,7 @@ export class AdminInsightsController {
   }
   /** Tabs: one count per status for the same filters as the list, minus the status itself, so a tab's count is what that tab lists. Pending leaves out unpaid online orders, which have their own Awaiting payment tab. */
   @RequirePermission(P.ORDER_VIEW) @Get('orders') async list(@ZQuery(orderQuery) q: OrderQuery) {
-    const where = this.where(q); const base = this.where({ ...q, status: undefined, awaiting: undefined });
+    const cycleAt = await this.cycleAt(q); const where = this.where(q, cycleAt); const base = this.where({ ...q, status: undefined, awaiting: undefined }, cycleAt);
     const [total, items, by, awaiting] = await Promise.all([
       this.db.order.count({ where }),
       this.db.order.findMany({ where, orderBy: [{ placedAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * q.perPage, take: q.perPage, omit: { accessTokenHash: true, ip: true, userAgent: true }, include: { _count: { select: { items: true } }, addresses: { where: { type: 'SHIPPING' }, select: { fullName: true } }, shipments: { orderBy: { createdAt: 'desc' }, take: 1, select: { carrier: true, trackingNumber: true } } } }),
@@ -139,7 +142,7 @@ export class AdminInsightsController {
     return [...known, ...used.map((u) => u.carrier).filter((c) => !known.some((k) => k.toLowerCase() === c.toLowerCase()))];
   }
   @RequirePermission(P.ORDER_EDIT) @Get('orders/export.csv') async export(@ZQuery(orderQuery) q: OrderQuery, @Req() req: AppRequest, @Res() res: Response) {
-    const where = this.where(q);
+    const where = this.where(q, await this.cycleAt(q));
     if ((await this.db.order.count({ where })) > 10_000) throw new BadRequestException('More than 10,000 orders match. Narrow the dates and export in parts.');
     const rows = await this.db.order.findMany({ where, orderBy: [{ placedAt: 'desc' }, { id: 'desc' }], include: { addresses: { where: { type: 'SHIPPING' } }, shipments: { orderBy: { createdAt: 'desc' }, take: 1 }, items: { select: { quantity: true } } } });
     await this.audit.log(req.user!.id, 'order.export', 'Order', null, undefined, { rows: rows.length }, req.ip);
@@ -190,6 +193,9 @@ export class AdminInsightsController {
   @RequirePermission(P.ORDER_EDIT) @HttpCode(200) @Post('orders/bulk') async bulk(@ZBody(bulkSchema) b: z.infer<typeof bulkSchema>, @Req() req: AppRequest) {
     const can = (p: string) => (req.user!.permissions as string[]).includes(p);
     if (b.status === 'CANCELLED') { if (!can(P.ORDER_CANCEL)) throw new ForbiddenException('You do not have permission to cancel orders'); if (!b.reason) throw new BadRequestException('Choose a reason for cancelling'); }
+    // Locked by the daily cutoff: refuse the whole request rather than list the same reason for every order.
+    if (b.status === 'PACKED') await this.cutoff.check('packing', req.user);
+    if (b.status && needsConfirmPermission(b.status)) await this.cutoff.check('confirm', req.user);
     let updated = 0; const failed: { order: string; message: string }[] = [];
     for (const id of new Set(b.ids)) {
       try {
@@ -197,8 +203,8 @@ export class AdminInsightsController {
           const before = await this.db.order.findUnique({ where: { id }, select: { status: true } });
           if (needsConfirmPermission(b.status) && !can(P.ORDER_CONFIRM)) throw new ForbiddenException('You do not have permission to confirm or reject orders');
           const o = b.status === 'CANCELLED' ? await this.orders.cancel(id, req.user!.id, { reason: b.reason!, note: b.note })
-            : b.status === 'REJECTED' && b.reason ? await this.orders.reject(id, req.user!.id, { reason: b.reason, note: b.note })
-              : await this.orders.transition(id, b.status, req.user!.id, b.note ?? 'Bulk change', b.notifyCustomer);
+            : b.status === 'REJECTED' && b.reason ? await this.orders.reject(id, req.user!.id, { reason: b.reason, note: b.note }, req.user)
+              : await this.orders.transition(id, b.status, req.user!.id, b.note ?? 'Bulk change', b.notifyCustomer, req.user);
           await this.audit.log(req.user!.id, 'order.status', 'Order', id, before, { status: o.status }, req.ip);
         }
         else await this.setCourier(id, { carrier: b.carrier!, notifyCustomer: false }, req);

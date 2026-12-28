@@ -93,8 +93,11 @@ A shop Roopelle buys stock from.
 _Avoid_: Merchant, vendor
 
 **Purchase**:
-One supplier invoice entered into stock, with a line per variant and Batch.
+One supplier invoice with a line per variant and Batch. It is received, passes a quality check and is approved by an Admin; only then does it enter stock and the Supplier ledger.
 _Avoid_: Purchase request (PR)
+
+**On hold**:
+A Purchase whose quality check found at least one damaged unit; none of it enters stock until the Supplier replaces the damaged units and it is checked again.
 
 **Batch**:
 A quantity of one variant received together, carrying its own expiry date and unit cost.
@@ -143,6 +146,10 @@ _Avoid_: Courier (for in-house riders), 3PL
 **Handover**:
 Giving Packed Orders to a Delivery partner: store scans each parcel's barcode into a Handover for one Delivery man, who accepts it on his phone; for Pathao, booking the Consignment is the Handover.
 
+**Daily cutoff**:
+The time each day, in Bangladesh, after which staff cannot pack or dispatch until the next cycle opens; Orders keep arriving and wait for that cycle. Only a Super Admin changes it.
+_Avoid_: Closing time, shop closed
+
 **Consignment**:
 Pathao's booking for one Order, identified by Pathao's consignment ID.
 
@@ -150,7 +157,7 @@ Pathao's booking for one Order, identified by Pathao's consignment ID.
 The running balance of cash a Delivery partner owes Roopelle: collected from Customers minus charges minus cash handed to the office.
 
 **Supplier ledger**:
-The running balance Roopelle owes a Supplier: Purchases minus payments minus Supplier returns.
+The running balance Roopelle owes a Supplier: approved Purchases minus payments minus Supplier returns.
 
 **Payment**:
 Money received from a Delivery partner or paid to a Supplier; never deleted, only reversed with a note.

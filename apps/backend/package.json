@@ -5,6 +5,7 @@
   "scripts": {
     "build": "prisma generate && tsc -p tsconfig.build.json",
     "dev": "tsc-watch -p tsconfig.build.json --onSuccess \"node --env-file=.env dist/main.js\"",
+    "dev:pathao-sandbox": "tsc-watch -p tsconfig.build.json --onSuccess \"node --env-file=.env --env-file=.env.pathao-sandbox dist/main.js\"",
     "start": "node dist/main.js",
     "worker": "WORKER_MODE=true node dist/main.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",

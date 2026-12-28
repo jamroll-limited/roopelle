@@ -2,7 +2,7 @@ import { PERMISSIONS as P, type ReturnDTO } from '@roopelle/shared';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Order } from '../src/generated/prisma/client.js';
 import type request from 'supertest';
-import { address, boot, productBody, uniq } from './helpers.js';
+import { address, boot, buyStock, productBody, uniq } from './helpers.js';
 import type { TestClient } from './helpers.js';
 
 const t = await boot(); const admin = await t.admin();
@@ -42,7 +42,7 @@ const supplier = async () => (await admin.post('/admin/suppliers').send({ name: 
 const stocked = async (s: { id: string }, quantity: number) => {
   const p = (await admin.post('/admin/products').send(productBody({}, { regularPrice: '1000', stockQuantity: 0 })).expect(201)).body as { variants: { id: string }[] };
   const variantId = p.variants[0].id;
-  const r = (await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: today, lines: [{ variantId, quantity, unitCost: '25', batchCode: uniq('B') }] }).expect(201)).body as { lines: { batchId: string }[] };
+  const r = (await buyStock(admin, { supplierId: s.id, purchasedAt: today, lines: [{ variantId, quantity, unitCost: '25', batchCode: uniq('B') }] })) as { lines: { batchId: string }[] };
   return { variantId, batchId: r.lines[0].batchId };
 };
 const handedOver = async (m: Man, lines: [string, number][]): Promise<Order> => {

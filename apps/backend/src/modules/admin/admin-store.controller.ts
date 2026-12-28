@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { ALL_PERMISSIONS, bannerInputSchema, checkOrderSmsTemplate, confirmDeliveryQuery, couponInputSchema, customDeliveryManSchema, customDeliveryStatusUpdateSchema, directHandOverSchema, discountInputSchema, homepageSectionInputSchema, manualOrderSchema, moneySchema, needsConfirmPermission, orderCancelSchema, orderConfirmSchema, orderRejectSchema, orderStatusUpdateSchema, packagingInputSchema, PERMISSIONS as P, shipmentInputSchema, slugSchema, staffCreateSchema, staffUpdateSchema } from "@roopelle/shared";
+import { ALL_PERMISSIONS, bannerInputSchema, checkOrderSmsTemplate, confirmDeliveryQuery, couponInputSchema, CUTOFF_KEY, customDeliveryManSchema, customDeliveryStatusUpdateSchema, directHandOverSchema, discountInputSchema, homepageSectionInputSchema, manualOrderSchema, moneySchema, needsConfirmPermission, orderCancelSchema, orderConfirmSchema, orderRejectSchema, orderStatusUpdateSchema, packagingInputSchema, PERMISSIONS as P, shipmentInputSchema, slugSchema, staffCreateSchema, staffUpdateSchema } from "@roopelle/shared";
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
 import { RequirePermission, type AppRequest } from '../../common/auth.js';
@@ -74,7 +74,7 @@ export class AdminStoreController {
   /** Saves a phone or Facebook order as Pending. With `confirm`, Confirm runs right after (Confirm orders needed); short stock leaves the saved order Pending and lists the short lines. */
   @RequirePermission(P.ORDER_CREATE) @Post('orders/manual') async createManual(@ZBody(manualOrderSchema) b: z.infer<typeof manualOrderSchema>, @Req() req: AppRequest) {
     if (b.confirm && !req.user!.permissions.includes(P.ORDER_CONFIRM)) throw new ForbiddenException('You do not have permission to confirm orders');
-    return this.orders.enterManual(req.user!.id, b, (action, id, after) => this.log(req, action, 'Order', id, after));
+    return this.orders.enterManual(req.user!, b, (action, id, after) => this.log(req, action, 'Order', id, after));
   }
   /** The reasons a Reject can give (the `order.rejectReasons` setting), for the Reject dialog. Declared before `orders/:id`. */
   @RequirePermission(P.ORDER_CONFIRM) @Get('orders/reject-reasons') async rejectReasons() { return { reasons: await this.orders.rejectReasons() }; }
@@ -95,17 +95,17 @@ export class AdminStoreController {
     return { ...rest, orderNumber: orderNumber(o.number), customer, deliveryMan, hasOpenHandover: handoverItems.length > 0, money: await this.advances.money(id) };
   }
   @RequirePermission(P.ORDER_EDIT) @Put('orders/:id/delivery-man') async deliveryMan(@Param('id') id: string, @ZBody(customDeliveryManSchema) b: z.infer<typeof customDeliveryManSchema>, @Req() req: AppRequest) {
-    const deliveryMan = await this.orders.assignDeliveryMan(id, req.user!.id, b);
+    const deliveryMan = await this.orders.assignDeliveryMan(id, req.user!.id, b, req.user);
     await this.log(req, 'order.delivery-man', 'Order', id, deliveryMan ?? { cleared: true });
     return { deliveryMan };
   }
   @RequirePermission(P.ORDER_EDIT) @Patch('orders/:id/delivery-status') async deliveryStatus(@Param('id') id: string, @ZBody(customDeliveryStatusUpdateSchema) b: z.infer<typeof customDeliveryStatusUpdateSchema>, @Req() req: AppRequest) {
-    const res = await this.orders.updateDeliveryStatus(id, req.user!.id, b);
+    const res = await this.orders.updateDeliveryStatus(id, req.user!.id, b, req.user);
     await this.log(req, 'order.delivery-status', 'Order', id, { status: res.status, deliveryStatus: res.deliveryMan.status, note: b.note });
     return res;
   }
   @RequirePermission(P.ORDER_EDIT) @HttpCode(200) @Post('orders/:id/hand-over') async handOverDirect(@Param('id') id: string, @ZBody(directHandOverSchema) b: z.infer<typeof directHandOverSchema>, @Req() req: AppRequest) {
-    const res = await this.orders.handOverDirect(id, req.user!.id, b);
+    const res = await this.orders.handOverDirect(id, req.user!.id, b, req.user);
     await this.log(req, 'order.hand-over', 'Order', id, { status: res.status, deliveryMan: res.deliveryMan });
     return res;
   }
@@ -113,7 +113,7 @@ export class AdminStoreController {
     if (b.status === 'CANCELLED') throw new BadRequestException('Cancelling needs a reason: use Cancel order');
     if (needsConfirmPermission(b.status) && !req.user!.permissions.includes(P.ORDER_CONFIRM)) throw new ForbiddenException('You do not have permission to confirm or reject orders');
     const before = await this.db.order.findUnique({ where: { id }, select: { status: true } });
-    const o = await this.orders.transition(id, b.status, req.user!.id, b.note, b.notifyCustomer);
+    const o = await this.orders.transition(id, b.status, req.user!.id, b.note, b.notifyCustomer, req.user);
     await this.audit.log(req.user!.id, 'order.status', 'Order', id, before, { status: o.status }, req.ip);
     return { id: o.id, status: o.status, paymentStatus: o.paymentStatus };
   }
@@ -122,12 +122,12 @@ export class AdminStoreController {
   }
   /** Confirm a Pending order: edits, stock, invoice number and delivery date in one go. Short stock is a 409 listing the lines. */
   @RequirePermission(P.ORDER_CONFIRM) @HttpCode(200) @Post('orders/:id/confirm') async confirm(@Param('id') id: string, @ZBody(orderConfirmSchema) b: z.infer<typeof orderConfirmSchema>, @Req() req: AppRequest) {
-    const o = await this.orders.confirm(id, req.user!.id, b);
+    const o = await this.orders.confirm(id, req.user!.id, b, true, req.user);
     await this.log(req, 'order.confirm', 'Order', id, { status: o.status, invoiceNumber: o.invoiceNumber, deliveryDate: o.deliveryDate, grandTotal: o.grandTotal, packingPartnerId: o.packingPartnerId, edited: !!(b.items?.length || b.discount !== undefined || b.deliveryCharge !== undefined || b.shippingAddress || b.packingPartnerId) });
     return { id: o.id, status: o.status, invoiceNumber: o.invoiceNumber, deliveryDate: o.deliveryDate, grandTotal: o.grandTotal, shippingTotal: o.shippingTotal, packingPartnerId: o.packingPartnerId, targetCreditId: o.targetCreditId };
   }
   @RequirePermission(P.ORDER_CONFIRM) @HttpCode(200) @Post('orders/:id/reject') async reject(@Param('id') id: string, @ZBody(orderRejectSchema) b: z.infer<typeof orderRejectSchema>, @Req() req: AppRequest) {
-    const o = await this.orders.reject(id, req.user!.id, b);
+    const o = await this.orders.reject(id, req.user!.id, b, req.user);
     await this.log(req, 'order.reject', 'Order', id, { status: o.status, reason: b.reason });
     return { id: o.id, status: o.status, rejectReason: o.rejectReason };
   }
@@ -233,6 +233,7 @@ export class AdminStoreController {
   private async writeSettings(patch: z.infer<typeof settingsPatch>, req: AppRequest) {
     const entries = Object.entries(patch).map(([key, value]) => {
       if (!/^[a-z]+(\.[a-zA-Z]+)+$/.test(key)) throw new BadRequestException('Invalid setting key');
+      if (key === CUTOFF_KEY) throw new ForbiddenException('The daily cutoff has its own page and only a Super Admin can change it');
       const list = choiceSchemas.get(key)?.safeParse(value);
       if (list && !list.success) throw new BadRequestException({ message: 'Validation failed', errors: [{ path: key, message: list.error.issues[0].message }] });
       if (key.startsWith('customers.')) this.customers.checkThreshold(key, value);

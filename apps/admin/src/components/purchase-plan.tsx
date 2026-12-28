@@ -11,7 +11,7 @@ import { Badge, Head, State, Table, useData } from './ui';
 
 interface PlanLine {
   id: string; source: 'AUTO' | 'MANUAL'; quantity: number; note: string | null; label: string | null; title: string;
-  variant: { id: string; sku: string | null; name: string | null; onHand: number; alertLevel: number; suggested: number } | null;
+  variant: { id: string; sku: string | null; name: string | null; onHand: number; incoming: number; alertLevel: number; suggested: number } | null;
   request: { id: string; productName: string; brandName: string | null; status: string } | null;
 }
 const NONE = { variantId: '', label: '', sku: '', onHand: 0 };
@@ -37,7 +37,7 @@ export function PurchasePlan() {
   const move = () => { if (writePlanDraft(chosen.flatMap((l) => (l.variant ? [{ planLineId: l.id, variantId: l.variant.id, label: l.variant.name ?? l.title, sku: l.variant.sku ?? '', onHand: l.variant.onHand, quantity: l.quantity }] : [])))) router.push('/purchases/new'); };
   return <>
     <Head title="Purchase plan"><Link className="btn btn-outline" href="/purchases">All purchases</Link></Head>
-    <p className="mb-4">What to buy next: every product at or below its alert level, and every product request still open. Choose lines and move them into a new purchase; nothing is saved until you save that purchase.</p>
+    <p className="mb-4">What to buy next: every product at or below its alert level, counting units on purchases not approved yet, and every product request still open. Choose lines and move them into a new purchase; nothing is saved until you save that purchase.</p>
     {manage && <section className="panel no-print mb-4 grid gap-3" aria-label="Add to the plan">
       <div className="grid gap-3 sm:grid-cols-[8rem_1fr] sm:items-start">
         <div><label className="label" htmlFor="plan-qty">Quantity</label><input id="plan-qty" className="field" type="number" min={1} step={1} inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} /></div>
@@ -57,7 +57,7 @@ export function PurchasePlan() {
           <span className="block text-sm">{why(l)}{l.variant?.sku && ` · SKU ${l.variant.sku}`}</span>
           {manage && !l.variant && <div className="mt-2"><VariantPicker line={NONE} onPick={(v: VariantHit) => void patch(l.id, { variantId: v.id })} /></div>}
         </td>
-        <td>{l.variant ? l.variant.onHand : '—'}</td>
+        <td>{l.variant ? l.variant.onHand : '—'}{!!l.variant?.incoming && <span className="block whitespace-nowrap text-sm">+{l.variant.incoming} on the way</span>}</td>
         <td className="w-28">{manage
           ? <input key={`${l.id}-${l.quantity}`} className="field" type="number" min={1} step={1} inputMode="numeric" aria-label={`Quantity for ${l.title}`} defaultValue={l.quantity} onBlur={(e) => { const n = Number(e.target.value); if (!Number.isInteger(n) || n < 1) { e.target.value = String(l.quantity); notify('Quantity must be a whole number, 1 or more'); } else if (n !== l.quantity) void patch(l.id, { quantity: n }); }} />
           : l.quantity}{l.variant && l.quantity !== l.variant.suggested && <span className="mt-1 block text-sm">Suggested {l.variant.suggested}</span>}</td>

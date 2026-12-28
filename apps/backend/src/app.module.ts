@@ -57,6 +57,8 @@ import { SupplierPaymentsController } from './modules/purchases/supplier-payment
 import { SupplierPaymentsService } from './modules/purchases/supplier-payments.service.js';
 import { PurchasePlanController } from './modules/purchases/purchase-plan.controller.js';
 import { PurchasePlanService } from './modules/purchases/purchase-plan.service.js';
+import { PurchaseSheetController } from './modules/purchases/purchase-sheet.controller.js';
+import { PurchaseSheetService } from './modules/purchases/purchase-sheet.service.js';
 import { DropController } from './modules/drop/drop.controller.js';
 import { DropService } from './modules/drop/drop.service.js';
 import { IncompleteOrdersController } from './modules/drop/incomplete-orders.controller.js';
@@ -82,6 +84,8 @@ import { UnplacedService } from './modules/accounts/unplaced.service.js';
 import { AccountsOverviewService } from './modules/accounts/overview.service.js';
 import { DashboardController } from './modules/dashboard/dashboard.controller.js';
 import { DashboardService } from './modules/dashboard/dashboard.service.js';
+import { CutoffController } from './modules/cutoff/cutoff.controller.js';
+import { CutoffService } from './modules/cutoff/cutoff.service.js';
 import { TargetsController } from './modules/targets/targets.controller.js';
 import { TargetsService } from './modules/targets/targets.service.js';
 
@@ -97,7 +101,7 @@ class HealthController {
 
 @Module({
   imports: [InfraModule],
-  controllers: [HealthController, AuthController, CatalogController, CartController, OrdersController, ContentController, BannersController, MediaController, LocationsController, ImportsController, AdminCatalogController, AdminInsightsController, CustomersController, AdminStoreController, SmsLogController, SmsCampaignsController, SuppliersController, PartnersController, DeliveryManController, PartnerLedgerController, HandoversController, AdjustmentsController, PurchasesController, SupplierPaymentsController, PurchasePlanController, PackingController, DropController, IncompleteOrdersController, RedirectsController, PathaoController, PathaoPayoutController, PathaoWebhookController, ReturnsController, ExpensesController, AdvancesController, ReportsController, CancellationsController, DashboardController, TargetsController, AccountsController],
-  providers: [AuthService, OtpService, CustomersService, CatalogService, AggregateService, CartService, WishlistService, StockService, AdjustmentsService, PurchasesService, SupplierPaymentsService, PurchasePlanService, OrdersService, PackingService, HandoversService, OutcomesService, MissingGoodsService, PartnerLedgerService, AdvancesService, ReturnsService, UnfitService, DropService, IncompleteOrdersService, OrderSmsService, PathaoService, PathaoPayoutService, pathaoAdapterProvider, ContentService, BannersService, ProductsService, ImportsService, MigrationImagesService, SmsCampaignsService, RedirectsService, ExpensesService, NetProfitService, ReportsService, DashboardService, TargetsService, AccountsService, AccountsOverviewService, UnplacedService, { provide: APP_GUARD, useClass: AppGuard }],
+  controllers: [HealthController, AuthController, CatalogController, CartController, OrdersController, ContentController, BannersController, MediaController, LocationsController, ImportsController, AdminCatalogController, AdminInsightsController, CustomersController, AdminStoreController, SmsLogController, SmsCampaignsController, SuppliersController, PartnersController, DeliveryManController, PartnerLedgerController, HandoversController, AdjustmentsController, PurchasesController, PurchaseSheetController, SupplierPaymentsController, PurchasePlanController, PackingController, DropController, IncompleteOrdersController, RedirectsController, PathaoController, PathaoPayoutController, PathaoWebhookController, ReturnsController, ExpensesController, AdvancesController, ReportsController, CancellationsController, DashboardController, TargetsController, AccountsController, CutoffController],
+  providers: [CutoffService, AuthService, OtpService, CustomersService, CatalogService, AggregateService, CartService, WishlistService, StockService, AdjustmentsService, PurchasesService, PurchaseSheetService, SupplierPaymentsService, PurchasePlanService, OrdersService, PackingService, HandoversService, OutcomesService, MissingGoodsService, PartnerLedgerService, AdvancesService, ReturnsService, UnfitService, DropService, IncompleteOrdersService, OrderSmsService, PathaoService, PathaoPayoutService, pathaoAdapterProvider, ContentService, BannersService, ProductsService, ImportsService, MigrationImagesService, SmsCampaignsService, RedirectsService, ExpensesService, NetProfitService, ReportsService, DashboardService, TargetsService, AccountsService, AccountsOverviewService, UnplacedService, { provide: APP_GUARD, useClass: AppGuard }],
 })
 export class AppModule {}

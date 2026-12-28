@@ -29,7 +29,7 @@ export class PathaoController {
 
   /** Send one Confirmed or Packed order directly to Pathao from Order Detail, regardless of its Police station's default partner. */
   @RequirePermission(P.HANDOVER_MANAGE) @HttpCode(200) @Post('orders/:orderId/send') async sendOne(@Param('orderId') orderId: string, @Req() req: AppRequest) {
-    const res = await this.pathao.bookDirect(orderId, req.user!.id);
+    const res = await this.pathao.bookDirect(orderId, req.user!);
     await this.audit.log(req.user!.id, 'pathao.book', 'Order', orderId, undefined, res, req.ip);
     return res;
   }
@@ -43,7 +43,7 @@ export class PathaoController {
 
   /** Each order stands alone: a refusal or failure of one never stops the others. */
   @RequirePermission(P.HANDOVER_MANAGE) @HttpCode(200) @Post('book') async book(@ZBody(bookSchema) b: z.infer<typeof bookSchema>, @Req() req: AppRequest) {
-    const results = await this.pathao.bookMany(b.orderIds, req.user!.id);
+    const results = await this.pathao.bookMany(b.orderIds, req.user!);
     await this.audit.log(req.user!.id, 'pathao.book', 'Order', null, undefined, { booked: results.filter((r) => r.ok).length, refused: results.filter((r) => !r.ok).length, orderIds: b.orderIds }, req.ip);
     return { results };
   }

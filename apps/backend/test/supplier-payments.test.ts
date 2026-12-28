@@ -1,6 +1,6 @@
 import { PERMISSIONS as P } from '@roopelle/shared';
 import { afterAll, describe, expect, it } from 'vitest';
-import { boot, productBody, uniq } from './helpers.js';
+import { boot, buyStock, productBody, uniq } from './helpers.js';
 
 const t = await boot(); const admin = await t.admin();
 afterAll(async () => { await t.app.close(); });
@@ -18,7 +18,7 @@ const pay = (supplierId: string, o: Record<string, unknown> = {}) => admin.post(
 /** A Supplier we owe `owed` after one Purchase (on top of an opening balance of 0). */
 const owing = async (owed: string, o: Record<string, unknown> = {}) => {
   const s = await supplier(); const p = (await admin.post('/admin/products').send(productBody({}, { stockQuantity: 0 })).expect(201)).body;
-  const purchase = (await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: today, lines: [{ variantId: p.variants[0].id, quantity: 1, unitCost: owed, batchCode: uniq('B') }], ...o }).expect(201)).body;
+  const purchase = (await buyStock(admin, { supplierId: s.id, purchasedAt: today, lines: [{ variantId: p.variants[0].id, quantity: 1, unitCost: owed, batchCode: uniq('B') }], ...o }));
   return { s, purchase };
 };
 
@@ -32,7 +32,7 @@ describe('Pay a Supplier outside a Purchase', () => {
     expect(l.lines.at(-1)).toMatchObject({ kind: 'PAYMENT', amount: '200.00', balance: '300.00', paymentId: r.id, reversed: false });
     // A later invoice on the same business day must not change a reprinted receipt.
     const { variantId } = purchase.lines[0];
-    await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: today, lines: [{ variantId, quantity: 1, unitCost: '50', batchCode: uniq('B') }] }).expect(201);
+    await buyStock(admin, { supplierId: s.id, purchasedAt: today, lines: [{ variantId, quantity: 1, unitCost: '50', batchCode: uniq('B') }] });
     expect((await ledger(s.id)).balanceToPay).toBe('350.00');
     expect((await admin.get(`/admin/supplier-payments/${r.id}`).expect(200)).body).toMatchObject({ id: r.id, amount: '200.00', balanceAfter: '300.00', createdByName: expect.any(String) });
     await admin.get('/admin/supplier-payments/missing-id').expect(404);
@@ -223,7 +223,7 @@ describe('Wallets, terms and history', () => {
 
   it('pays the oldest invoice first when it says how old the debt is and what is overdue', async () => {
     const s = await supplier({ creditDays: 15 }); const p = (await admin.post('/admin/products').send(productBody({}, { stockQuantity: 0 })).expect(201)).body;
-    const buy = (purchasedAt: string, unitCost: string) => admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt, lines: [{ variantId: p.variants[0].id, quantity: 1, unitCost, batchCode: uniq('B') }] }).expect(201);
+    const buy = (purchasedAt: string, unitCost: string) => buyStock(admin, { supplierId: s.id, purchasedAt, lines: [{ variantId: p.variants[0].id, quantity: 1, unitCost, batchCode: uniq('B') }] });
     await buy(at(-40), '300'); await buy(at(-20), '200'); await buy(at(-5), '100');
     expect(await rowOf(s.id)).toMatchObject({ balance: '600.00', oldestDays: 40, overdue: '500.00', creditDays: 15 });
     await pay(s.id, { amount: '350' }).expect(201);
@@ -244,7 +244,7 @@ describe('Wallets, terms and history', () => {
     };
     const buyer = async (o: Record<string, unknown> = {}) => {
       const s = await supplier({ creditDays: 15, ...o }); const p = (await admin.post('/admin/products').send(productBody({}, { stockQuantity: 0 })).expect(201)).body;
-      const buy = async (days: number, unitCost: string, paidNow?: string) => (await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: at(-days), lines: [{ variantId: p.variants[0].id, quantity: 1, unitCost, batchCode: uniq('B') }], ...(paidNow ? { paidNow, paymentMethod: 'CASH' } : {}) }).expect(201)).body as { id: string };
+      const buy = async (days: number, unitCost: string, paidNow?: string) => (await buyStock(admin, { supplierId: s.id, purchasedAt: at(-days), lines: [{ variantId: p.variants[0].id, quantity: 1, unitCost, batchCode: uniq('B') }], ...(paidNow ? { paidNow, paymentMethod: 'CASH' } : {}) })) as { id: string };
       return { s, buy };
     };
     const left = (r: Row) => r.open.map((o) => [o.purchaseId, o.remaining]);

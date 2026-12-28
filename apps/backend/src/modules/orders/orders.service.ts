@@ -1,5 +1,5 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
-import { BD_PHONE_REGEX, canTransition, fromMinor, isUnpaidOnline, normalizeBdPhone, ORDER_SMS_PURPOSE, ORDER_TRANSITIONS, toMinor, type AssignablePartnerOptionDTO, type CheckoutInput, type CustomDeliveryManDTO, type CustomDeliveryManInput, type CustomDeliveryStatus, type CustomDeliveryStatusUpdateInput, type DeliveryOutcomeInput, type DirectHandOverInput, type ManualOrderInput, type OrderConfirmInput, type OrderStatus, type PartnerKind } from '@roopelle/shared';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
+import { BD_PHONE_REGEX, canTransition, fromMinor, isUnpaidOnline, normalizeBdPhone, ORDER_SMS_PURPOSE, ORDER_TRANSITIONS, toMinor, type AssignablePartnerOptionDTO, type CheckoutInput, type CustomDeliveryManDTO, type CustomDeliveryManInput, type CustomDeliveryStatus, type CustomDeliveryStatusUpdateInput, type DeliveryOutcomeInput, type DirectHandOverInput, type ManualOrderInput, type OrderConfirmInput, type OrderStatus, type PartnerKind, type SessionUserDTO } from '@roopelle/shared';
 import { postOnlinePayment } from '../accounts/post.js';
 import { config } from '../../config.js';
 import { hashToken, newToken, type AppRequest } from '../../common/auth.js';
@@ -8,12 +8,13 @@ import { escapeHtml, MailService } from '../../infra/mail.service.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
 import { QueueService } from '../../infra/queue.service.js';
 import { RedisService } from '../../infra/redis.service.js';
-import { CartService, cartInclude } from '../cart/cart.service.js';
+import { CartService, type CartRow } from '../cart/cart.service.js';
 import { delivery } from '../cart/shipping.js';
 import { AggregateService } from '../catalog/aggregate.service.js';
 import { currentPrice } from '../catalog/pricing.js';
 import { StockService } from '../stock/stock.service.js';
 import { CustomersService } from '../customers/customers.service.js';
+import { CutoffService } from '../cutoff/cutoff.service.js';
 import { OrderSmsService } from './order-sms.service.js';
 import { verifiedAdvances, verifiedTotal } from './advances.js';
 import { OUTCOME_STATUSES, settleOutcome, type OutcomeStatus, type Settled } from './outcome.js';
@@ -52,7 +53,7 @@ export type ManualOrderHook = (tx: Tx, order: { id: string; orderNumber: string;
 @Injectable()
 export class OrdersService implements OnModuleInit {
   private readonly log = new Logger('Orders');
-  constructor(private readonly db: PrismaService, private readonly carts: CartService, private readonly aggregates: AggregateService, private readonly mail: MailService, private readonly redis: RedisService, private readonly queue: QueueService, private readonly stock: StockService, private readonly customers: CustomersService, private readonly orderSms: OrderSmsService) {}
+  constructor(private readonly db: PrismaService, private readonly carts: CartService, private readonly aggregates: AggregateService, private readonly mail: MailService, private readonly redis: RedisService, private readonly queue: QueueService, private readonly stock: StockService, private readonly customers: CustomersService, private readonly orderSms: OrderSmsService, private readonly cutoff: CutoffService) {}
 
   onModuleInit() {
     this.queue.process('expire-unpaid', () => this.expireUnpaid());
@@ -61,28 +62,32 @@ export class OrdersService implements OnModuleInit {
 
   async place(req: AppRequest, input: CheckoutInput) {
     if (!paymentMethods().some((m) => m.id === input.paymentMethod)) throw new BadRequestException('This payment method is not available');
-    const found = await this.carts.find(req);
-    if (!found?.items.length) throw new BadRequestException('Your cart is empty');
     const token = newToken();
     const phone = normalizeBdPhone(input.phone);
     const online = input.paymentMethod !== 'cod';
 
-    const order = await this.db.$transaction(async (tx) => {
-      // Serialise concurrent submits of the same cart: the second one finds it empty.
-      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Cart" WHERE id = ${found.id} FOR UPDATE`);
-      const row = await tx.cart.findUnique({ where: { id: found.id }, include: cartInclude });
-      if (!row?.items.length) throw new ConflictException('This order has already been placed');
-      if (row.couponCode) await tx.$queryRaw(Prisma.sql`SELECT id FROM "Coupon" WHERE code = ${row.couponCode} FOR UPDATE`);
-      // Checkout takes no stock: Confirm does, under the stock lock.
-      const cart = await tx.cart.findUniqueOrThrow({ where: { id: found.id }, include: cartInclude });
+    // Read and priced before the transaction: queries inside one go out one at a time, and each waits for a hosted database's network.
+    const [seen, station, known] = await Promise.all([
+      this.carts.find(req),
+      this.db.policeStation.findFirst({ where: { id: input.shippingAddress.policeStationId, isActive: true }, select: { id: true, district: { select: { name: true } } } }),
+      req.user?.id ?? this.customers.knownByPhone(phone),
+    ]);
+    if (!seen?.items.length) throw new BadRequestException('Your cart is empty');
+    // Checkout needs a listed (active) Police station: it fixes the district and so the delivery charge, from the same delivery rule the cart uses.
+    if (!station) throw fieldError('shippingAddress.policeStationId', 'This Police station is not available. Please choose another.');
+    if (station.district.name.toLowerCase() !== input.shippingAddress.district.trim().toLowerCase()) throw fieldError('shippingAddress.policeStationId', 'This Police station is not in the district you chose');
+    const price = (cart: CartRow, userId: string | null | undefined, tx?: Tx) => this.carts.quote({ ...cart, district: station.district.name, policeStationId: station.id, packagingOptionId: input.packagingOptionId ?? cart.packagingOptionId }, { userId: userId ?? undefined, email: input.email, phone }, tx);
+    // A coupon's usage limits only hold under its lock, so an order with one is priced inside the transaction.
+    const ready = seen.couponCode ? null : await price(seen, known);
 
-      // Checkout needs a listed (active) Police station: it fixes the district and so the delivery charge, from the same `delivery()` rule the cart uses.
-      const station = await tx.policeStation.findFirst({ where: { id: input.shippingAddress.policeStationId, isActive: true }, select: { id: true, district: { select: { name: true } } } });
-      if (!station) throw fieldError('shippingAddress.policeStationId', 'This Police station is not available. Please choose another.');
-      if (station.district.name.toLowerCase() !== input.shippingAddress.district.trim().toLowerCase()) throw fieldError('shippingAddress.policeStationId', 'This Police station is not in the district you chose');
+    const order = await this.db.$transaction(async (tx) => {
+      // Serialise concurrent submits of the same cart: the second one finds it empty. Checkout takes no stock: Confirm does, under the stock lock.
+      const cart = await this.carts.lock(tx, seen);
+      if (!cart?.items.length) throw new ConflictException('This order has already been placed');
+      if (cart.couponCode) await tx.$queryRaw(Prisma.sql`SELECT id FROM "Coupon" WHERE code = ${cart.couponCode} FOR UPDATE`);
       // A guest order belongs to the Customer with that phone (created without a password when there is none).
-      const userId = req.user?.id ?? (await this.customers.forGuestOrder(tx, phone, input.shippingAddress.fullName));
-      const q = await this.carts.quote({ ...cart, district: station.district.name, policeStationId: station.id, packagingOptionId: input.packagingOptionId ?? cart.packagingOptionId }, { userId: userId ?? undefined, email: input.email, phone }, tx);
+      const userId = known !== undefined ? known : await this.customers.forGuestOrder(tx, phone, input.shippingAddress.fullName);
+      const q = ready && cart === seen ? ready : await price(cart, userId, tx);
       if (q.issues.length) throw new ConflictException({ message: 'Some items in your cart changed', errors: q.issues.map((message) => ({ path: 'cart', message })) });
       if (q.coupon && !q.coupon.ok) throw new ConflictException(q.coupon.error);
       const charge = q.charge;
@@ -105,7 +110,7 @@ export class OrdersService implements OnModuleInit {
           payments: { create: { provider: input.paymentMethod, status: online ? 'PENDING' : 'UNPAID', amount: fromMinor(q.total) } },
           statusHistory: { create: { toStatus: status } },
         },
-        include: orderInclude,
+        include: { items: true },
       });
       await this.countPlaced(tx, userId, q.lines.map((l) => ({ productId: l.item.variant.productId, quantity: l.item.quantity })));
       if (q.coupon?.ok) {
@@ -113,8 +118,8 @@ export class OrdersService implements OnModuleInit {
         await tx.couponUsage.create({ data: { couponId: q.coupon.couponId, orderId: created.id, userId, email: input.email, phone, discount: fromMinor(q.couponMinor) } });
       }
       await closeLeadsForOrder(tx, { orderId: created.id, cartId: cart.id, phone });
-      await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
-      await tx.cart.update({ where: { id: cart.id }, data: { couponCode: null, policeStationId: null, packagingOptionId: null } });
+      // Empties the cart in one statement.
+      await tx.$executeRaw`WITH gone AS (DELETE FROM "CartItem" WHERE "cartId" = ${cart.id}) UPDATE "Cart" SET "couponCode" = NULL, "policeStationId" = NULL, "packagingOptionId" = NULL, "updatedAt" = now() WHERE id = ${cart.id}`;
       if (input.saveAddress && req.user) await tx.address.create({ data: { ...addr(input.shippingAddress, 'SHIPPING', station.id), type: undefined, userId: req.user.id } as Prisma.AddressUncheckedCreateInput });
       return created;
     }, { timeout: 30_000 });
@@ -123,7 +128,11 @@ export class OrdersService implements OnModuleInit {
     if (input.marketingConsent && input.email) { const name = input.shippingAddress.fullName; await this.db.newsletterSubscription.upsert({ where: { email: input.email }, create: { email: input.email, name, source: 'checkout' }, update: { name, isActive: true, unsubscribedAt: null } }); }
     let redirectUrl: string | null = null;
     if (online) redirectUrl = await this.startPayment(order.id);
-    else { await this.sendOrderEmail(order, 'placed'); await this.orderSms.send(order.id, 'placed'); }
+    else {
+      await this.sendOrderEmail(order, 'placed');
+      // Not awaited: the SMS gateway may take up to 10 seconds, and the order is already saved. `send` never throws and logs a failure for staff to resend.
+      void this.orderSms.send(order.id, 'placed');
+    }
     if (config.ADMIN_NOTIFY_EMAIL) await this.mail.send(config.ADMIN_NOTIFY_EMAIL, `New order ${orderNumber(order.number)}`, `<p>Total ৳${order.grandTotal.toFixed(2)} (${order.paymentMethod})</p>`, `admin-order-${order.id}`);
     return { orderNumber: orderNumber(order.number), accessToken: token, grandTotal: order.grandTotal.toFixed(2), redirectUrl };
   }
@@ -131,7 +140,9 @@ export class OrdersService implements OnModuleInit {
   /** What storing a new order counts, whoever entered it: the Customer's Placed count and each product's sales count. No stock is taken: Confirm does that. */
   private async countPlaced(tx: Tx, userId: string | null, lines: { productId: string; quantity: number }[]) {
     await this.customers.record(tx, userId, 'PLACED');
-    for (const l of lines) await tx.product.update({ where: { id: l.productId }, data: { salesCount: { increment: l.quantity } } });
+    const sold = new Map<string, number>(); for (const l of lines) sold.set(l.productId, (sold.get(l.productId) ?? 0) + l.quantity);
+    // One statement for all products.
+    if (sold.size) await tx.$executeRaw(Prisma.sql`UPDATE "Product" p SET "salesCount" = p."salesCount" + s.n, "updatedAt" = now() FROM (VALUES ${Prisma.join([...sold].map(([id, n]) => Prisma.sql`(${id}, ${n}::int)`))}) AS s(id, n) WHERE p.id = s.id`);
   }
 
   /** Variants staff can add to a manual order: matched on SKU, variant name or product name, with the current price and live stock. */
@@ -208,16 +219,21 @@ export class OrdersService implements OnModuleInit {
     return created;
   }
 
-  /** Saves a manual order as Pending. With `confirm`, Confirm runs right after; short stock leaves the saved order Pending and lists the short lines. */
-  async enterManual(actorId: string, b: ManualOrderInput, log: (action: string, orderId: string, after: object) => Promise<unknown>, within?: ManualOrderHook) {
+  /**
+   * Saves a manual order as Pending. With `confirm`, Confirm runs right after; short stock leaves the saved order Pending and lists the short lines.
+   * Entering an order is never locked: while the daily cutoff locks Confirm, the order is saved as Pending and `confirmLocked` says why.
+   */
+  async enterManual(user: SessionUserDTO, b: ManualOrderInput, log: (action: string, orderId: string, after: object) => Promise<unknown>, within?: ManualOrderHook) {
+    const actorId = user.id;
     const o = await this.createManual(actorId, b, within);
     await log('order.create', o.id, { source: b.source, orderNumber: o.orderNumber, grandTotal: o.grandTotal });
     if (!b.confirm) return { ...o, status: 'PENDING' };
     try {
-      const c = await this.confirm(o.id, actorId);
+      const c = await this.confirm(o.id, actorId, {}, true, user);
       await log('order.confirm', o.id, { status: c.status, invoiceNumber: c.invoiceNumber, deliveryDate: c.deliveryDate, grandTotal: c.grandTotal, edited: false });
       return { ...o, status: c.status, invoiceNumber: c.invoiceNumber };
     } catch (e) {
+      if (e instanceof HttpException && e.getStatus() === 423) return { ...o, status: 'PENDING', confirmLocked: e.message };
       if (!(e instanceof ConflictException)) throw e;
       const body = e.getResponse() as { message: string };
       throw new ConflictException({ ...body, message: `${o.orderNumber} is saved as Pending. ${body.message}`, saved: { id: o.id, orderNumber: o.orderNumber } });
@@ -336,12 +352,13 @@ export class OrdersService implements OnModuleInit {
     return release;
   }
 
-  /** Single and bulk staff actions share this gate. Pathao (no staff actor) settles from its own events. */
-  async transition(orderId: string, to: OrderStatus, actorId: string | null, note?: string, notify = true) {
+  /** Single and bulk staff actions share this gate, the daily cutoff included. Pathao (no staff actor) settles from its own events and is never locked. */
+  async transition(orderId: string, to: OrderStatus, actorId: string | null, note?: string, notify = true, user?: SessionUserDTO) {
     if (to === 'HANDED_OVER') throw new BadRequestException('Handed over requires an accepted Handover or a successful Pathao booking');
     if (actorId !== null && to === 'REJECTED') throw fieldError('reason', 'Use Reject order and choose a listed reason');
     if (actorId !== null && OUTCOME_STATUSES.includes(to)) throw new BadRequestException('Use the delivery outcome form to record kept items and cash collected');
-    if (to === 'CONFIRMED') return this.confirm(orderId, actorId, { note }, notify);
+    if (to === 'CONFIRMED') return this.confirm(orderId, actorId, { note }, notify, user);
+    if (actorId !== null && to === 'PACKED') await this.cutoff.assertAllowed('packing', user, { type: 'Order', id: orderId });
     return this.change(orderId, to, actorId, note, notify);
   }
 
@@ -461,7 +478,8 @@ export class OrdersService implements OnModuleInit {
   cancelReasons() { return this.reasons('order.cancelReasons'); }
 
   /** Pending only. Counts as a Rejected order for the Customer, and gives back any stock the order took at checkout before Confirm existed. */
-  async reject(orderId: string, actorId: string, b: { reason: string; note?: string }) {
+  async reject(orderId: string, actorId: string, b: { reason: string; note?: string }, user?: SessionUserDTO) {
+    await this.cutoff.assertAllowed('confirm', user, { type: 'Order', id: orderId });
     if (!(await this.rejectReasons()).includes(b.reason)) throw fieldError('reason', 'Choose one of the listed reasons');
     const order = await this.db.order.findUnique({ where: { id: orderId }, select: { status: true } });
     if (!order) throw new NotFoundException('Order not found');
@@ -513,7 +531,8 @@ export class OrdersService implements OnModuleInit {
    * sets the delivery date and the Target credit Employee, and moves the order to Confirmed.
    * An order placed before Confirm took stock already holds its checkout Sale: only the difference is taken or given back.
    */
-  async confirm(orderId: string, actorId: string | null, input: OrderConfirmInput = {}, notify = true) {
+  async confirm(orderId: string, actorId: string | null, input: OrderConfirmInput = {}, notify = true, user?: SessionUserDTO) {
+    if (actorId !== null) await this.cutoff.assertAllowed('confirm', user, { type: 'Order', id: orderId });
     const productIds = await this.db.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`);
       const order = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude });
@@ -648,9 +667,10 @@ export class OrdersService implements OnModuleInit {
 
   /**
    * Assigns an existing Delivery partner or a custom delivery man (name + phone) to an order, or clears it when both are empty.
-   * Allowed while Pending, Confirmed or Packed. Logs to OrderLog and optionally sends an SMS to the customer.
+   * Allowed while Pending, Confirmed or Packed. Logs to OrderLog and optionally sends an SMS to the customer. The daily cutoff locks assigning, not clearing.
    */
-  async assignDeliveryMan(orderId: string, actorId: string, input: CustomDeliveryManInput): Promise<CustomDeliveryManDTO | null> {
+  async assignDeliveryMan(orderId: string, actorId: string, input: CustomDeliveryManInput, user?: SessionUserDTO): Promise<CustomDeliveryManDTO | null> {
+    if (input.partnerId || input.name) await this.cutoff.assertAllowed('dispatch', user, { type: 'Order', id: orderId });
     const format = (name: string | null, phone: string | null) => (name ? (phone ? `${name} (${phone})` : name) : null);
     const cleanPhone = (raw: string | null) => {
       if (!raw) return null;
@@ -723,9 +743,9 @@ export class OrdersService implements OnModuleInit {
   /**
    * Updates the delivery status for an order with an assigned Custom Delivery Man (`ASSIGNED`, `PICKED_UP`, `OUT_FOR_DELIVERY`, `ON_HOLD`, `DELIVERY_FAILED`).
    * Moving to `PICKED_UP`, `OUT_FOR_DELIVERY`, `ON_HOLD` or `DELIVERY_FAILED` from `CONFIRMED` or `PACKED` also transitions the order to `HANDED_OVER`
-   * (packing first if `CONFIRMED`) so the order lifecycle stays consistent.
+   * (packing first if `CONFIRMED`) so the order lifecycle stays consistent. The daily cutoff locks only that hand-over: an order already out can always be updated.
    */
-  async updateDeliveryStatus(orderId: string, actorId: string, input: CustomDeliveryStatusUpdateInput) {
+  async updateDeliveryStatus(orderId: string, actorId: string, input: CustomDeliveryStatusUpdateInput, user?: SessionUserDTO) {
     const DELIVERY_LABELS: Record<CustomDeliveryStatusUpdateInput['status'], string> = {
       ASSIGNED: 'Assigned',
       PICKED_UP: 'Picked up',
@@ -764,7 +784,9 @@ export class OrdersService implements OnModuleInit {
           if (order.consignment && ['STARTED', 'BOOKED', 'TIMED_OUT'].includes(order.consignment.state)) {
             throw new BadRequestException('This order already has a Pathao booking');
           }
+          await this.cutoff.assertAllowed('dispatch', user, { type: 'Order', id: orderId });
           if (order.status === 'CONFIRMED') {
+            await this.cutoff.assertAllowed('packing', user, { type: 'Order', id: orderId });
             await this.move(tx, order, 'PACKED', actorId, 'Packed for direct delivery');
           }
           const who = order.customDeliveryManPhone ? `${order.customDeliveryManName} (${order.customDeliveryManPhone})` : order.customDeliveryManName;
@@ -812,7 +834,8 @@ export class OrdersService implements OnModuleInit {
    * Direct handover of a Packed order to its assigned Custom Delivery Man, bypassing barcode Handover scanning.
    * Refuses if the order is not Packed, has no assigned delivery man, is in an open Handover, or has a Pathao booking.
    */
-  async handOverDirect(orderId: string, actorId: string, input: DirectHandOverInput) {
+  async handOverDirect(orderId: string, actorId: string, input: DirectHandOverInput, user?: SessionUserDTO) {
+    await this.cutoff.assertAllowed('dispatch', user, { type: 'Order', id: orderId });
     const handed = await this.db.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`);
       const order = await tx.order.findUnique({
@@ -860,7 +883,7 @@ export class OrdersService implements OnModuleInit {
     for (const o of stale) await this.change(o.id, 'CANCELLED', null, paymentCancellation.expired, true, { onlyUnpaid: true }).catch((e: Error) => this.log.warn(e.message));
   }
 
-  private async sendOrderEmail(o: OrderRow, event: string) {
+  private async sendOrderEmail(o: Prisma.OrderGetPayload<{ include: { items: true } }>, event: string) {
     if (!o.email) return; // guests may order with a phone number only
     const n = orderNumber(o.number);
     const text: Record<string, string> = { placed: 'We have received your order.', paid: 'Your payment is confirmed and we have received your order.', confirmed: 'Your order is confirmed.', packed: 'Your order is packed.', handed_over: 'Your order is on its way.', delivered: 'Your order was delivered.', partial_delivery: 'Part of your order was delivered.', returned: 'Your order was returned to us.', rejected: 'We could not accept your order.', cancelled: 'Your order was cancelled.', payment_failed: 'Your payment was not completed.' };

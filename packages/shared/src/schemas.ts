@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { BD_PHONE_REGEX, normalizeBdPhone } from './bd';
-import { ACCOUNT_TYPES, BANNER_LINK_TYPES, BANNER_PLACEMENTS, CUSTOM_DELIVERY_PROGRESS_STATUSES, CUSTOMER_TAGS, HOMEPAGE_SECTION_TYPES, MONEY_METHODS, ORDER_SOURCES, ORDER_STATUSES, PARTNER_KINDS, PRODUCT_COLLECTION_SOURCES, PRODUCT_SORTS, SUPPLIER_PAYMENT_METHODS } from './enums';
+import { CUTOFF_OVERRIDE_MODES } from './cutoff';
+import { ACCOUNT_TYPES, BANNER_LINK_TYPES, BANNER_PLACEMENTS, BULK_PURCHASE_MAX, BULK_PURCHASE_MAX_LINES, CUSTOM_DELIVERY_PROGRESS_STATUSES, CUSTOMER_TAGS, HOMEPAGE_SECTION_TYPES, MONEY_METHODS, ORDER_SOURCES, ORDER_STATUSES, PARTNER_KINDS, PRODUCT_COLLECTION_SOURCES, PRODUCT_SORTS, SUPPLIER_PAYMENT_METHODS } from './enums';
 
 /* ---------- primitives ---------- */
 const trimmed = (max = 255) => z.string().trim().max(max);
@@ -345,17 +346,14 @@ export const purchaseIssueInputSchema = z.object({
   note: trimmed(500).nullish(),
 });
 export type PurchaseIssueInput = z.infer<typeof purchaseIssueInputSchema>;
-/** One Supplier invoice: its lines each become a Batch. Paid-now is the part paid at the counter; the rest stays owed. */
+/** One Supplier invoice. Its lines each become a Batch once the Purchase is approved. */
 export const purchaseInputSchema = z.object({
   supplierId: idSchema,
   invoiceNo: trimmed(80).optional().nullable(),
   purchasedAt: dayText,
   note: trimmed(500).optional().nullable(),
+  /** Nothing is paid before approval, so anything above zero is refused; kept so an older client gets a clear error instead of a payment that is silently dropped. */
   paidNow: moneySchema.default('0'),
-  paymentMethod: z.enum(SUPPLIER_PAYMENT_METHODS).default('CASH'),
-  paymentReference: trimmed(120).optional().nullable(),
-  /** The wallet `paidNow` leaves. */
-  accountId: walletId,
   lines: z.array(z.object({
     variantId: idSchema,
     quantity: z.number().int().min(1).max(1_000_000),
@@ -369,6 +367,40 @@ export const purchaseInputSchema = z.object({
   issueId: idSchema.optional(),
 });
 export type PurchaseInput = z.infer<typeof purchaseInputSchema>;
+/** Several Supplier invoices saved together, all or none. An offer or plan line is bought through a single Purchase instead. */
+export const bulkPurchaseInputSchema = z.object({
+  purchases: z.array(purchaseInputSchema.omit({ planLineIds: true, issueId: true })).min(1, 'Add at least one purchase').max(BULK_PURCHASE_MAX, `Save at most ${BULK_PURCHASE_MAX} purchases at once`),
+}).refine((b) => b.purchases.reduce((n, p) => n + p.lines.length, 0) <= BULK_PURCHASE_MAX_LINES, { path: ['purchases'], message: `Save at most ${BULK_PURCHASE_MAX_LINES} lines at once` });
+export type BulkPurchaseInput = z.infer<typeof bulkPurchaseInputSchema>;
+/** The Supplier's goods arrived; they wait for the quality check. */
+export const purchaseReceiveSchema = z.object({ note: trimmed(500).nullish() });
+export type PurchaseReceiveInput = z.infer<typeof purchaseReceiveSchema>;
+/** The quality check, with every line of the Purchase in it. One damaged unit holds the whole Purchase. */
+export const purchaseQaSchema = z.object({
+  lines: z.array(z.object({ lineId: idSchema, damagedQuantity: z.number().int('Use a whole number').min(0, 'Enter 0 or more'), note: trimmed(300).nullish() })).min(1).max(200),
+  note: trimmed(500).nullish(),
+});
+export type PurchaseQaInput = z.infer<typeof purchaseQaSchema>;
+/**
+ * The Supplier replaced every damaged unit. `lines` changes a damaged line's Batch number or expiry; a field left out stays as it is, and a null `expiresAt` clears it.
+ * A line becomes one Batch, so the new values count for all its units.
+ */
+export const purchaseReplaceSchema = z.object({
+  lines: z.array(z.object({ lineId: idSchema, batchCode: trimmed(60).min(1).optional(), expiresAt: dayText.nullish(), note: trimmed(300).nullish() })).max(200).default([]),
+  note: trimmed(500).nullish(),
+});
+export type PurchaseReplaceInput = z.infer<typeof purchaseReplaceSchema>;
+/** Approval puts the stock in and the total on the Supplier's ledger. `paidNow` pays part or all of it in the same step; the rest stays owed. */
+export const purchaseApproveSchema = z.object({
+  note: trimmed(500).nullish(),
+  paidNow: moneySchema.default('0'),
+  paymentMethod: z.enum(SUPPLIER_PAYMENT_METHODS).default('CASH'),
+  paymentReference: trimmed(120).nullish(),
+  accountId: walletId,
+});
+export type PurchaseApproveInput = z.infer<typeof purchaseApproveSchema>;
+export const purchaseCancelSchema = z.object({ reason: trimmed(500).min(1, 'Say why this purchase is cancelled') });
+export type PurchaseCancelInput = z.infer<typeof purchaseCancelSchema>;
 const aboveZero = moneySchema.refine((v) => /[1-9]/.test(v), 'Enter an amount above zero');
 /** A balance: like money, but it may be below zero (a bank overdraft). */
 const balanceSchema = z.union([z.string(), z.number()]).transform((v) => String(v).replace(/,/g, '').trim()).refine((v) => /^-?\d{1,10}(\.\d{1,2})?$/.test(v), 'Enter an amount with at most 2 decimals');
@@ -773,3 +805,28 @@ export const expenseMonthSchema = z.object({ month: monthSchema, open: z.boolean
 /** Puts a record that reached no wallet into one. */
 export const placeInWalletSchema = z.object({ type: z.enum(['advance', 'refund', 'cash-receipt', 'supplier-payment', 'expense', 'payment']), id: idSchema, accountId: idSchema });
 export type PlaceInWalletInput = z.infer<typeof placeInWalletSchema>;
+
+/* ---------- daily operations cutoff ---------- */
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Enter a time as HH:mm');
+const cutoffFields = {
+  enabled: z.boolean(),
+  cutoffTime: clockTime,
+  reopenTime: clockTime,
+  activeDays: z.array(z.number().int().min(0).max(6)).min(1, 'Choose at least one day').max(7).transform((d) => [...new Set(d)].sort((a, b) => a - b)),
+  lockScope: z.strictObject({ dispatch: z.boolean(), packing: z.boolean(), confirm: z.boolean() }).refine((s) => s.dispatch || s.packing || s.confirm, 'Choose at least one operation to lock'),
+  allowSuperAdminBypass: z.boolean(),
+};
+/** The whole `operations.cutoff` setting, as stored. */
+export const cutoffSettingsSchema = z
+  .strictObject({
+    ...cutoffFields,
+    override: z.strictObject({ date: dayText, mode: z.enum(CUTOFF_OVERRIDE_MODES), extendedCutoffTime: clockTime.optional(), reason: z.string(), updatedByName: z.string(), updatedAt: z.iso.datetime() }).nullable(),
+  })
+  .refine((s) => s.cutoffTime !== s.reopenTime, { path: ['reopenTime'], message: 'The reopen time must differ from the cutoff time' });
+/** What the settings form changes: any part of the schedule, never today's override. */
+export const cutoffUpdateSchema = z.strictObject(cutoffFields).partial();
+export type CutoffUpdateInput = z.infer<typeof cutoffUpdateSchema>;
+export const cutoffOverrideSchema = z
+  .strictObject({ mode: z.enum(CUTOFF_OVERRIDE_MODES), extendedCutoffTime: clockTime.optional(), reason: trimmed(300).min(1, 'Give a reason') })
+  .refine((o) => (o.mode === 'EXTENDED') === (o.extendedCutoffTime !== undefined), { path: ['extendedCutoffTime'], message: 'Give the new cutoff time for an extension, and only then' });
+export type CutoffOverrideInput = z.infer<typeof cutoffOverrideSchema>;

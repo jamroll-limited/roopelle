@@ -27,6 +27,4 @@ export function pickDiscount(rules: DiscountRule[], subtotalMinor: number): Disc
   return best ? { name: best.name, amountMinor: best.amountMinor } : null;
 }
 
-export async function activeDiscount(db: Tx, subtotalMinor: number): Promise<DiscountResult | null> {
-  return pickDiscount(await db.orderDiscount.findMany({ where: { isActive: true } }), subtotalMinor);
-}
+export const discountRules = (db: Tx) => db.orderDiscount.findMany({ where: { isActive: true } });

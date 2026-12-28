@@ -1,49 +1,129 @@
-/// One Supplier invoice entered on one page. Saved Purchases are never edited or deleted; a correction is an Adjustment or a Supplier return.
-/// Its lines create Batches through StockService. It adds `total` to what Roopelle owes the Supplier, except for the built-in "Opening stock" Supplier.
-model Purchase {
-  id          String   @id @default(cuid())
-  /// Human number, shown as PU-{number}.
-  number      Int      @unique @default(autoincrement())
-  supplierId  String
-  /// The Supplier's own invoice number.
-  invoiceNo   String?
-  /// The invoice date, a calendar date.
-  purchasedAt DateTime @db.Date
-  note        String?
-  /// Sum of the lines' quantity times unit cost.
-  total       Decimal  @db.Decimal(12, 2)
-  createdById String?
-  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+/// Where a Purchase stands. Stock, cost prices and the Supplier's balance change only on the step to APPROVED; the Opening stock Supplier's Purchases start there.
+enum PurchaseStatus {
+  /// The Supplier's invoice is entered; the goods are not here yet.
+  INVOICED
+  /// The goods (or the replacement for damaged ones) are here and wait for the quality check.
+  RECEIVED
+  /// At least one unit failed the check: the whole Purchase waits for the Supplier's replacement.
+  ON_HOLD
+  /// Every line passed the check; waits for approval.
+  QA_PASSED
+  /// In stock and owed to the Supplier. Final.
+  APPROVED
+  /// Taken back or called off before approval; never touched stock or money. Final.
+  CANCELLED
+}
 
-  supplier  Supplier          @relation(fields: [supplierId], references: [id], onDelete: Restrict)
-  createdBy User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  lines     PurchaseLine[]
-  payments  SupplierPayment[]
-  planLines PurchasePlanLine[]
-  issue     PurchaseIssue?
+enum PurchaseLineQaStatus {
+  PENDING
+  PASSED
+  DAMAGED
+}
+
+enum PurchaseActivityKind {
+  INVOICED
+  RECEIVED
+  /// The quality check found damaged units.
+  QA_FAILED
+  /// The Supplier replaced the damaged units.
+  REPLACED
+  QA_PASSED
+  APPROVED
+  CANCELLED
+}
+
+/// One Supplier invoice entered on one page, then received, checked and approved (`status`). What was invoiced is never edited or deleted; after approval a
+/// correction is an Adjustment or a Supplier return. Approval creates one Batch per line through StockService and adds `total` to what Roopelle owes the
+/// Supplier, except for the built-in "Opening stock" Supplier. Before it, a Purchase counts in no stock, ledger or report.
+model Purchase {
+  id             String         @id @default(cuid())
+  /// Human number, shown as PU-{number}.
+  number         Int            @unique @default(autoincrement())
+  supplierId     String
+  /// The Supplier's own invoice number.
+  invoiceNo      String?
+  /// The invoice date, a calendar date.
+  purchasedAt    DateTime       @db.Date
+  note           String?
+  /// Sum of the lines' quantity times unit cost.
+  total          Decimal        @db.Decimal(12, 2)
+  status         PurchaseStatus @default(INVOICED)
+  createdById    String?
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+  receivedAt     DateTime?      @db.Timestamptz(3)
+  receivedById   String?
+  /// The check every line passed.
+  qaVerifiedAt   DateTime?      @db.Timestamptz(3)
+  qaVerifiedById String?
+  /// The latest hold: which lines failed and why. Kept after the replacement arrives; `status` says whether it still holds.
+  holdReason     String?
+  heldAt         DateTime?      @db.Timestamptz(3)
+  heldById       String?
+  approvedAt     DateTime?      @db.Timestamptz(3)
+  approvedById   String?
+  cancelledAt    DateTime?      @db.Timestamptz(3)
+  cancelledById  String?
+  cancelReason   String?
+
+  supplier     Supplier           @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  createdBy    User?              @relation("PurchaseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  receivedBy   User?              @relation("PurchaseReceivedBy", fields: [receivedById], references: [id], onDelete: SetNull)
+  qaVerifiedBy User?              @relation("PurchaseQaVerifiedBy", fields: [qaVerifiedById], references: [id], onDelete: SetNull)
+  heldBy       User?              @relation("PurchaseHeldBy", fields: [heldById], references: [id], onDelete: SetNull)
+  approvedBy   User?              @relation("PurchaseApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  cancelledBy  User?              @relation("PurchaseCancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+  lines        PurchaseLine[]
+  payments     SupplierPayment[]
+  planLines    PurchasePlanLine[]
+  issue        PurchaseIssue?
+  activities   PurchaseActivity[]
 
   @@index([supplierId, purchasedAt])
   @@index([purchasedAt])
+  @@index([status, purchasedAt])
 }
 
 model PurchaseLine {
-  id         String    @id @default(cuid())
-  purchaseId String
-  variantId  String
-  quantity   Int
-  unitCost   Decimal   @db.Decimal(12, 2)
-  /// What the Batch is called; the Batch itself holds the code and expiry going forward.
-  batchCode  String
-  expiresAt  DateTime? @db.Date
-  /// The Batch this line created.
-  batchId    String    @unique
+  id              String               @id @default(cuid())
+  purchaseId      String
+  variantId       String
+  quantity        Int
+  unitCost        Decimal              @db.Decimal(12, 2)
+  /// What the Batch will be called; from approval on, the Batch itself holds the code and expiry.
+  batchCode       String
+  expiresAt       DateTime?            @db.Date
+  /// The Batch this line created; null until the Purchase is approved.
+  batchId         String?              @unique
+  /// The latest quality check of this line; earlier ones are in the Purchase's activity.
+  qaStatus        PurchaseLineQaStatus @default(PENDING)
+  damagedQuantity Int                  @default(0)
+  qaNote          String?
 
   purchase Purchase       @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
   variant  ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
-  batch    StockBatch     @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  batch    StockBatch?    @relation(fields: [batchId], references: [id], onDelete: Restrict)
 
   @@index([purchaseId])
   @@index([variantId])
+}
+
+/// One step of a Purchase, written in the same transaction as the step. Rows are only ever added.
+model PurchaseActivity {
+  id         String               @id @default(cuid())
+  /// Orders the timeline: two steps can share a timestamp.
+  seq        Int                  @unique @default(autoincrement())
+  purchaseId String
+  kind       PurchaseActivityKind
+  note       String?
+  /// What the step was about, such as the damaged lines or the replaced units.
+  meta       Json?
+  actorId    String?
+  createdAt  DateTime             @default(now()) @db.Timestamptz(3)
+
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  actor    User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([purchaseId, seq])
 }
 
 /// A shortage or price difference, not a stock or ledger entry. Even a partial Purchase closes the offer.
@@ -78,7 +158,7 @@ enum SupplierPaymentMethod {
   NAGAD
 }
 
-/// Money paid to a Supplier: a payment lowers the amount owed. Paid-now on a Purchase creates one linked to it (`purchaseId`);
+/// Money paid to a Supplier: a payment lowers the amount owed. paying while approving a Purchase creates one linked to it (`purchaseId`);
 /// standalone payments (ticket 22) have no Purchase. A wrong payment is never edited or deleted: reversing it adds a second row
 /// with a negative amount and `reversalOfId` set to the first, so both rows stay and a payment can be reversed once.
 model SupplierPayment {

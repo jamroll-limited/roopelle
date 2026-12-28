@@ -1,10 +1,11 @@
 import { HttpException, Inject, Injectable, Logger, NotFoundException, BadRequestException, type OnModuleInit } from '@nestjs/common';
-import { normalizeBdPhone, type OrderStatus } from '@roopelle/shared';
+import { normalizeBdPhone, type OrderStatus, type SessionUserDTO } from '@roopelle/shared';
 import { config } from '../../config.js';
 import { Prisma, type Consignment } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
 import { QueueService } from '../../infra/queue.service.js';
 import { RedisService } from '../../infra/redis.service.js';
+import { CutoffService } from '../cutoff/cutoff.service.js';
 import { resolvePartners } from '../delivery/partners.js';
 import { verifiedAdvances } from '../orders/advances.js';
 import { OrderSmsService } from '../orders/order-sms.service.js';
@@ -79,7 +80,7 @@ export class PathaoService implements OnModuleInit {
   private readonly log = new Logger('Pathao');
   constructor(
     private readonly db: PrismaService, private readonly orders: OrdersService, private readonly orderSms: OrderSmsService, private readonly payouts: PathaoPayoutService,
-    private readonly queue: QueueService, @Inject(PATHAO_ADAPTER) readonly adapter: PathaoAdapter, private readonly redis: RedisService,
+    private readonly queue: QueueService, @Inject(PATHAO_ADAPTER) readonly adapter: PathaoAdapter, private readonly redis: RedisService, private readonly cutoff: CutoffService,
   ) {}
 
   /**
@@ -176,17 +177,24 @@ export class PathaoService implements OnModuleInit {
   }
   private stuck(c: Pick<Consignment, 'state' | 'startedAt'>) { return c.state === 'STARTED' && Date.now() - c.startedAt.getTime() > STUCK_MS; }
 
-  /** Each order stands alone: one failing or refused never stops the rest. */
-  async bookMany(ids: string[], actorId: string): Promise<BookResult[]> {
+  /** Each order stands alone: one failing or refused never stops the rest. The daily cutoff is checked once, before the first: a run that started in time finishes. */
+  async bookMany(ids: string[], user: SessionUserDTO): Promise<BookResult[]> {
+    await this.cutoff.assertAllowed('dispatch', user);
     const results: BookResult[] = [];
     for (const id of [...new Set(ids)]) {
-      try { results.push(await this.book(id, actorId)); } catch (e) {
+      try { results.push(await this.bookOrder(id, user, { direct: false })); } catch (e) {
         // The booking may exist at Pathao and its Consignment stays STARTED: staff check the panel before booking again.
         this.log.error(`Booking ${id} stopped: ${(e as Error).message}`);
         results.push({ orderId: id, orderNumber: null, ok: false, reason: 'The booking stopped unexpectedly. Check the Pathao panel before booking this order again.' });
       }
     }
     return results;
+  }
+
+  /** One order straight from Order Detail. */
+  async bookDirect(orderId: string, user: SessionUserDTO): Promise<BookResult> {
+    await this.cutoff.assertAllowed('dispatch', user, { type: 'Order', id: orderId });
+    return this.bookOrder(orderId, user, { direct: true });
   }
 
   /** Lightweight readiness check for Order Detail: whether Pathao is in test mode or missing credentials. */
@@ -198,15 +206,8 @@ export class PathaoService implements OnModuleInit {
    * Books one order with Pathao and hands it over. From the Pathao queue (`direct: false`), only Packed orders whose station uses Pathao are accepted.
    * From Order Detail (`direct: true`), any Confirmed or Packed order with a shipping address can be sent directly (packing Confirmed orders first).
    */
-  book(orderId: string, actorId: string): Promise<BookResult> {
-    return this.bookOrder(orderId, actorId, { direct: false });
-  }
-
-  bookDirect(orderId: string, actorId: string): Promise<BookResult> {
-    return this.bookOrder(orderId, actorId, { direct: true });
-  }
-
-  private async bookOrder(orderId: string, actorId: string, { direct }: { direct: boolean }): Promise<BookResult> {
+  private async bookOrder(orderId: string, user: SessionUserDTO, { direct }: { direct: boolean }): Promise<BookResult> {
+    const actorId = user.id;
     let o = await this.db.order.findUnique({ where: { id: orderId }, include: { ...orderInclude, handoverItems: { where: { open: true }, take: 1, select: { id: true } } } });
     const refuse = (reason: string): BookResult => ({ orderId, orderNumber: o ? orderNumber(o.number) : null, ok: false, reason });
     if (!o) return refuse('Order not found');
@@ -240,8 +241,9 @@ export class PathaoService implements OnModuleInit {
 
     if (direct && o.status === 'CONFIRMED') {
       try {
-        await this.orders.transition(orderId, 'PACKED', actorId, 'Packed for Pathao booking', false);
+        await this.orders.transition(orderId, 'PACKED', actorId, 'Packed for Pathao booking', false, user);
       } catch (e) {
+        if (e instanceof HttpException && e.getStatus() === 423) throw e;
         return refuse(e instanceof HttpException ? e.message : 'Could not pack this order before booking with Pathao');
       }
       o = await this.db.order.findUniqueOrThrow({ where: { id: orderId }, include: { ...orderInclude, handoverItems: { where: { open: true }, take: 1, select: { id: true } } } });

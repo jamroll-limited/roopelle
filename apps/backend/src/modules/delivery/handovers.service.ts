@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { fromMinor, toMinor, type HandoverCreateInput, type HandoverDTO, type HandoverItemDTO, type HandoverRowDTO, type HandoverScanDTO, type PartnerKind } from '@roopelle/shared';
+import { fromMinor, toMinor, type HandoverCreateInput, type HandoverDTO, type HandoverItemDTO, type HandoverRowDTO, type HandoverScanDTO, type PartnerKind, type SessionUserDTO } from '@roopelle/shared';
 import { AuditService } from '../../common/audit.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
 import { verifiedAdvances } from '../orders/advances.js';
+import { CutoffService } from '../cutoff/cutoff.service.js';
 import { OrderSmsService } from '../orders/order-sms.service.js';
 import { OrdersService, orderNumber } from '../orders/orders.service.js';
 import { cashToCollect } from '../orders/packing.service.js';
@@ -45,11 +46,12 @@ const full = (h: Row): HandoverDTO => ({ ...row(h), items: h.items.map(item) });
  * Store scans Packed parcels into a Handover for one in-house Delivery man; he accepts it (or flags parcels he did not receive) and the
  * accepted orders become Handed over. The database allows an order in one open parcel row only (HandoverItem_one_open), and every write
  * to an open Handover first takes a share lock on it so a scan can never land after the Handover was accepted or cancelled.
+ * The daily cutoff locks opening, scanning and accepting; taking a parcel back or cancelling a Handover only undoes, so it stays possible.
  */
 @Injectable()
 export class HandoversService {
   private readonly log = new Logger('Handovers');
-  constructor(private readonly db: PrismaService, private readonly orders: OrdersService, private readonly orderSms: OrderSmsService, private readonly audit: AuditService) {}
+  constructor(private readonly db: PrismaService, private readonly orders: OrdersService, private readonly orderSms: OrderSmsService, private readonly audit: AuditService, private readonly cutoff: CutoffService) {}
 
   /** Active in-house Delivery men Store can open a Handover for. */
   partners() {
@@ -72,7 +74,9 @@ export class HandoversService {
     return full(h);
   }
 
-  async create(b: HandoverCreateInput, actorId: string, ip?: string) {
+  async create(b: HandoverCreateInput, user: SessionUserDTO, ip?: string) {
+    const actorId = user.id;
+    await this.cutoff.assertAllowed('dispatch', user, undefined, ip);
     const partner = await this.db.deliveryPartner.findFirst({ where: { id: b.partnerId, kind: 'IN_HOUSE', ...assignablePartner }, select: { id: true } });
     if (!partner) throw new BadRequestException('Choose an active in-house Delivery man');
     const h = await this.db.handover.create({ data: { partnerId: partner.id, deliveryDate: new Date(`${b.deliveryDate}T00:00:00.000Z`), createdById: actorId }, include });
@@ -88,7 +92,9 @@ export class HandoversService {
   }
 
   /** `code` is what the label barcode carries: the invoice number. Every refusal is a 400 with the reason and adds nothing. A parcel for another Delivery man's Police station is still added, with a `warning`. */
-  async scan(id: string, scanned: string, actorId: string, ip?: string): Promise<HandoverScanDTO> {
+  async scan(id: string, scanned: string, user: SessionUserDTO, ip?: string): Promise<HandoverScanDTO> {
+    const actorId = user.id;
+    await this.cutoff.assertAllowed('dispatch', user, { type: 'Handover', id }, ip);
     const code = scanned.replace(/^#?INV-\d{4}-0*(?=\d)/i, ''); // staff may type the number as the invoice prints it
     let warning: HandoverScanDTO['warning'];
     try {
@@ -150,10 +156,12 @@ export class HandoversService {
    * order stopped being Packed meanwhile (for example Cancelled) is set aside the same way as a flagged one. The Customer SMS goes
    * out after the commit, once per moved order: only the request that wins the OPEN to ACCEPTED change gets that far.
    */
-  async accept(userId: string, id: string, flagged: { orderId: string; reason?: string }[], ip?: string) {
+  async accept(user: SessionUserDTO, id: string, flagged: { orderId: string; reason?: string }[], ip?: string) {
+    const userId = user.id;
     const p = await this.ownPartner(userId);
     const own = p && (await this.db.handover.findFirst({ where: { id, partnerId: p.id }, select: { id: true } }));
     if (!p || !own) throw new NotFoundException('Handover not found');
+    await this.cutoff.assertAllowed('dispatch', user, { type: 'Handover', id }, ip);
     const flags = new Map(flagged.map((f) => [f.orderId, f.reason]));
     const moved: string[] = [];
     await this.db.$transaction(async (tx) => {

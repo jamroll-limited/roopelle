@@ -11,7 +11,7 @@ import { api, RequestError } from '@/lib/client';
 import { Field, Form } from './form';
 import { RichText } from './rich-text';
 import { useAdmin } from './shell';
-import { A, Badge, date, day, dhakaIso, Filters, Head, label, localDate, Pager, State, Table, unsaved, useData, useListState } from './ui';
+import { A, Badge, date, day, dhakaIso, Filters, Head, label, localDate, Pager, State, Table, useData, useListState, useUnsaved } from './ui';
 
 interface Inv { quantity: number; trackInventory: boolean; allowBackorder: boolean; lowStockThreshold: number | null }
 interface Variant { id: string; sku: string | null; barcode: string | null; name: string | null; regularPrice: string; salePrice: string | null; saleStartsAt: string | null; saleEndsAt: string | null; costPrice: string | null; mrp: string | null; weightGrams: number | null; imageId: string | null; isActive: boolean; inventory: Inv | null; attributes: { attribute: { slug: string }; value: { slug: string } }[] }
@@ -51,11 +51,7 @@ function Editor({ p, cats, brands, attrs, reload }: { p: Product | null; cats: C
   const urls = useRef<string[]>([]); const mounted = useRef(true); const created = useRef(''); const wrap = (file: File) => { const url = URL.createObjectURL(file); urls.current.push(url); return { file, url }; };
   const [queued, setQueued] = useState<{ file: File; url: string; variant?: string }[]>([]); const [picking, setPicking] = useState<string | null>(null); const status = useRef('ACTIVE');
   useEffect(() => { if (p && unsent.has(p.id)) { setQueued(unsent.get(p.id)!.map(wrap)); unsent.delete(p.id); setDirty(true); } const u = urls.current; mounted.current = true; return () => { mounted.current = false; setTimeout(() => { if (!mounted.current) u.forEach((x) => URL.revokeObjectURL(x)); }, 1000); }; }, [p?.id]); // eslint-disable-line
-  // Links inside the admin do not reload the page, so the browser's own warning never appears for them.
-  useEffect(() => { if (!dirty) return; const h = (e: MouseEvent) => { const a = (e.target as HTMLElement).closest?.('a[href]') as HTMLAnchorElement | null; if (!a || a.target === '_blank' || a.getAttribute('href')!.startsWith('#') || e.metaKey || e.ctrlKey || e.shiftKey || a.origin !== location.origin) return; if (!unsaved.ask()) { e.preventDefault(); e.stopPropagation(); } }; document.addEventListener('click', h, true); return () => document.removeEventListener('click', h, true); }, [dirty]);
-  // Browser Back, where the browser lets a page ask.
-  useEffect(() => { unsaved.on = dirty; if (!dirty) return; const nav = (window as { navigation?: EventTarget }).navigation; const h = (e: Event) => { const n = e as Event & { navigationType: string; destination: { sameDocument: boolean } }; if (n.navigationType === 'traverse' && n.cancelable && n.destination.sameDocument && !unsaved.ask()) e.preventDefault(); }; nav?.addEventListener('navigate', h); return () => { unsaved.on = false; nav?.removeEventListener('navigate', h); }; }, [dirty]);
-  useEffect(() => { if (!dirty) return; const h = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener('beforeunload', h); return () => window.removeEventListener('beforeunload', h); }, [dirty]);
+  useUnsaved(dirty);
   const patch = (key: string, d: Partial<Draft>) => { setDirty(true); setVs((x) => x.map((v) => (v.key === key ? { ...v, ...d } : v))); };
   const num = (s: string) => (s === '' ? null : Number(s)); const iso = (s: string) => (s ? dhakaIso(s) : null);
   const save = async (v: Record<string, string>) => {

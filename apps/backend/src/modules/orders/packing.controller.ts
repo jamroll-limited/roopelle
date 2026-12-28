@@ -20,7 +20,7 @@ export class PackingController {
 
   /** Each order stands alone: Confirmed becomes Packed, Packed is logged as reprinted, anything else is refused with its reason. */
   @RequirePermission(P.PACK_MANAGE) @HttpCode(200) @Post('orders/print') async print(@ZBody(printSchema) b: z.infer<typeof printSchema>, @Req() req: AppRequest) {
-    const results = await this.packing.print(b.ids, req.user!.id);
+    const results = await this.packing.print(b.ids, req.user!);
     await this.audit.log(req.user!.id, 'order.print', 'Order', null, undefined, { packed: results.filter((r) => r.ok && r.action === 'packed').length, reprinted: results.filter((r) => r.ok && r.action === 'reprinted').length, refused: results.filter((r) => !r.ok).length }, req.ip);
     return { results };
   }

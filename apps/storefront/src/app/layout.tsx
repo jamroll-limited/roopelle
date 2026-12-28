@@ -21,7 +21,8 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const [categories, s] = await Promise.all([getCategories(), getSettings()]);
   const name = String(s['store.name'] ?? 'Roopelle');
   return (
-    <html lang="en" className={`${urbanist.variable} ${belleza.variable} ${heading.variable}`}><body className="pb-14 md:pb-0">
+    // data-scroll-behavior: links on a page scroll smoothly, but a new page opens at its top at once.
+    <html lang="en" data-scroll-behavior="smooth" className={`${urbanist.variable} ${belleza.variable} ${heading.variable}`}><body className="pb-14 md:pb-0">
       <StoreProvider><Header categories={categories} announcement={String(s['store.announcement'] ?? '')} name={name} /><main id="main" tabIndex={-1} className="outline-none">{children}</main><Footer settings={s} /><BackToTop /><BannerPopup /></StoreProvider>
       <script type="application/ld+json" dangerouslySetInnerHTML={jsonLd({ '@context': 'https://schema.org', '@type': 'Organization', name, url: SITE })} />
     </body></html>

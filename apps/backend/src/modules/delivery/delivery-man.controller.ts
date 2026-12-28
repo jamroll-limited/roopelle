@@ -38,7 +38,7 @@ export class DeliveryManController {
   @RequirePermission(P.HANDOVER_ACCEPT) @Get('me/handovers/:id') myHandover(@Param('id') id: string, @Req() req: AppRequest) { return this.handovers.getOwn(req.user!.id, id); }
   /** He accepts everything except the parcels listed as not received; another Delivery man's Handover is a 404. */
   @RequirePermission(P.HANDOVER_ACCEPT) @HttpCode(200) @Post('me/handovers/:id/accept')
-  accept(@Param('id') id: string, @ZBody(handoverAcceptSchema) b: z.infer<typeof handoverAcceptSchema>, @Req() req: AppRequest) { return this.handovers.accept(req.user!.id, id, b.flagged, req.ip); }
+  accept(@Param('id') id: string, @ZBody(handoverAcceptSchema) b: z.infer<typeof handoverAcceptSchema>, @Req() req: AppRequest) { return this.handovers.accept(req.user!, id, b.flagged, req.ip); }
   /** His Handed-over orders still to report (`?status=all` adds the finished ones), each with its lines so the phone can report from the list. */
   @RequirePermission(P.DELIVERY_OWN) @Get('me/orders') async myOrders(@ZQuery(pageQuery) q: PageQuery, @Req() req: AppRequest) {
     const partner = await this.own(req);

@@ -5,6 +5,7 @@ import { RefreshCw, Send } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
+import { CutoffBanner, useCutoffLock } from './cutoff';
 import { Form, Field } from './form';
 import { useAdmin } from './shell';
 import { A, Act, Badge, Dialog, Head, State, Table, TONE, date, label, useData } from './ui';
@@ -29,7 +30,7 @@ function Track({ c }: { c: View }) {
 }
 
 export function PathaoQueue() {
-  const r = useData<Queue>('/admin/pathao'); const d = r.data; const { can, notify, reloadOverview } = useAdmin(); const { reload } = r;
+  const r = useData<Queue>('/admin/pathao'); const d = r.data; const { can, notify, reloadOverview } = useAdmin(); const { reload } = r; const locked = useCutoffLock().locked('dispatch');
   const [sel, setSel] = useState<string[]>([]); const [busy, setBusy] = useState<'book' | 'resync' | null>(null);
   const [booked, setBooked] = useState<Booked[]>([]); const [synced, setSynced] = useState<Synced | null>(null); const [clear, setClear] = useState<Open | null>(null);
   useEffect(() => { if (d) setSel((x) => x.filter((id) => d.ready.some((o) => o.id === id && bookable(o)))); }, [d]); // never act on rows that are no longer listed
@@ -52,8 +53,9 @@ export function PathaoQueue() {
     <Head title="Pathao">
       {can(P.SETTINGS_EDIT) && <Link href="/settings#pathao" className="btn btn-outline btn-sm">Pathao setup</Link>}
       <button type="button" className="btn btn-outline btn-sm" disabled={unavailable || busy !== null} onClick={resync}><RefreshCw size={16} aria-hidden />{busy === 'resync' ? 'Checking Pathao…' : 'Resync with Pathao'}</button>
-      <button type="button" className="btn btn-sm" disabled={unavailable || !sel.length || sel.length > MAX || busy !== null} onClick={send}><Send size={16} aria-hidden />{busy === 'book' ? 'Sending…' : `Send ${sel.length} to Pathao`}</button>
+      <button type="button" className="btn btn-sm" disabled={unavailable || !sel.length || sel.length > MAX || busy !== null || locked} title={locked ? 'Dispatch is locked by the daily cutoff' : undefined} onClick={send}><Send size={16} aria-hidden />{busy === 'book' ? 'Sending…' : `Send ${sel.length} to Pathao`}</button>
     </Head>
+    <CutoffBanner scope="dispatch" />
     <State {...r}>{d && <>
       {d.driver === 'fake' && <Notice tone="warn"><b>Test mode.</b> Pathao is not connected: bookings are made on a built-in fake courier and nothing reaches Pathao.</Notice>}
       {d.missingConfig.length > 0 && <Notice tone="warn"><b>Pathao is not set up.</b> Sending and resync are off until the server has: <span className="[overflow-wrap:anywhere]">{d.missingConfig.join(', ')}.</span></Notice>}
