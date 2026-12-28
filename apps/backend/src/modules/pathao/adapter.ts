@@ -114,7 +114,7 @@ export class HttpPathaoAdapter implements PathaoAdapter {
   }
 
   private async grant(body: Record<string, string>) {
-    const r = await this.send('POST', '/issue-token', { body, timeoutMs: 15_000 });
+    const r = await this.send('POST', '/issue-token', { body, timeoutMs: 45_000 });
     const j = obj(r.json);
     if (r.status !== 200 || !text(j.access_token)) throw new PathaoError(`Pathao refused the login: ${failure(r.status, r.json)}`);
     const seconds = Number(j.expires_in);
@@ -146,7 +146,7 @@ export class HttpPathaoAdapter implements PathaoAdapter {
   async configuredStore() {
     const { storeId } = this.need();
     for (let page = 1; ; page++) {
-      const r = await this.call('GET', `/stores?per_page=1000&page=${page}`, { timeoutMs: 20_000 });
+      const r = await this.call('GET', `/stores?per_page=1000&page=${page}`, { timeoutMs: 45_000 });
       const data = obj(obj(r.json).data);
       if (r.status !== 200 || !Array.isArray(data.data)) throw new PathaoError('Could not read Pathao stores');
       for (const item of data.data) {
@@ -180,7 +180,7 @@ export class HttpPathaoAdapter implements PathaoAdapter {
   async createOrder(i: PathaoOrderInput): Promise<PathaoOrderResult> {
     const c = this.need();
     const r = await this.call('POST', '/orders', {
-      timeoutMs: 25_000,
+      timeoutMs: 45_000,
       body: {
         store_id: c.storeId, merchant_order_id: i.merchantOrderId, recipient_name: i.recipientName, recipient_phone: i.recipientPhone, recipient_address: i.recipientAddress,
         ...(i.recipientCity && i.recipientZone ? { recipient_city: i.recipientCity, recipient_zone: i.recipientZone, ...(i.recipientArea ? { recipient_area: i.recipientArea } : {}) } : {}),
@@ -198,7 +198,7 @@ export class HttpPathaoAdapter implements PathaoAdapter {
   }
 
   async orderInfo(consignmentId: string): Promise<PathaoOrderInfo> {
-    const r = await this.call('GET', `/orders/${encodeURIComponent(consignmentId)}/info`, { timeoutMs: 20_000 });
+    const r = await this.call('GET', `/orders/${encodeURIComponent(consignmentId)}/info`, { timeoutMs: 45_000 });
     const d = obj(obj(r.json).data);
     if (r.status !== 200 || !text(d.consignment_id)) throw new PathaoError(r.status === 404 ? 'Pathao does not know this consignment' : failure(r.status, r.json));
     return { consignmentId: text(d.consignment_id), status: text(d.order_status), statusSlug: text(d.order_status_slug), updatedAt: text(d.updated_at), invoiceId: text(d.invoice_id) || null };

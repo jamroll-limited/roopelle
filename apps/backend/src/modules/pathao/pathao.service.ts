@@ -125,8 +125,9 @@ export class PathaoService implements OnModuleInit {
     if (config.PATHAO_DRIVER === 'fake') throw new BadRequestException('Set PATHAO_DRIVER to http to check the merchant account.');
     const missing = missingPathaoConfig(pathaoCredentials());
     if (missing.length) throw new BadRequestException(`Pathao is not configured: set ${missing.join(', ')}`);
-    const store = await this.adapter.configuredStore().catch(() => {
-      throw new BadRequestException('Could not read Pathao stores. Check the API URL and merchant credentials, then try again.');
+    const store = await this.adapter.configuredStore().catch((e: unknown) => {
+      const detail = e instanceof Error && /did not answer|Could not reach/i.test(e.message) ? ` (${e.message})` : '';
+      throw new BadRequestException(`Could not read Pathao stores${detail}. Check the API URL and merchant credentials, then try again.`);
     });
     if (!store) throw new BadRequestException('PATHAO_STORE_ID does not match a store in this merchant account. Check the ID in the Pathao panel.');
     if (!store.active) throw new BadRequestException('The configured store is inactive. Activate it in Pathao or set PATHAO_STORE_ID to an active store.');
