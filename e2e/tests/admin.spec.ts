@@ -44,12 +44,12 @@ test('order: list, search, transition, tracking, note', async ({ page, request }
   const o = await (await request.post('http://localhost:4100/api/v1/checkout', { headers: O, data: { email: 'adm@test.local', phone: '01712345678', shippingAddress: { fullName: 'Ad Min', phone: '01712345678', line1: 'Road 1', area: 'Mirpur', district: 'Dhaka', policeStationId: await dhakaStation(request) }, paymentMethod: 'cod', acceptTerms: true } })).json();
   await login(page); await page.goto('/orders'); await page.getByLabel('Search', { exact: true }).fill(o.orderNumber); await page.getByRole('button', { name: 'Search', exact: true }).click(); await page.getByRole('link', { name: o.orderNumber, exact: true }).click();
   const dl = page.getByRole('dialog'); await page.getByRole('button', { name: 'Confirm order', exact: true }).click(); await dl.getByRole('button', { name: 'Confirm order', exact: true }).click(); await expect(dl).toBeHidden(); await expect(page.getByText('Invoice no.')).toBeVisible();
-  const change = page.getByRole('button', { name: 'Change status', exact: true });
+  const change = page.getByRole('button', { name: 'Mark as packed', exact: true }); await expect(page.getByRole('heading', { name: 'Delivery & dispatch' })).toHaveCount(0);
   await change.click(); await expect(dl.getByRole('option', { name: 'Delivered' })).toHaveCount(0);
   await dl.getByLabel('New status').selectOption('PACKED'); await dl.getByRole('button', { name: 'Mark packed' }).click();
   await expect(dl).toBeHidden(); await expect(page.getByText('Packed', { exact: true }).first()).toBeVisible();
-  await change.click(); await expect(dl.getByLabel('New status').locator('option')).toHaveText(['Cancelled (needs a reason)']); await page.keyboard.press('Escape');
-  await page.getByLabel(/Assign courier/).fill('Pathao'); await page.getByLabel(/Tracking code/).fill('TRK1'); await page.getByRole('button', { name: 'Save courier' }).click(); await expect(page.getByText('Courier saved')).toBeVisible(); await expect(page.locator('dl').getByText('TRK1')).toBeVisible(); await expect(page.getByRole('img', { name: `QR code of order ${o.orderNumber}` })).toBeVisible();
+  await expect(change).toHaveCount(0); await expect(page.getByRole('heading', { name: 'Delivery & dispatch' })).toBeVisible(); await expect(page.getByRole('button', { name: 'Cancel order', exact: true })).toBeVisible();
+  await expect(page.getByRole('img', { name: `QR code of order ${o.orderNumber}` })).toBeVisible();
   await page.getByLabel('Note', { exact: true }).fill('Call first'); await page.getByRole('button', { name: 'Add note' }).click(); await expect(page.getByText('Call first')).toBeVisible();
 });
 test('coupon created in admin works in the store', async ({ page, request }) => {

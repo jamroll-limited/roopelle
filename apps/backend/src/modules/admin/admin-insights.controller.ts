@@ -3,7 +3,7 @@ import { courierInputSchema, dayText as day, fromMinor, toMinor, needsConfirmPer
 import type { Response } from 'express';
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
-import { RequirePermission, type AppRequest } from '../../common/auth.js';
+import { RequireAnyPermission, RequirePermission, type AppRequest } from '../../common/auth.js';
 import { csv } from '../../common/csv.js';
 import { ZBody, ZQuery } from '../../common/zod.js';
 import { config } from '../../config.js';
@@ -14,6 +14,7 @@ import { rates } from '../customers/customers.controller.js';
 import { pageQuery } from './admin-catalog.controller.js';
 import { enteredWhere, UNPAID_ONLINE } from '../dashboard/order-filters.js';
 import { CutoffService } from '../cutoff/cutoff.service.js';
+import { PathaoService } from '../pathao/pathao.service.js';
 import { StockService } from '../stock/stock.service.js';
 
 const COUNTED = Prisma.sql`o.status NOT IN ('CANCELLED','REJECTED')`;
@@ -41,7 +42,7 @@ function outcome(o: Prisma.OrderGetPayload<{ select: typeof outcomeSelect }>) {
 
 @Controller('admin')
 export class AdminInsightsController {
-  constructor(private readonly db: PrismaService, private readonly orders: OrdersService, private readonly audit: AuditService, private readonly stock: StockService, private readonly cutoff: CutoffService) {}
+  constructor(private readonly db: PrismaService, private readonly orders: OrdersService, private readonly audit: AuditService, private readonly stock: StockService, private readonly cutoff: CutoffService, private readonly pathao: PathaoService) {}
 
   /** Start of a period in Bangladesh time. */
   private since(range: 'all' | 'today' | 'week' | 'month') {
@@ -125,7 +126,7 @@ export class AdminInsightsController {
     const cycleAt = await this.cycleAt(q); const where = this.where(q, cycleAt); const base = this.where({ ...q, status: undefined, awaiting: undefined }, cycleAt);
     const [total, items, by, awaiting] = await Promise.all([
       this.db.order.count({ where }),
-      this.db.order.findMany({ where, orderBy: [{ placedAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * q.perPage, take: q.perPage, omit: { accessTokenHash: true, ip: true, userAgent: true }, include: { _count: { select: { items: true } }, addresses: { where: { type: 'SHIPPING' }, select: { fullName: true } }, shipments: { orderBy: { createdAt: 'desc' }, take: 1, select: { carrier: true, trackingNumber: true } } } }),
+      this.db.order.findMany({ where, orderBy: [{ placedAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * q.perPage, take: q.perPage, omit: { accessTokenHash: true, ip: true, userAgent: true }, include: { _count: { select: { items: true } }, addresses: { where: { type: 'SHIPPING' }, select: { fullName: true } }, shipments: { orderBy: { createdAt: 'desc' }, take: 1, select: { carrier: true, trackingNumber: true } }, consignment: { select: { state: true, pathaoStatus: true, trackingUrl: true } } } }),
       this.db.order.groupBy({ by: ['status'], where: { AND: [base, { NOT: UNPAID_ONLINE }] }, _count: true }),
       this.db.order.count({ where: { AND: [base, UNPAID_ONLINE] } }),
     ]);
@@ -136,6 +137,17 @@ export class AdminInsightsController {
     };
     const counts = { all: by.reduce((x, b) => x + b._count, 0) + awaiting, awaiting, ...Object.fromEntries(ORDER_STATUSES.map((s) => [s, by.find((b) => b.status === s)?._count ?? 0])) };
     return { items: items.map(({ addresses, shipments, ...o }) => ({ ...o, orderNumber: orderNumber(o.number), customerName: addresses[0]?.fullName ?? '', courier: shipments[0]?.carrier ?? null, trackingNumber: shipments[0]?.trackingNumber ?? null, success: o.userId ? success.get(o.userId) ?? null : null })), total, page: q.page, perPage: q.perPage, totalPages: Math.ceil(total / q.perPage), counts, pageTotals };
+  }
+  /** Work waiting at each stage, for the menu: orders to confirm, to pack, Handovers not accepted yet, and Pathao. Null for a page the Employee cannot open. */
+  @RequireAnyPermission(P.ORDER_VIEW, P.PACK_MANAGE, P.HANDOVER_MANAGE) @Get('orders/menu-counts') async menuCounts(@Req() req: AppRequest) {
+    const may = (p: (typeof P)[keyof typeof P]) => req.user!.permissions.includes(p);
+    const [orders, packing, handovers, pathao] = await Promise.all([
+      may(P.ORDER_VIEW) ? this.db.order.count({ where: { status: 'PENDING', NOT: UNPAID_ONLINE } }) : null,
+      may(P.PACK_MANAGE) ? this.db.order.count({ where: { status: 'CONFIRMED' } }) : null,
+      may(P.HANDOVER_MANAGE) ? this.db.handover.count({ where: { status: 'OPEN' } }) : null,
+      may(P.HANDOVER_MANAGE) ? this.pathao.waitingCount() : null,
+    ]);
+    return { orders, packing, handovers, pathao };
   }
   @RequirePermission(P.ORDER_VIEW) @Get('orders/couriers') async couriers() {
     const used = await this.db.shipment.findMany({ distinct: ['carrier'], select: { carrier: true }, take: 50 }); const known = ['Pathao', 'Steadfast', 'RedX', 'Paperfly', 'Sundarban'];

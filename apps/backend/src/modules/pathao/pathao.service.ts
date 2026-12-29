@@ -168,6 +168,14 @@ export class PathaoService implements OnModuleInit {
     };
   }
 
+  /** For the menu: Packed orders waiting to be sent to Pathao, and Consignments staff must check. */
+  async waitingCount() {
+    const packed = await this.db.order.findMany({ where: { status: 'PACKED' }, select: { id: true, addresses: { where: { type: 'SHIPPING' }, take: 1, select: { policeStation: { select: { id: true, zoneId: true, deliveryPartnerId: true } } } } } });
+    const stations = [...new Map(packed.flatMap((o) => o.addresses[0]?.policeStation ?? []).map((s) => [s.id, s])).values()];
+    const pathao = await this.pathaoStations(stations); const ready = packed.filter((o) => pathao.has(o.addresses[0]?.policeStation?.id ?? '')).map((o) => o.id);
+    return ready.length + (await this.db.consignment.count({ where: { needsStaffCheck: true, orderId: { notIn: ready } } }));
+  }
+
   private consignmentView(c: Consignment) {
     return {
       state: c.state, consignmentId: c.consignmentId, trackingUrl: c.trackingUrl, pathaoStatus: c.pathaoStatus, failureReason: c.failureReason,
@@ -381,6 +389,12 @@ export class PathaoService implements OnModuleInit {
     } else if (rule.to) note = `Order stays ${order.status} (Pathao says ${label})${detail ? `; ${detail}` : ''}`;
     await this.db.orderLog.create({ data: { orderId: c.orderId, actorId: null, field: 'pathao', fromValue: c.pathaoStatus, toValue: label, note } });
     return { from: order.status, to: moved ? rule.to! : order.status, changed: true };
+  }
+
+  /** The order page's own refresh while it is open. However many people have the order open, Pathao is asked at most once a minute. */
+  async autoResyncOrder(orderId: string) {
+    if ((await this.redis.client.set(`pathao:auto:${orderId}`, '1', 'EX', 60, 'NX').catch(() => null)) !== 'OK') return { changed: false };
+    return this.resyncOrder(orderId);
   }
 
   /** Refreshes one order's booked Pathao Consignment directly from Order Detail. */

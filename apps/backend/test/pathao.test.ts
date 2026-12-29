@@ -6,6 +6,7 @@ import type { MemorySmsDriver } from '../src/infra/sms.service.js';
 import { HttpPathaoAdapter, missingPathaoConfig, PathaoError, PathaoTimeoutError, trackingUrl } from '../src/modules/pathao/adapter.js';
 import type { FakePathaoAdapter } from '../src/modules/pathao/fake-adapter.js';
 import { pathaoAdapterProvider } from '../src/modules/pathao/pathao.providers.js';
+import { RedisService } from '../src/infra/redis.service.js';
 import { PathaoService } from '../src/modules/pathao/pathao.service.js';
 import { address, boot, productBody, uniq } from './helpers.js';
 import type { TestClient } from './helpers.js';
@@ -491,6 +492,32 @@ describe('Resync', () => {
     const res = await pathao.resync();
     expect(res.changed.filter((c) => c.consignmentId === cid)).toEqual([]);
     expect(await statusOf(id)).toBe('HANDED_OVER');
+  });
+
+  it('refreshes an open order page at most once a minute, and audits only a change', async () => {
+    const { id, cid } = await booked(); const audits = () => t.db.auditLog.count({ where: { action: 'pathao.resync', entityId: id } });
+    fake.setStatus(cid, 'In Transit', 'In_Transit');
+    expect((await admin.post(`/admin/pathao/orders/${id}/auto-resync`).expect(200)).body).toEqual({ changed: true });
+    expect((await admin.get(`/admin/orders/${id}`).expect(200)).body.consignment).toMatchObject({ pathaoStatus: 'In_Transit', trackingUrl: expect.stringContaining(cid) });
+    const row = (await admin.get(`/admin/orders?perPage=100&status=HANDED_OVER`).expect(200)).body.items.find((o: { id: string }) => o.id === id);
+    expect(row.consignment).toMatchObject({ state: 'BOOKED', pathaoStatus: 'In_Transit', trackingUrl: expect.any(String) });
+    fake.setStatus(cid, 'Delivered', 'Delivered', '2026-12-15 12:00:00');
+    expect((await admin.post(`/admin/pathao/orders/${id}/auto-resync`).expect(200)).body).toEqual({ changed: false });
+    expect(await statusOf(id)).toBe('HANDED_OVER'); expect(await audits()).toBe(1);
+    await t.app.get(RedisService).client.del(`pathao:auto:${id}`);
+    expect((await admin.post(`/admin/pathao/orders/${id}/auto-resync`).expect(200)).body).toEqual({ changed: true });
+    expect(await statusOf(id)).toBe('DELIVERED');
+  });
+
+  it('counts the work waiting for the menu, and only for pages the Employee may open', async () => {
+    const counts = async () => (await admin.get('/admin/orders/menu-counts').expect(200)).body as Record<'orders' | 'packing' | 'handovers' | 'pathao', number>;
+    const before = await counts();
+    expect(before).toEqual({ orders: expect.any(Number), packing: await t.db.order.count({ where: { status: 'CONFIRMED' } }), handovers: await t.db.handover.count({ where: { status: 'OPEN' } }), pathao: expect.any(Number) });
+    const q = await queue(); const ready = q.ready.map((o) => o.id);
+    expect(before.pathao).toBe(ready.length + (await t.db.consignment.count({ where: { needsStaffCheck: true, orderId: { notIn: ready } } })));
+    const { cid } = await booked(); expect((await counts()).pathao).toBe(before.pathao);
+    await hook(evt(cid, 'order.on-hold', '2026-12-15 15:00:00', { reason: 'Hold' })).expect(202);
+    expect((await counts()).pathao).toBe(before.pathao + 1);
   });
 
   it('a flagged Consignment stays on the queue until staff clear it', async () => {

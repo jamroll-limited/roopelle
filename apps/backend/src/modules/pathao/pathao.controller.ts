@@ -41,6 +41,13 @@ export class PathaoController {
     return res;
   }
 
+  /** The same refresh, made by the open order page itself, so only a change is audited. */
+  @RequirePermission(P.HANDOVER_MANAGE) @HttpCode(200) @Post('orders/:orderId/auto-resync') async autoResync(@Param('orderId') orderId: string, @Req() req: AppRequest) {
+    const res = await this.pathao.autoResyncOrder(orderId);
+    if (res.changed) await this.audit.log(req.user!.id, 'pathao.resync', 'Order', orderId, undefined, { auto: true, ...('from' in res && { from: res.from, to: res.to }) }, req.ip);
+    return { changed: res.changed };
+  }
+
   /** Each order stands alone: a refusal or failure of one never stops the others. */
   @RequirePermission(P.HANDOVER_MANAGE) @HttpCode(200) @Post('book') async book(@ZBody(bookSchema) b: z.infer<typeof bookSchema>, @Req() req: AppRequest) {
     const results = await this.pathao.bookMany(b.orderIds, req.user!);

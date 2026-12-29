@@ -30,7 +30,7 @@ function Track({ c }: { c: View }) {
 }
 
 export function PathaoQueue() {
-  const r = useData<Queue>('/admin/pathao'); const d = r.data; const { can, notify, reloadOverview } = useAdmin(); const { reload } = r; const locked = useCutoffLock().locked('dispatch');
+  const r = useData<Queue>('/admin/pathao'); const d = r.data; const { can, notify, reloadOverview, reloadStages } = useAdmin(); const { reload } = r; const locked = useCutoffLock().locked('dispatch');
   const [sel, setSel] = useState<string[]>([]); const [busy, setBusy] = useState<'book' | 'resync' | null>(null);
   const [booked, setBooked] = useState<Booked[]>([]); const [synced, setSynced] = useState<Synced | null>(null); const [clear, setClear] = useState<Open | null>(null);
   useEffect(() => { if (d) setSel((x) => x.filter((id) => d.ready.some((o) => o.id === id && bookable(o)))); }, [d]); // never act on rows that are no longer listed
@@ -42,12 +42,12 @@ export function PathaoQueue() {
       const x = await api<{ results: Booked[] }>('/admin/pathao/book', 'POST', { orderIds: sel });
       setBooked(x.results); setSel([]);
       const ok = x.results.filter((y) => y.ok).length; notify(`${plural(ok, 'order')} sent to Pathao${ok < x.results.length ? `, ${x.results.length - ok} not sent` : ''}`);
-      await reload(); reloadOverview();
+      await reload(); reloadOverview(); reloadStages();
     } catch (e) { notify((e as Error).message); } finally { setBusy(null); }
   };
   const resync = async () => {
     setBusy('resync'); setBooked([]);
-    try { setSynced(await api<Synced>('/admin/pathao/resync', 'POST')); await reload(); reloadOverview(); } catch (e) { notify((e as Error).message); } finally { setBusy(null); }
+    try { setSynced(await api<Synced>('/admin/pathao/resync', 'POST')); await reload(); reloadOverview(); reloadStages(); } catch (e) { notify((e as Error).message); } finally { setBusy(null); }
   };
   return <>
     <Head title="Pathao">

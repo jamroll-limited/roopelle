@@ -37,7 +37,7 @@ const paid = (cash: string) => cash === '0.00';
 
 export function PackingList() {
   const s = useListState(); const when = s.get('date'); const r = useData<Packing>(`/admin/packing${when ? `?date=${encodeURIComponent(when)}` : ''}`);
-  const { cutoff } = useAdmin(); const { locked } = useCutoffLock(); const cycleAt = cutoff?.status.cycleCutoffIso; const cycle = cycleAt ? s.get('cycle') : '';
+  const { cutoff, reloadStages } = useAdmin(); const { locked } = useCutoffLock(); const cycleAt = cutoff?.status.cycleCutoffIso; const cycle = cycleAt ? s.get('cycle') : '';
   // The cycle moves with the clock, so it is chosen here from what is already loaded.
   const d = useMemo(() => {
     if (!r.data || !cycleAt || !cycle) return r.data;
@@ -47,7 +47,7 @@ export function PackingList() {
   const [sel, setSel] = useState<string[]>([]);
   useEffect(() => { if (d) setSel((x) => x.filter((id) => d.groups.some((g) => g.stations.some((st) => st.orders.some((o) => o.id === id))))); }, [d]); // never act on rows that are no longer listed
   // Printing happens in another tab: coming back shows a list without what was just packed.
-  const { reload } = r; useEffect(() => { const again = () => void reload(); window.addEventListener('focus', again); return () => window.removeEventListener('focus', again); }, [reload]);
+  const { reload } = r; useEffect(() => { const again = () => { void reload(); reloadStages(); }; window.addEventListener('focus', again); return () => window.removeEventListener('focus', again); }, [reload, reloadStages]);
   const choose = (ids: string[], on: boolean) => setSel((x) => (on ? [...new Set([...x, ...ids])] : x.filter((i) => !ids.includes(i))));
   const box = (ids: string[], name: string) => <input type="checkbox" className="check" aria-label={name} checked={ids.length > 0 && ids.every((i) => sel.includes(i))} onChange={(e) => choose(ids, e.target.checked)} />;
   return <>

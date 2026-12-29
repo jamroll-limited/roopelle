@@ -2,7 +2,7 @@
 import { CUSTOM_DELIVERY_PROGRESS_STATUSES, type CustomDeliveryProgressStatus, type CustomDeliveryStatus } from '@roopelle/shared/enums';
 import { formatBDT } from '@roopelle/shared/money';
 import type { AssignablePartnerOptionDTO, CustomDeliveryManDTO, OrderMoneyDTO } from '@roopelle/shared';
-import { Phone, RefreshCw, Send, Trash2, Truck, UserCheck } from 'lucide-react';
+import { ExternalLink, Phone, RefreshCw, Send, Trash2, Truck, UserCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
 import { LockNote, useCutoffLock } from './cutoff';
@@ -31,6 +31,15 @@ export const deliveryStatusTone = (s: CustomDeliveryStatus): Tone => {
   if (s === 'ON_HOLD' || s === 'PARTIAL_DELIVERY') return 'warn';
   return 'info';
 };
+/** Pathao names a status "order.in-transit" in its callbacks and "In_Transit" elsewhere; both read "In transit". */
+export const pathaoLabel = (s: string) => label(s.replace(/^order\./, '').replace(/-/g, '_'));
+/** Where a Pathao parcel is now, linking to its tracking page. Nothing until it is booked. */
+export function PathaoTag({ c, orderNumber }: { c: { state: string; pathaoStatus: string | null; trackingUrl: string | null } | null; /** Names the link where a page lists many orders. */ orderNumber?: string }) {
+  if (c?.state !== 'BOOKED') return null;
+  const s = (c.pathaoStatus ?? '').toLowerCase(); const tone: Tone = /fail|cancel|return/.test(s) ? 'bad' : /hold/.test(s) ? 'warn' : /delivered/.test(s) ? 'ok' : 'info';
+  const cls = `inline-flex min-h-7 items-center gap-1.5 rounded-full px-3 text-sm font-semibold ${TONE[tone]}`; const text = `Pathao: ${c.pathaoStatus ? pathaoLabel(c.pathaoStatus) : 'Booked'}`;
+  return c.trackingUrl ? <a href={c.trackingUrl} target="_blank" rel="noopener noreferrer" title="Open Pathao tracking" className={`${cls} hover:underline`}>{text}<ExternalLink size={13} aria-hidden className="shrink-0" /><span className="sr-only"> (track {orderNumber ?? 'the parcel'}, opens in a new tab)</span></a> : <span className={cls}>{text}</span>;
+}
 const why = (e: unknown) =>
   e instanceof RequestError
     ? (e.fields.partnerId ?? e.fields.name ?? e.fields.phone ?? e.fields.status ?? e.fields.cashCollected ?? e.fields.lines ?? e.fields.note ?? e.message)
@@ -86,23 +95,27 @@ interface PathaoSendResult {
   reason?: string;
 }
 
+/** With `initial` the outcome is already picked elsewhere: its fields show at once and Back calls `onCancel`. */
 function OutcomeForm({
   order,
   change,
+  initial,
   onCancel,
   onDone,
 }: {
   order: DeliveryManOrderView;
   change: boolean;
+  initial?: OutcomeMode;
   onCancel: () => void;
   onDone: () => Promise<void>;
 }) {
   const { notify } = useAdmin();
-  const [mode, setMode] = useState<OutcomeMode | null>(null);
+  const cashFor = (m: OutcomeMode) => (m === 'DELIVERED' ? order.money.cashToCollect : m === 'RETURNED' || order.paymentStatus === 'PAID' ? '0' : '');
+  const [mode, setMode] = useState<OutcomeMode | null>(initial ?? null);
   const [kept, setKept] = useState<Record<string, number>>(() =>
     Object.fromEntries(order.items.map((i) => [i.id, i.keptQuantity ?? i.quantity])),
   );
-  const [cashIn, setCashIn] = useState('');
+  const [cashIn, setCashIn] = useState(initial ? cashFor(initial) : '');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -114,7 +127,7 @@ function OutcomeForm({
   const start = (m: OutcomeMode) => {
     setMode(m);
     setError('');
-    setCashIn(m === 'DELIVERED' ? order.money.cashToCollect : m === 'RETURNED' || order.paymentStatus === 'PAID' ? '0' : '');
+    setCashIn(cashFor(m));
   };
   const step = (id: string, by: number, max: number) => setKept((k) => ({ ...k, [id]: Math.min(max, Math.max(0, (k[id] ?? 0) + by)) }));
 
@@ -221,7 +234,7 @@ function OutcomeForm({
       </div>
       {error && <p role="alert" className="rounded-xl border border-brand bg-soft p-3 text-sm text-ink">{error}</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => setMode(null)}>Back</button>
+        <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => (initial ? onCancel() : setMode(null))}>Back</button>
         <button type="submit" className="btn btn-sm" disabled={busy || (mode === 'PARTIAL_DELIVERY' && !partialOk)}>
           {change ? 'Update outcome' : 'Confirm outcome'}
         </button>
@@ -253,10 +266,8 @@ export function OrderDeliveryManSection({
   const { notify } = useAdmin();
   const { locked } = useCutoffLock();
   const dispatchLocked = locked('dispatch');
-  // Sending or handing over a Confirmed order packs it first, so the packing lock counts too.
-  const packLocked = order.status === 'CONFIRMED' && locked('packing');
   const closed = ['REJECTED', 'CANCELLED', 'DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'].includes(order.status);
-  const editable = canEdit && ['PENDING', 'CONFIRMED', 'PACKED'].includes(order.status);
+  const editable = canEdit && order.status === 'PACKED';
   const hasActivePathao = !!order.consignment && ['STARTED', 'BOOKED', 'TIMED_OUT'].includes(order.consignment.state);
   const showPathaoTab = canPathao || !!order.consignment;
 
@@ -286,6 +297,7 @@ export function OrderDeliveryManSection({
         ? 'OUT_FOR_DELIVERY'
         : 'ASSIGNED',
   );
+  const [picked, setPicked] = useState<OutcomeMode | null>(null);
   const [statusNote, setStatusNote] = useState('');
   const [smsOnStatus, setSmsOnStatus] = useState(false);
   const [statusBusy, setStatusBusy] = useState(false);
@@ -312,6 +324,7 @@ export function OrderDeliveryManSection({
           ? 'OUT_FOR_DELIVERY'
           : 'ASSIGNED',
     );
+    setPicked(null);
     setStatusNote('');
     setSmsOnStatus(false);
     setStatusError('');
@@ -319,7 +332,8 @@ export function OrderDeliveryManSection({
 
   const selectedPartner = (partners.data ?? []).find((p) => p.id === partnerId) ?? null;
   const showDeliveryStatusControls = canEdit && !!cur && !closed && !hasActivePathao;
-  const showOutcome = order.status === 'HANDED_OVER' && canUpdateOutcome;
+  // The status list offers the outcomes itself, so the separate section is only for orders without that list.
+  const showOutcome = order.status === 'HANDED_OVER' && canUpdateOutcome && !(showDeliveryStatusControls && tab === 'custom');
   const showChangeOutcome = ['DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED'].includes(order.status) && canChangeOutcome;
 
   if (!editable && !cur && !showPathaoTab && !showOutcome && !showChangeOutcome) return null;
@@ -407,7 +421,7 @@ export function OrderDeliveryManSection({
     setPathaoError('');
     try {
       const res = await api<{ changed: boolean; from: string; to: string }>(`/admin/pathao/orders/${order.id}/resync`, 'POST', {});
-      notify(res.changed ? `Pathao status updated: ${label(res.to)}` : 'Pathao status is up to date');
+      notify(res.changed ? `Pathao status updated: ${pathaoLabel(res.to)}` : 'Pathao status is up to date');
       await onDone();
     } catch (x) {
       setPathaoError(why(x));
@@ -433,15 +447,14 @@ export function OrderDeliveryManSection({
   };
 
   const availStatusOptions = CUSTOM_DELIVERY_PROGRESS_STATUSES.filter((s) => {
-    if (order.status === 'PENDING') return s === 'ASSIGNED';
     if (order.status === 'HANDED_OVER') return s !== 'ASSIGNED';
     return true;
   });
 
-  const handsOver = (order.status === 'CONFIRMED' || order.status === 'PACKED') && deliveryStatus !== 'ASSIGNED';
+  const handsOver = order.status === 'PACKED' && deliveryStatus !== 'ASSIGNED';
 
   const c = order.consignment;
-  const pathaoBookable = canPathao && ['CONFIRMED', 'PACKED'].includes(order.status) && !order.hasOpenHandover && (!c || c.state === 'FAILED');
+  const pathaoBookable = canPathao && order.status === 'PACKED' && !order.hasOpenHandover && (!c || c.state === 'FAILED');
   const pathaoUnavailable = (pathaoAvail.data?.missingConfig.length ?? 0) > 0;
   const ship = order.shippingAddress;
   const shipText = ship ? [ship.line1, ship.line2, ship.area, ship.city, ship.district, ship.postcode].filter(Boolean).join(', ') : '';
@@ -460,9 +473,10 @@ export function OrderDeliveryManSection({
               {DELIVERY_STATUS_LABEL[cur.status]}
             </span>
           )}
-          {c && <Badge value={c.pathaoStatus ?? c.state} />}
+          <PathaoTag c={c} />
         </div>
       </div>
+      {order.status === 'PACKED' && <p className="mb-4">The order is packed. {showPathaoTab ? 'Give it to a delivery man or send it with Pathao.' : 'Give it to a delivery man.'}</p>}
 
       {showPathaoTab && (
         <div role="tablist" aria-label="Delivery method" className="mb-4 flex flex-wrap gap-2 border-b border-line pb-3">
@@ -643,7 +657,7 @@ export function OrderDeliveryManSection({
           )}
 
           {showDeliveryStatusControls && cur && (
-            <form className="mt-4 grid gap-3 border-t border-line pt-4" onSubmit={updateStatus}>
+            <div className="mt-4 grid gap-3 border-t border-line pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-semibold text-ink">Delivery status</h3>
                 {cur.status && (
@@ -652,9 +666,6 @@ export function OrderDeliveryManSection({
                   </span>
                 )}
               </div>
-              {order.status === 'PENDING' ? (
-                <p className="text-sm">Confirm this order first to mark it Picked up or Out for delivery.</p>
-              ) : (
                 <>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
@@ -662,48 +673,66 @@ export function OrderDeliveryManSection({
                       <select
                         id={`ds-select-${order.id}`}
                         className="field"
-                        value={deliveryStatus}
-                        onChange={(e) => setDeliveryStatus(e.target.value as CustomDeliveryProgressStatus)}
+                        value={picked ?? deliveryStatus}
+                        aria-describedby={canUpdateOutcome && order.status !== 'HANDED_OVER' ? `ds-hint-${order.id}` : undefined}
+                        onChange={(e) => {
+                          const outcome = MODES.find(([m]) => m === e.target.value)?.[0] ?? null;
+                          setPicked(outcome);
+                          setStatusError('');
+                          if (!outcome) setDeliveryStatus(e.target.value as CustomDeliveryProgressStatus);
+                        }}
                       >
                         {availStatusOptions.map((st) => (
                           <option key={st} value={st}>
                             {DELIVERY_STATUS_LABEL[st]}
                           </option>
                         ))}
+                        {canUpdateOutcome && MODES.map(([m, t]) => <option key={m} value={m} disabled={order.status !== 'HANDED_OVER'}>{t}</option>)}
                       </select>
+                      {canUpdateOutcome && order.status !== 'HANDED_OVER' && (
+                        <p id={`ds-hint-${order.id}`} className="mt-1 text-xs">To choose Delivered, Partial delivery or Returned, first update the status to Picked up or Out for delivery.</p>
+                      )}
                     </div>
-                    <div>
-                      <label className="label" htmlFor={`ds-note-${order.id}`}>Status note (optional)</label>
-                      <input
-                        id={`ds-note-${order.id}`}
-                        className="field"
-                        maxLength={500}
-                        placeholder="e.g. Left warehouse / customer asked for evening"
-                        value={statusNote}
-                        onChange={(e) => setStatusNote(e.target.value)}
-                      />
-                    </div>
+                    {!picked && (
+                      <div>
+                        <label className="label" htmlFor={`ds-note-${order.id}`}>Status note (optional)</label>
+                        <input
+                          id={`ds-note-${order.id}`}
+                          form={`ds-form-${order.id}`}
+                          className="field"
+                          maxLength={500}
+                          placeholder="e.g. Left warehouse / customer asked for evening"
+                          value={statusNote}
+                          onChange={(e) => setStatusNote(e.target.value)}
+                        />
+                      </div>
+                    )}
                   </div>
-                  {handsOver && (
-                    <p className="text-xs">
-                      Setting <b>{DELIVERY_STATUS_LABEL[deliveryStatus]}</b> will automatically mark this order as <b>Handed over</b> to {cur.name} (without needing a barcode Handover).
-                    </p>
+                  {picked ? (
+                    <OutcomeForm key={picked} order={order} change={false} initial={picked} onCancel={() => setPicked(null)} onDone={onDone} />
+                  ) : (
+                    <form id={`ds-form-${order.id}`} className="grid gap-3" onSubmit={updateStatus}>
+                      {handsOver && (
+                        <p className="text-xs">
+                          Setting <b>{DELIVERY_STATUS_LABEL[deliveryStatus]}</b> will automatically mark this order as <b>Handed over</b> to {cur.name} (without needing a barcode Handover).
+                        </p>
+                      )}
+                      <label className="flex min-h-10 items-center gap-3 text-sm">
+                        <input type="checkbox" className="check" checked={smsOnStatus} onChange={(e) => setSmsOnStatus(e.target.checked)} />
+                        Notify customer via SMS (includes delivery man name and phone)
+                      </label>
+                      {statusError && <p role="alert" className="rounded-xl border border-brand bg-soft p-3 text-sm text-ink">{statusError}</p>}
+                      <div>
+                        <button type="submit" className="btn btn-sm" disabled={statusBusy || (handsOver && dispatchLocked)}>
+                          <Send size={15} aria-hidden />
+                          Update delivery status
+                        </button>
+                      </div>
+                      {handsOver && <LockNote scope="dispatch" />}
+                    </form>
                   )}
-                  <label className="flex min-h-10 items-center gap-3 text-sm">
-                    <input type="checkbox" className="check" checked={smsOnStatus} onChange={(e) => setSmsOnStatus(e.target.checked)} />
-                    Notify customer via SMS (includes delivery man name and phone)
-                  </label>
-                  {statusError && <p role="alert" className="rounded-xl border border-brand bg-soft p-3 text-sm text-ink">{statusError}</p>}
-                  <div>
-                    <button type="submit" className="btn btn-sm" disabled={statusBusy || (handsOver && (dispatchLocked || packLocked))}>
-                      <Send size={15} aria-hidden />
-                      Update delivery status
-                    </button>
-                  </div>
-                  {handsOver && <LockNote scope={packLocked && !dispatchLocked ? 'packing' : 'dispatch'} />}
                 </>
-              )}
-            </form>
+            </div>
           )}
         </>
       )}
@@ -730,7 +759,7 @@ export function OrderDeliveryManSection({
                 </div>
                 <div>
                   <dt>Pathao status</dt>
-                  <dd className="mt-1 font-semibold text-ink">{c.pathaoStatus ?? '—'}</dd>
+                  <dd className="mt-1 font-semibold text-ink">{c.pathaoStatus ? pathaoLabel(c.pathaoStatus) : '—'}</dd>
                 </div>
                 <div>
                   <dt>Consignment</dt>
@@ -824,10 +853,9 @@ export function OrderDeliveryManSection({
                 <p className="text-sm text-brand-dark">This order has no shipping address.</p>
               )}
 
-              {order.status === 'PENDING' && <p className="text-sm">Confirm this order first before sending it to Pathao.</p>}
               {order.hasOpenHandover && <p className="text-sm text-brand-dark">This order is currently in an open Handover. Remove it from the Handover before sending to Pathao.</p>}
-              {pathaoBookable && order.status === 'CONFIRMED' && (
-                <p className="text-xs">Sending to Pathao will automatically mark this order as Packed, book the consignment, move it to Handed over, and notify the customer with the tracking link.</p>
+              {pathaoBookable && (
+                <p className="text-xs">Sending to Pathao books the parcel, marks this order Handed over and sends the customer the tracking link.</p>
               )}
               {pathaoBookable && cur && (
                 <p className="text-xs">Note: Sending to Pathao will replace the assigned delivery man ({cur.name}) with Pathao courier.</p>
@@ -837,11 +865,11 @@ export function OrderDeliveryManSection({
 
               {pathaoBookable && (
                 <div>
-                  <button type="button" className="btn" disabled={pathaoBusy !== null || pathaoUnavailable || !ship || dispatchLocked || packLocked} onClick={() => void sendToPathao()}>
+                  <button type="button" className="btn" disabled={pathaoBusy !== null || pathaoUnavailable || !ship || dispatchLocked} onClick={() => void sendToPathao()}>
                     <Send size={16} aria-hidden />
                     {pathaoBusy === 'send' ? 'Sending to Pathao…' : c?.state === 'FAILED' ? 'Retry send to Pathao' : 'Send to Pathao'}
                   </button>
-                  <div className="mt-2"><LockNote scope={packLocked && !dispatchLocked ? 'packing' : 'dispatch'} /></div>
+                  <div className="mt-2"><LockNote scope="dispatch" /></div>
                 </div>
               )}
             </div>
