@@ -173,6 +173,50 @@ describe('stock ledger', () => {
     await t.client().get(`/admin/inventory/${v}/stock-card`).expect(401);
     expect(await value(viewer, brand.id)).toBeNull(); expect(await value(costing, brand.id)).toBe('70.00');
   });
+
+  it('lists inventory sorted brand-wise with linked purchase batches, respects cost permission, and exports CSV', async () => {
+    const alpha = (await admin.post('/admin/brands').send({ name: uniq('AA Brand ') }).expect(201)).body;
+    const zeta = (await admin.post('/admin/brands').send({ name: uniq('ZZ Brand ') }).expect(201)).body;
+    const sup = (await admin.post('/admin/suppliers').send({ name: uniq('Batch Supplier ') }).expect(201)).body;
+    const pAlpha = await make({ name: uniq('Alpha Cleanser '), brandId: alpha.id }, { stockQuantity: 0 });
+    const pZeta = await make({ name: uniq('Zeta Serum '), brandId: zeta.id }, { stockQuantity: 0 });
+    const vAlpha = vid(pAlpha); const vZeta = vid(pZeta);
+
+    const pu = (await admin.post('/admin/purchases').send({
+      supplierId: sup.id, invoiceNo: 'INV-BATCH-7', purchasedAt: '2026-12-20',
+      lines: [{ variantId: vAlpha, quantity: 10, unitCost: '150.00', batchCode: 'LOT-ALPHA-1', expiresAt: '2027-08-01' }],
+    }).expect(201)).body;
+    await admin.post(`/admin/purchases/${pu.id}/receive`).send({}).expect(200);
+    await admin.post(`/admin/purchases/${pu.id}/qa`).send({ lines: [{ lineId: pu.lines[0].id, status: 'PASSED', damagedQuantity: 0 }] }).expect(200);
+    await admin.post(`/admin/purchases/${pu.id}/approve`).send({}).expect(200);
+    await receive(vZeta, 4, 'LOT-ZETA-1', { unitCost: '50.00' });
+
+    const asc = (await admin.get(`/admin/inventory?brandId=${alpha.id}&sort=brand_asc`).expect(200)).body;
+    expect(asc.items).toHaveLength(1);
+    expect(asc.items[0]).toMatchObject({
+      variantId: vAlpha, onHand: 10, stockValue: '1500.00',
+      brand: { id: alpha.id, name: alpha.name },
+      batches: [expect.objectContaining({
+        code: 'LOT-ALPHA-1', quantity: 10, purchasedQty: 10, source: 'PURCHASE', unitCost: '150.00',
+        supplier: { id: sup.id, name: sup.name },
+        purchase: expect.objectContaining({ id: pu.id, purchaseNumber: `PU-${pu.number}`, invoiceNo: 'INV-BATCH-7' }),
+      })],
+    });
+
+    const byPurchase = (await admin.get(`/admin/inventory?q=PU-${pu.number}`).expect(200)).body;
+    expect(byPurchase.items.map((x: { variantId: string }) => x.variantId)).toEqual([vAlpha]);
+
+    const viewer = await staff([P.PRODUCT_VIEW]);
+    const hidden = (await viewer.get(`/admin/inventory?brandId=${alpha.id}`).expect(200)).body;
+    expect(hidden.summary.totalValue).toBeNull();
+    expect(hidden.items[0].stockValue).toBeNull();
+    expect(hidden.items[0].batches[0].unitCost).toBeNull();
+
+    const csvOut = (await admin.get(`/admin/inventory/export.csv?brandId=${alpha.id}`).expect(200)).text;
+    expect(csvOut).toContain('LOT-ALPHA-1');
+    expect(csvOut).toContain(`PU-${pu.number}`);
+    expect(csvOut).toContain(alpha.name);
+  });
 });
 
 it('keeps opening balances, physical checkout reservations and invoice continuity through upgrade', async () => {

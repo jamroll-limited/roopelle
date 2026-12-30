@@ -111,6 +111,7 @@ export class AdvancesService {
       const o = await this.lock(tx, found.orderId);
       const was = await tx.advance.findUniqueOrThrow({ where: { id } });
       if (to === 'VERIFIED' ? was.status !== 'PENDING' : was.status === 'REJECTED') throw new ConflictException(`This Advance is already ${was.status.toLowerCase()}`);
+      if (to === 'VERIFIED' && o.paymentMethod !== 'cod' && o.paymentStatus === 'PAID') throw new BadRequestException('This order was paid online, so an Advance cannot be verified');
       if (to === 'VERIFIED') await this.room(tx, found.orderId, o.grandTotal, was.amount.toFixed(2), id);
       const now = new Date();
       const number = orderNumber(o.number);
@@ -153,6 +154,11 @@ export class AdvancesService {
       const over = (held._sum.amount ? minor(held._sum.amount) : 0) - due;
       if (over > 0) {
         await tx.partnerLedgerEntry.create({ data: { partnerId, orderId, kind: 'REVERSAL', amount: fromMinor(-over), note: `${what} on ${orderNumber(o.number)}: ${fromMinor(due)} was due`, createdById: actorId } });
+        if (o.cashCollected !== null) {
+          const nextCash = Math.max(0, minor(o.cashCollected) - over);
+          await tx.order.update({ where: { id: orderId }, data: { cashCollected: fromMinor(nextCash) } });
+          await tx.orderLog.create({ data: { orderId, actorId, field: 'cashCollected', fromValue: o.cashCollected.toFixed(2), toValue: fromMinor(nextCash), note: `${what}: partner ledger lowered by ${fromMinor(over)}` } });
+        }
         effects.push(`Partner ledger lowered by ${fromMinor(over)}`);
       }
     }
@@ -172,15 +178,17 @@ export class AdvancesService {
     };
   }
 
-  /** The Advances register: Pending oldest first (the queue), anything else newest first. */
+  /** The Advances register: Pending oldest first (the queue), anything else newest first. The All-tab total excludes REJECTED rows. */
   async search(f: ListFilter & { status?: 'PENDING' | 'VERIFIED' | 'REJECTED' }, p: Paging | null): Promise<MoneyPage<AdvanceDTO> & { counts: Record<string, number> }> {
     const where = this.advanceWhere(f); const dir = f.status === 'PENDING' ? 'asc' : 'desc';
-    const [sum, rows, groups] = await Promise.all([
-      this.db.advance.aggregate({ where, _count: true, _sum: { amount: true } }),
+    const sumWhere = f.status ? where : { ...where, status: { not: 'REJECTED' as const } };
+    const [count, sum, rows, groups] = await Promise.all([
+      this.db.advance.count({ where }),
+      this.db.advance.aggregate({ where: sumWhere, _sum: { amount: true } }),
       this.db.advance.findMany({ where, include: advanceInclude, orderBy: [{ createdAt: dir }, { id: dir }], ...slice(p) }),
       this.db.advance.groupBy({ by: ['status'], where: this.advanceWhere({ ...f, status: undefined }), _count: { _all: true } }),
     ]);
-    return { ...paged(rows.map(advanceDto), sum._count, p), totalAmount: fromMinor(sum._sum.amount ? minor(sum._sum.amount) : 0), counts: Object.fromEntries(groups.map((g) => [g.status, g._count._all])) };
+    return { ...paged(rows.map(advanceDto), count, p), totalAmount: fromMinor(sum._sum.amount ? minor(sum._sum.amount) : 0), counts: Object.fromEntries(groups.map((g) => [g.status, g._count._all])) };
   }
 
   private async figures(tx: Tx, orderId: string) {
@@ -251,15 +259,17 @@ export class AdvancesService {
     };
   }
 
-  /** The Refunds register, newest first. */
+  /** The Refunds register, newest first. The All-tab total excludes CANCELLED rows. */
   async refunds(f: ListFilter & { status?: 'PENDING' | 'PAID' | 'CANCELLED' }, p: Paging | null): Promise<MoneyPage<RefundDTO> & { counts: Record<string, number> }> {
     const where = this.refundWhere(f);
-    const [sum, rows, groups] = await Promise.all([
-      this.db.refund.aggregate({ where, _count: true, _sum: { amount: true } }),
+    const sumWhere = f.status ? where : { ...where, status: { not: 'CANCELLED' as const } };
+    const [count, sum, rows, groups] = await Promise.all([
+      this.db.refund.count({ where }),
+      this.db.refund.aggregate({ where: sumWhere, _sum: { amount: true } }),
       this.db.refund.findMany({ where, include: refundInclude, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...slice(p) }),
       this.db.refund.groupBy({ by: ['status'], where: this.refundWhere({ ...f, status: undefined }), _count: { _all: true } }),
     ]);
-    return { ...paged(rows.map(refundDto), sum._count, p), totalAmount: fromMinor(sum._sum.amount ? minor(sum._sum.amount) : 0), counts: Object.fromEntries(groups.map((g) => [g.status, g._count._all])) };
+    return { ...paged(rows.map(refundDto), count, p), totalAmount: fromMinor(sum._sum.amount ? minor(sum._sum.amount) : 0), counts: Object.fromEntries(groups.map((g) => [g.status, g._count._all])) };
   }
 
   /** The order page's money block: every Advance and Refund, the cash still to collect and the net sale. */

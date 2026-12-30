@@ -232,7 +232,9 @@ function CloseDayDialog({ wallets, open, onClose, onSaved }: { wallets: AccountO
 /** Every wallet's money in date order, and the daily count against it. */
 export function Cashbook() {
   const { can, notify } = useAdmin(); const allowed = can(P.ACCOUNT_VIEW); const manage = can(P.ACCOUNT_MANAGE); const s = useListState(); const wallets = useWallets(allowed);
-  const r = useData<CashbookDTO>(allowed ? `/admin/accounts/cashbook?${s.query}` : null); const c = useData<Paginated<CashClosingDTO>>(allowed ? `/admin/accounts/closings?perPage=20${s.get('accountId') ? `&accountId=${s.get('accountId')}` : ''}` : null);
+  const [closingPage, setClosingPage] = useState(1); const accountFilter = s.get('accountId');
+  useEffect(() => { setClosingPage(1); }, [accountFilter]);
+  const r = useData<CashbookDTO>(allowed ? `/admin/accounts/cashbook?${s.query}` : null); const c = useData<Paginated<CashClosingDTO>>(allowed ? `/admin/accounts/closings?page=${closingPage}&perPage=20${accountFilter ? `&accountId=${accountFilter}` : ''}` : null);
   const [closing, setClosing] = useState(false); const [undo, setUndo] = useState<CashClosingDTO | null>(null); const d = r.data;
   if (!allowed) return <Denied title="Cashbook" what="see the cashbook" />;
   const query = new URLSearchParams(s.query); query.delete('page'); const again = async () => { await Promise.all([r.reload(), c.reload()]); };
@@ -240,12 +242,13 @@ export function Cashbook() {
     <FilterBar find="Reference, note or wallet" picks={[walletPick(wallets), categoryPick, wayPick]} from={d?.from} to={d?.to} />
     <State {...r}>{d && <BookTable book={d} showWallet />}</State>
     <h2 className="sec-h mt-8">Daily closings</h2>
-    <State {...c}>{c.data && <Table heads={['Day', 'Wallet', 'Ledger', 'Counted', 'Difference', 'Note', 'Closed by', ...(manage ? [''] : [])]} empty="No day has been closed yet.">{c.data.items.map((x) => <tr key={x.id}>
+    <State {...c}>{c.data && <><Table heads={['Day', 'Wallet', 'Ledger', 'Counted', 'Difference', 'Note', 'Closed by', ...(manage ? [''] : [])]} empty="No day has been closed yet.">{c.data.items.map((x) => <tr key={x.id}>
       <td className="whitespace-nowrap">{day(x.day)}</td><td>{x.accountName}</td><td className="whitespace-nowrap tabular-nums">{formatBDT(x.expectedBalance)}</td><td className="whitespace-nowrap tabular-nums">{formatBDT(x.countedBalance)}</td>
       <td className={`font-semibold whitespace-nowrap tabular-nums ${x.difference === '0.00' ? '' : 'text-brand-dark'}`}>{x.difference === '0.00' ? 'None' : formatBDT(x.difference)}{x.posted && <span className="block text-sm font-normal">Posted to the wallet</span>}</td>
       <td className="max-w-[36ch]">{x.note}{x.reopenedAt && <span className="block text-sm">Reopened by {x.reopenedBy} on {date(x.reopenedAt)}: {x.reopenReason}</span>}</td><td>{x.closedBy ?? '—'}<span className="block text-sm">{date(x.closedAt)}</span></td>
       {manage && <td>{x.reopenedAt ? <Badge value="Reopened" tone="muted" /> : <Act danger onClick={() => setUndo(x)}>Reopen</Act>}</td>}
-    </tr>)}</Table>}</State>
+    </tr>)}</Table>
+    {c.data.totalPages > 1 && <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-3"><p role="status">Page {c.data.page} of {c.data.totalPages}, {c.data.total.toLocaleString('en')} total</p><div className="flex gap-2"><button type="button" className="btn btn-outline btn-sm" disabled={c.data.page <= 1} onClick={() => setClosingPage((p) => Math.max(1, p - 1))}>Previous</button><button type="button" className="btn btn-outline btn-sm" disabled={c.data.page >= c.data.totalPages} onClick={() => setClosingPage((p) => Math.min(c.data!.totalPages, p + 1))}>Next</button></div></div>}</>}</State>
     <CloseDayDialog wallets={wallets ?? []} open={closing} onClose={() => setClosing(false)} onSaved={again} />
     <ReasonDialog open={!!undo} title="Reopen day" submit="Reopen day" onClose={() => setUndo(null)} onSubmit={async (note) => { await api(`/admin/accounts/closings/${undo!.id}/reopen`, 'POST', { note }); notify('Day reopened'); await again(); }}>
       {undo && <p>{undo.accountName} can take entries for {day(undo.day)} again.{undo.posted && ' The posted difference is cancelled.'} The closing stays in this list.</p>}</ReasonDialog></>;

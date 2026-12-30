@@ -33,8 +33,8 @@ export class AccountsController {
 
   @RequirePermission(P.ACCOUNT_VIEW) @Get('overview') overview(@Req() req: AppRequest) { return this.summary.overview(req.user!.permissions); }
 
-  /** Names for the wallet pickers: anyone who records money, never with a balance. */
-  @RequireAnyPermission(P.ACCOUNT_VIEW, P.ADVANCE_VERIFY, P.ORDER_REFUND, P.LEDGER_RECEIVE, P.LEDGER_PAY, P.EXPENSE_CREATE, P.EXPENSE_MANAGE, P.PURCHASE_MANAGE, P.PURCHASE_APPROVE) @Get('options')
+  /** Names for the wallet pickers: anyone who records or views money, never with a balance. */
+  @RequireAnyPermission(P.ACCOUNT_VIEW, P.ADVANCE_VERIFY, P.ORDER_REFUND, P.LEDGER_VIEW, P.LEDGER_RECEIVE, P.LEDGER_PAY, P.EXPENSE_CREATE, P.EXPENSE_MANAGE, P.PURCHASE_MANAGE, P.PURCHASE_APPROVE) @Get('options')
   options() { return this.accounts.options(); }
 
   /** Money on record that is in no wallet. */
@@ -93,8 +93,14 @@ export class AccountsController {
     await this.audit.log(req.user!.id, 'account.cashbook.export', 'AccountTransaction', null, undefined, { from: b.from, to: b.to, accountId: q.accountId, rows: b.total }, req.ip);
     const head = ['Date', 'Wallet', 'Category', 'Reference', 'Note', 'Money in', 'Money out', 'Balance', 'Entered by'];
     const rows = b.items.map((x) => [dhakaDay(new Date(x.occurredAt)), x.accountName, x.kind === 'OPENING' ? 'OPENING' : `${x.category}${x.isReversal ? ' (reversal)' : ''}`, x.referenceNumber, x.note, x.direction === 'IN' ? x.amount : '', x.direction === 'OUT' ? x.amount : '', x.balance, x.createdBy]);
+    const filtered = !!(q.category || q.direction || q.q);
     res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="cashbook-${b.from}-to-${b.to}.csv"`, 'Cache-Control': 'no-store' })
-      .send(csv(head, [['Opening balance', '', '', '', '', '', '', b.opening, ''], ...rows, ['Closing balance', '', '', '', '', b.filtered.moneyIn, b.filtered.moneyOut, b.closing, '']]));
+      .send(csv(head, [
+        ['Opening balance', '', '', '', '', '', '', b.opening, ''],
+        ...rows,
+        ...(filtered ? [['Filtered entry totals', '', '', '', '', b.filtered.moneyIn, b.filtered.moneyOut, '', '']] : []),
+        ['Closing balance', '', '', '', '', b.moneyIn, b.moneyOut, b.closing, ''],
+      ]));
   }
 
   @RequirePermission(P.ACCOUNT_VIEW) @Get('transfers') transfers(@ZQuery(pageQuery) q: z.infer<typeof pageQuery>) { return this.accounts.transfers(q.page, q.perPage); }

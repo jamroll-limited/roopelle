@@ -13,21 +13,28 @@ export const voucherNumber = (n: number) => `CR-${n}`;
 const OUTCOME_LABEL: Record<string, string> = { DELIVERED: 'Delivered', PARTIAL_DELIVERY: 'Partial delivery', RETURNED: 'Returned' };
 const sum = (d: Prisma.Decimal | null | undefined) => (d ? toMinor(d.toFixed(2)) : 0);
 
-/** The Delivery partner an order is on the accepted Handover of; null for an order nobody carried (a Pathao Consignment has no Handover), which has no ledger. */
+/** The Delivery partner an order is with: the accepted Handover's partner, else a directly assigned Delivery partner (`customDeliveryPartnerId`); null for Pathao or unassigned. */
 export async function partnerOfOrder(tx: Tx, orderId: string): Promise<string | null> {
   const h = await tx.handoverItem.findFirst({ where: { orderId, flagged: false, handover: { status: 'ACCEPTED' } }, select: { handover: { select: { partnerId: true } } } });
-  return h?.handover.partnerId ?? null;
+  if (h) return h.handover.partnerId;
+  const o = await tx.order.findUnique({ where: { id: orderId }, select: { customDeliveryPartnerId: true } });
+  return o?.customDeliveryPartnerId ?? null;
 }
 
 /**
- * The Delivery partner each order is with, for orders asked about together: the one whose accepted Handover carried it, else Pathao for an order booked with a
- * Pathao Consignment (which has no Handover and no ledger). Orders nobody carried are missing from the map. Missing goods and the Returns list/CSV use this.
+ * The Delivery partner each order is with, for orders asked about together: the one whose accepted Handover carried it, else a directly assigned Delivery partner,
+ * else Pathao for an order booked with a Pathao Consignment (which has no Handover and no ledger). Orders nobody carried are missing from the map.
  */
 export async function deliveryPartnersOf(tx: Tx, orderIds: string[]): Promise<Map<string, { id: string; name: string }>> {
   const out = new Map<string, { id: string; name: string }>();
   if (!orderIds.length) return out;
   const carried = await tx.handoverItem.findMany({ where: { orderId: { in: orderIds }, flagged: false, handover: { status: 'ACCEPTED' } }, orderBy: { id: 'asc' }, select: { orderId: true, handover: { select: { partner: { select: { id: true, name: true } } } } } });
   for (const c of carried) if (!out.has(c.orderId)) out.set(c.orderId, c.handover.partner);
+  const directRest = orderIds.filter((id) => !out.has(id));
+  if (directRest.length) {
+    const direct = await tx.order.findMany({ where: { id: { in: directRest }, customDeliveryPartnerId: { not: null } }, select: { id: true, customDeliveryPartner: { select: { id: true, name: true } } } });
+    for (const o of direct) if (o.customDeliveryPartner && !out.has(o.id)) out.set(o.id, o.customDeliveryPartner);
+  }
   const rest = orderIds.filter((id) => !out.has(id));
   const pathao = rest.length ? await tx.deliveryPartner.findFirst({ where: { courierCode: 'PATHAO' }, select: { id: true, name: true } }) : null;
   if (pathao) for (const c of await tx.consignment.findMany({ where: { orderId: { in: rest } }, select: { orderId: true } })) out.set(c.orderId, pathao);

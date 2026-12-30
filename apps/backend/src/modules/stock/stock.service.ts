@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { fromMinor, toMinor } from '@roopelle/shared';
 import { Prisma, type StockMovementKind } from '../../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
 
@@ -175,14 +176,254 @@ export class StockService {
 
   /** Every movement of a variant, oldest first, each with the balance after it; the last balance is the on-hand total. */
   async card(variantId: string, showCost: boolean) {
-    const variant = await this.db.productVariant.findUnique({ where: { id: variantId }, select: { id: true, sku: true, name: true, product: { select: { id: true, name: true } }, inventory: { select: { quantity: true } }, stockBatches: { orderBy: [{ expiresAt: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }], select: { id: true, code: true, expiresAt: true, unitCost: showCost, quantity: true, receivedAt: true, supplier: { select: { name: true } } } } } });
+    const variant = await this.db.productVariant.findUnique({ where: { id: variantId }, select: { id: true, sku: true, name: true, product: { select: { id: true, name: true, brand: { select: { id: true, name: true } } } }, inventory: { select: { quantity: true } }, stockBatches: { orderBy: [{ expiresAt: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }], select: { id: true, code: true, expiresAt: true, unitCost: showCost, quantity: true, receivedAt: true, supplier: { select: { id: true, name: true } }, purchaseLine: { select: { quantity: true, purchase: { select: { id: true, number: true, invoiceNo: true, purchasedAt: true } } } } } } } });
     if (!variant) throw new NotFoundException('Variant not found');
     const rows = await this.db.stockMovement.findMany({ where: { variantId }, orderBy: { seq: 'asc' }, include: { batch: { select: { code: true, expiresAt: true } }, actor: { select: { name: true } } } });
     const orders = await this.db.order.findMany({ where: { id: { in: rows.filter((r) => r.referenceType === 'order' && r.referenceId).map((r) => r.referenceId!) } }, select: { id: true, number: true } });
     const numbers = new Map(orders.map((o) => [o.id, o.number]));
     let balance = 0;
     const movements = rows.map((r) => ({ id: r.id, at: r.createdAt, kind: r.kind, quantity: r.quantity, balance: (balance += r.quantity), batchId: r.batchId, batchCode: r.batch.code, expiresAt: r.batch.expiresAt, referenceType: r.referenceType, referenceId: r.referenceId, orderNumber: r.referenceType === 'order' && r.referenceId ? (numbers.get(r.referenceId) ?? null) : null, note: r.note, actorName: r.actor?.name ?? null }));
-    return { variantId: variant.id, sku: variant.sku, variantName: variant.name, productId: variant.product.id, productName: variant.product.name, onHand: variant.inventory?.quantity ?? 0, batches: variant.stockBatches, movements };
+    const batches = variant.stockBatches.map(({ purchaseLine, ...b }) => ({
+      ...b,
+      purchasedQty: purchaseLine?.quantity ?? null,
+      purchase: purchaseLine ? { id: purchaseLine.purchase.id, number: purchaseLine.purchase.number, purchaseNumber: `PU-${purchaseLine.purchase.number}`, invoiceNo: purchaseLine.purchase.invoiceNo, purchasedAt: purchaseLine.purchase.purchasedAt } : null,
+    }));
+    return { variantId: variant.id, sku: variant.sku, variantName: variant.name, productId: variant.product.id, productName: variant.product.name, brand: variant.product.brand, onHand: variant.inventory?.quantity ?? 0, batches, movements };
+  }
+
+  /**
+   * Brand-wise inventory directory with every variant's StockBatches and linked Purchase records (`PU-{number}`, invoice no., supplier, purchased vs remaining qty, expiry).
+   * Cost and stock value fields are included only when `showCost` is true (`PRODUCT_COST`).
+   */
+  async inventory(q: {
+    q?: string;
+    brandId?: string;
+    categoryId?: string;
+    stock?: 'all' | 'in' | 'low' | 'out';
+    batch?: 'all' | 'active' | 'purchased' | 'expiring';
+    sort?: 'brand_asc' | 'brand_desc' | 'name_asc' | 'name_desc' | 'stock_desc' | 'stock_asc' | 'expiry_asc' | 'recent_purchase';
+    page: number;
+    perPage: number;
+  }, showCost: boolean, paginate = true) {
+    const cat = q.categoryId ? await this.db.category.findUnique({ where: { id: q.categoryId }, select: { path: true } }) : null;
+    const term = q.q?.trim() || '';
+    const puMatch = /^#?PU-?(\d+)$/i.exec(term);
+    const puNum = puMatch ? Number(puMatch[1]) : (/^\d+$/.test(term) && term.length <= 9 ? Number(term) : null);
+
+    const baseProductWhere: Prisma.ProductWhereInput = {
+      deletedAt: null,
+      ...(q.categoryId ? { categories: { some: { category: cat ? { OR: [{ path: cat.path }, { path: { startsWith: `${cat.path}/` } }] } : { id: q.categoryId } } } } : {}),
+    };
+
+    const where: Prisma.ProductVariantWhereInput = {
+      isActive: true,
+      product: {
+        ...baseProductWhere,
+        ...(q.brandId === '__none__' ? { brandId: null } : q.brandId ? { brandId: q.brandId } : {}),
+      },
+      ...(term ? {
+        OR: [
+          { sku: { contains: term, mode: 'insensitive' } },
+          { name: { contains: term, mode: 'insensitive' } },
+          { product: { name: { contains: term, mode: 'insensitive' } } },
+          { product: { brand: { name: { contains: term, mode: 'insensitive' } } } },
+          { stockBatches: { some: { code: { contains: term, mode: 'insensitive' } } } },
+          { stockBatches: { some: { supplier: { name: { contains: term, mode: 'insensitive' } } } } },
+          { stockBatches: { some: { purchaseLine: { purchase: { invoiceNo: { contains: term, mode: 'insensitive' } } } } } },
+          ...(puNum && puNum > 0 && puNum < 2_147_483_647 ? [{ stockBatches: { some: { purchaseLine: { purchase: { number: puNum } } } } }] : []),
+        ],
+      } : {}),
+    };
+
+    const rows = await this.db.productVariant.findMany({
+      where,
+      select: {
+        id: true,
+        sku: true,
+        name: true,
+        regularPrice: true,
+        image: { select: { url: true } },
+        product: {
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            brand: { select: { id: true, name: true } },
+            images: { take: 1, orderBy: { position: 'asc' }, select: { url: true } },
+            categories: { orderBy: [{ isPrimary: 'desc' }], take: 1, select: { category: { select: { name: true } } } },
+          },
+        },
+        inventory: { select: { quantity: true, trackInventory: true, lowStockThreshold: true } },
+        stockBatches: {
+          orderBy: [{ expiresAt: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'desc' }, { id: 'desc' }],
+          select: {
+            id: true,
+            code: true,
+            quantity: true,
+            expiresAt: true,
+            receivedAt: true,
+            unitCost: true,
+            supplierId: true,
+            supplier: { select: { id: true, name: true } },
+            purchaseLine: {
+              select: {
+                quantity: true,
+                purchase: { select: { id: true, number: true, invoiceNo: true, purchasedAt: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const expiringCutoff = new Date(Date.now() + 90 * 86_400_000);
+    const mapped = rows.map((v) => {
+      const onHand = v.inventory?.quantity ?? 0;
+      const trackInventory = v.inventory?.trackInventory ?? true;
+      const threshold = v.inventory?.lowStockThreshold ?? 5;
+      const stockState: 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK' | 'UNTRACKED' = !trackInventory ? 'UNTRACKED' : onHand <= 0 ? 'OUT_OF_STOCK' : onHand <= threshold ? 'LOW_STOCK' : 'IN_STOCK';
+
+      // Put active batches (quantity > 0) first in FEFO order, then depleted batches most-recent first.
+      const active = v.stockBatches.filter((b) => b.quantity > 0);
+      const empty = v.stockBatches.filter((b) => b.quantity <= 0).sort((a, b) => b.receivedAt.getTime() - a.receivedAt.getTime());
+      const ordered = [...active, ...empty];
+
+      let valueMinor = 0;
+      const batches = ordered.map((b) => {
+        const costMinor = toMinor(b.unitCost.toFixed(2));
+        if (b.quantity > 0) valueMinor += b.quantity * costMinor;
+        const p = b.purchaseLine?.purchase;
+        const source: 'PURCHASE' | 'OPENING' | 'OTHER' = p ? 'PURCHASE' : b.supplierId === OPENING_SUPPLIER_ID || b.code === 'OPENING' ? 'OPENING' : 'OTHER';
+        return {
+          id: b.id,
+          code: b.code,
+          quantity: b.quantity,
+          purchasedQty: b.purchaseLine?.quantity ?? null,
+          expiresAt: b.expiresAt ? b.expiresAt.toISOString().slice(0, 10) : null,
+          receivedAt: b.receivedAt.toISOString(),
+          unitCost: showCost ? b.unitCost.toFixed(2) : null,
+          value: showCost ? fromMinor(b.quantity * costMinor) : null,
+          source,
+          supplier: b.supplier ? { id: b.supplier.id, name: b.supplier.name } : null,
+          purchase: p ? { id: p.id, number: p.number, purchaseNumber: `PU-${p.number}`, invoiceNo: p.invoiceNo, purchasedAt: p.purchasedAt.toISOString().slice(0, 10) } : null,
+        };
+      });
+
+      const nextExpiry = active.find((b) => b.expiresAt)?.expiresAt ?? null;
+      const latestPurchaseAt = v.stockBatches.reduce<number>((max, b) => {
+        const t = b.purchaseLine?.purchase.purchasedAt.getTime() ?? 0;
+        return t > max ? t : max;
+      }, 0);
+
+      return {
+        variantId: v.id,
+        productId: v.product.id,
+        productName: v.product.name,
+        variantName: v.name,
+        sku: v.sku,
+        imageUrl: (v.image ?? v.product.images[0])?.url ?? null,
+        productStatus: v.product.status,
+        brand: v.product.brand,
+        categoryName: v.product.categories[0]?.category.name ?? null,
+        regularPrice: v.regularPrice.toFixed(2),
+        onHand,
+        lowStockThreshold: threshold,
+        trackInventory,
+        stockState,
+        stockValueMinor: valueMinor,
+        stockValue: showCost ? fromMinor(valueMinor) : null,
+        nextExpiry: nextExpiry ? nextExpiry.toISOString().slice(0, 10) : null,
+        nextExpiryMs: nextExpiry ? nextExpiry.getTime() : Number.POSITIVE_INFINITY,
+        latestPurchaseMs: latestPurchaseAt,
+        activeBatchCount: active.length,
+        totalBatchCount: batches.length,
+        hasPurchasedBatch: batches.some((b) => b.source === 'PURCHASE'),
+        hasExpiringActive: active.some((b) => b.expiresAt && b.expiresAt <= expiringCutoff),
+        batches,
+      };
+    });
+
+    const stockFilter = q.stock ?? 'all';
+    const batchFilter = q.batch ?? 'all';
+    const filtered = mapped.filter((item) => {
+      if (stockFilter === 'in' && item.stockState !== 'IN_STOCK') return false;
+      if (stockFilter === 'low' && item.stockState !== 'LOW_STOCK') return false;
+      if (stockFilter === 'out' && item.stockState !== 'OUT_OF_STOCK') return false;
+      if (batchFilter === 'active' && item.activeBatchCount === 0) return false;
+      if (batchFilter === 'purchased' && !item.hasPurchasedBatch) return false;
+      if (batchFilter === 'expiring' && !item.hasExpiringActive) return false;
+      return true;
+    });
+
+    const brandCmp = (a: (typeof filtered)[number], b: (typeof filtered)[number], dir: 1 | -1) => {
+      const an = a.brand?.name; const bn = b.brand?.name;
+      if (!an && !bn) return 0;
+      if (!an) return 1; // "No brand" always goes last
+      if (!bn) return -1;
+      return an.localeCompare(bn, undefined, { sensitivity: 'base' }) * dir;
+    };
+    const nameCmp = (a: (typeof filtered)[number], b: (typeof filtered)[number]) =>
+      a.productName.localeCompare(b.productName, undefined, { sensitivity: 'base' }) ||
+      (a.variantName ?? '').localeCompare(b.variantName ?? '', undefined, { sensitivity: 'base' }) ||
+      a.variantId.localeCompare(b.variantId);
+
+    const sort = q.sort ?? 'brand_asc';
+    filtered.sort((a, b) => {
+      switch (sort) {
+        case 'brand_desc': return brandCmp(a, b, -1) || nameCmp(a, b);
+        case 'name_asc': return nameCmp(a, b);
+        case 'name_desc': return -nameCmp(a, b);
+        case 'stock_desc': return (b.onHand - a.onHand) || brandCmp(a, b, 1) || nameCmp(a, b);
+        case 'stock_asc': return (a.onHand - b.onHand) || brandCmp(a, b, 1) || nameCmp(a, b);
+        case 'expiry_asc': return (a.nextExpiryMs - b.nextExpiryMs) || brandCmp(a, b, 1) || nameCmp(a, b);
+        case 'recent_purchase': return (b.latestPurchaseMs - a.latestPurchaseMs) || brandCmp(a, b, 1) || nameCmp(a, b);
+        case 'brand_asc':
+        default: return brandCmp(a, b, 1) || nameCmp(a, b);
+      }
+    });
+
+    // Summary & Brand breakdown over the filtered result set.
+    let inStockCount = 0; let lowStockCount = 0; let outOfStockCount = 0; let totalUnits = 0; let activeBatches = 0; let totalValueMinor = 0;
+    const brandMap = new Map<string, { id: string; name: string; variantCount: number; totalUnits: number; valueMinor: number }>();
+    for (const x of filtered) {
+      if (x.stockState === 'IN_STOCK') inStockCount++;
+      else if (x.stockState === 'LOW_STOCK') lowStockCount++;
+      else if (x.stockState === 'OUT_OF_STOCK') outOfStockCount++;
+      totalUnits += x.onHand;
+      activeBatches += x.activeBatchCount;
+      totalValueMinor += x.stockValueMinor;
+      const key = x.brand?.id ?? '__none__';
+      const entry = brandMap.get(key) ?? { id: key, name: x.brand?.name ?? 'No brand', variantCount: 0, totalUnits: 0, valueMinor: 0 };
+      entry.variantCount++;
+      entry.totalUnits += x.onHand;
+      entry.valueMinor += x.stockValueMinor;
+      brandMap.set(key, entry);
+    }
+    const brands = [...brandMap.values()]
+      .sort((a, b) => (a.id === '__none__' ? 1 : b.id === '__none__' ? -1 : a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })))
+      .map(({ valueMinor, ...b }) => ({ ...b, stockValue: showCost ? fromMinor(valueMinor) : null }));
+
+    const total = filtered.length;
+    const slice = paginate ? filtered.slice((q.page - 1) * q.perPage, q.page * q.perPage) : filtered;
+    const items = slice.map(({ stockValueMinor: _m, nextExpiryMs: _e, latestPurchaseMs: _l, hasPurchasedBatch: _p, hasExpiringActive: _x, ...rest }) => rest);
+
+    return {
+      items,
+      total,
+      page: paginate ? q.page : 1,
+      perPage: paginate ? q.perPage : Math.max(total, 1),
+      totalPages: paginate ? Math.ceil(total / q.perPage) : 1,
+      summary: {
+        variants: total,
+        inStockCount,
+        lowStockCount,
+        outOfStockCount,
+        totalUnits,
+        activeBatches,
+        totalValue: showCost ? fromMinor(totalValueMinor) : null,
+      },
+      brands,
+    };
   }
 
   /** What the stock on hand cost, by Brand: quantity times Batch unit cost. */

@@ -1,8 +1,10 @@
-import { BadRequestException, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { attributeInputSchema, brandInputSchema, categoryInputSchema, PERMISSIONS as P, productInputSchema, productPatchSchema, slugify, type ProductInput, type ProductPatch } from '@roopelle/shared';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { RequirePermission, type AppRequest } from '../../common/auth.js';
 import { AuditService } from '../../common/audit.service.js';
+import { csv } from '../../common/csv.js';
 import { ZBody, ZQuery } from '../../common/zod.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
@@ -16,6 +18,13 @@ import { adminProductInclude, ProductsService } from './products.service.js';
 export const pageQuery = z.object({ q: z.string().trim().max(120).optional(), page: z.coerce.number().int().min(1).default(1), perPage: z.coerce.number().int().min(1).max(100).default(25), status: z.string().max(30).optional() });
 export type PageQuery = z.infer<typeof pageQuery>;
 const productQuery = pageQuery.extend({ type: z.enum(['SIMPLE', 'VARIABLE']).optional().catch(undefined), brandId: z.string().max(64).optional(), categoryId: z.string().max(64).optional() });
+const inventoryQuery = pageQuery.extend({
+  brandId: z.string().max(64).optional(),
+  categoryId: z.string().max(64).optional(),
+  stock: z.enum(['all', 'in', 'low', 'out']).default('all').catch('all'),
+  batch: z.enum(['all', 'active', 'purchased', 'expiring']).default('all').catch('all'),
+  sort: z.enum(['brand_asc', 'brand_desc', 'name_asc', 'name_desc', 'stock_desc', 'stock_asc', 'expiry_asc', 'recent_purchase']).default('brand_asc').catch('brand_asc'),
+});
 const lookupQuery = z.object({ q: z.string().trim().max(120).optional(), ids: z.string().max(4000).transform((v) => v.split(',').filter(Boolean)).pipe(z.array(z.string()).max(100)).optional() });
 const bulkSchema = z.object({ ids: z.array(z.string()).min(1).max(200), action: z.enum(['activate', 'draft', 'archive', 'feature', 'unfeature']) });
 const productStatus = z.enum(['DRAFT', 'ACTIVE', 'ARCHIVED']);
@@ -112,6 +121,33 @@ export class AdminCatalogController {
   }
 
   /* ---------- inventory ---------- */
+  @RequirePermission(P.PRODUCT_VIEW) @Get('inventory')
+  inventory(@ZQuery(inventoryQuery) q: z.infer<typeof inventoryQuery>, @Req() req: AppRequest) {
+    return this.stock.inventory(q, req.user!.permissions.includes(P.PRODUCT_COST));
+  }
+  @RequirePermission(P.PRODUCT_VIEW) @Get('inventory/export.csv')
+  async inventoryCsv(@ZQuery(inventoryQuery) q: z.infer<typeof inventoryQuery>, @Req() req: AppRequest, @Res() res: Response) {
+    const showCost = req.user!.permissions.includes(P.PRODUCT_COST);
+    const data = await this.stock.inventory(q, showCost, false);
+    const headers = ['Brand', 'Product', 'Variant', 'SKU', 'On hand', 'Status', 'Batch code', 'Source', 'Purchase', 'Invoice no.', 'Supplier', 'Purchased qty', 'Batch qty', 'Expiry date', 'Received (Dhaka)', ...(showCost ? ['Unit cost', 'Batch value'] : [])];
+    const rows: (string | number | null | undefined)[][] = [];
+    for (const item of data.items) {
+      if (!item.batches.length) {
+        rows.push([item.brand?.name ?? 'No brand', item.productName, item.variantName, item.sku, item.onHand, item.stockState, '', '', '', '', '', '', '', '', '', ...(showCost ? ['', ''] : [])]);
+      } else {
+        for (const b of item.batches) {
+          rows.push([
+            item.brand?.name ?? 'No brand', item.productName, item.variantName, item.sku, item.onHand, item.stockState,
+            b.code, b.source, b.purchase?.purchaseNumber ?? '', b.purchase?.invoiceNo ?? '', b.supplier?.name ?? '',
+            b.purchasedQty ?? '', b.quantity, b.expiresAt ?? '',
+            new Date(b.receivedAt).toLocaleString('sv-SE', { timeZone: 'Asia/Dhaka' }),
+            ...(showCost ? [b.unitCost ?? '', b.value ?? ''] : []),
+          ]);
+        }
+      }
+    }
+    res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="inventory.csv"', 'Cache-Control': 'no-store' }).send(csv(headers, rows));
+  }
   @RequirePermission(P.PRODUCT_VIEW) @Get('inventory/low-stock')
   lowStock() { return this.stock.lowStock(1000); }
   @RequirePermission(P.PRODUCT_VIEW) @Get('inventory/:variantId/stock-card')

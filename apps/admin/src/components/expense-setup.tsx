@@ -41,12 +41,14 @@ export function GenerateDue({ due, onDone }: { due: RecurringExpenseDTO[]; onDon
   </div>;
 }
 
-function RecurringDialog({ cur, categories, onClose, onSaved }: { cur: RecurringExpenseDTO | 'new' | null; categories: string[]; onClose: () => void; onSaved: () => Promise<void> }) {
+function RecurringDialog({ cur, categories, couriers, onClose, onSaved }: { cur: RecurringExpenseDTO | 'new' | null; categories: string[]; couriers: string[]; onClose: () => void; onSaved: () => Promise<void> }) {
   const x = cur && cur !== 'new' ? cur : null;
-  return <Dialog open={!!cur} onClose={onClose} title={x ? 'Edit recurring expense' : 'Add recurring expense'}><RecurringForm key={x?.id ?? 'new'} x={x} categories={categories} onClose={onClose} onSaved={onSaved} /></Dialog>;
+  return <Dialog open={!!cur} onClose={onClose} title={x ? 'Edit recurring expense' : 'Add recurring expense'}><RecurringForm key={x?.id ?? 'new'} x={x} categories={categories} couriers={couriers} onClose={onClose} onSaved={onSaved} /></Dialog>;
 }
-function RecurringForm({ x, categories, onClose, onSaved }: { x: RecurringExpenseDTO | null; categories: string[]; onClose: () => void; onSaved: () => Promise<void> }) {
-  const { user, notify } = useAdmin(); const [method, setMethod] = useState(x?.paymentMethod ?? ''); const list = x && !categories.includes(x.category) ? [...categories, x.category] : categories;
+function RecurringForm({ x, categories, couriers, onClose, onSaved }: { x: RecurringExpenseDTO | null; categories: string[]; couriers: string[]; onClose: () => void; onSaved: () => Promise<void> }) {
+  const { user, notify } = useAdmin(); const [method, setMethod] = useState(x?.paymentMethod ?? ''); const same = !!x && method === (x.paymentMethod ?? '');
+  const taken = (c: string) => couriers.some((k) => k.toLowerCase() === c.toLowerCase());
+  const list = [...categories.filter((c) => !taken(c) || c === x?.category), ...(x && !categories.includes(x.category) ? [x.category] : [])];
   return <Form submit={x ? 'Save' : 'Add recurring expense'} onSubmit={async (v, f) => {
     await api(x ? `/admin/expenses/recurring/${x.id}` : '/admin/expenses/recurring', x ? 'PUT' : 'POST', { ...v, isActive: x ? (f.elements.namedItem('isActive') as HTMLInputElement).checked : true }); onClose(); notify('Recurring expense saved'); await onSaved();
   }}>
@@ -55,7 +57,7 @@ function RecurringForm({ x, categories, onClose, onSaved }: { x: RecurringExpens
       <Field name="defaultAmount" label="Amount, BDT" {...money} defaultValue={x?.defaultAmount} />
       <Field name="dayOfMonth" label="Day of the month" type="number" min={1} max={31} defaultValue={x?.dayOfMonth ?? 1} hint="In a shorter month, its last day." />
       <PaidWithField value={method} onChange={setMethod} required={!x} />
-      <WalletField method={method} initial={method === (x?.paymentMethod ?? '') ? x?.account?.id : null} optional />
+      <WalletField method={same ? undefined : method} initial={same ? x.account?.id : null} current={x?.account} optional />
     </div>
     <Field name="paidBy" label="Paid by" maxLength={120} defaultValue={x?.paidBy ?? user.name} />
     <Field name="note" label="Note" optional maxLength={500} defaultValue={x?.note ?? ''} />
@@ -63,7 +65,7 @@ function RecurringForm({ x, categories, onClose, onSaved }: { x: RecurringExpens
   </Form>;
 }
 
-function Recurring({ categories }: { categories: string[] }) {
+function Recurring({ categories, couriers }: { categories: string[]; couriers: string[] }) {
   const { notify } = useAdmin(); const r = useData<RecurringExpenseDTO[]>('/admin/expenses/recurring'); const [cur, setCur] = useState<RecurringExpenseDTO | 'new' | null>(null); const [gone, setGone] = useState<RecurringExpenseDTO | null>(null);
   const state = (x: RecurringExpenseDTO) => (!x.isActive ? ['Inactive', 'muted'] : x.made ? ['Added this month', 'ok'] : x.due ? ['Due', 'warn'] : ['Not due yet', 'info']) as [string, 'muted' | 'ok' | 'warn' | 'info'];
   return <section className="mb-8"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="sec-h">Recurring expenses</h2><button type="button" className="btn btn-sm mb-3" onClick={() => setCur('new')}><Plus size={16} aria-hidden />Add recurring expense</button></div>
@@ -72,7 +74,7 @@ function Recurring({ categories }: { categories: string[] }) {
       <td>{x.category}{x.note && <span className="block max-w-[40ch] text-sm">{x.note}</span>}</td><td className="font-semibold whitespace-nowrap text-ink">{formatBDT(x.defaultAmount)}</td><td className="whitespace-nowrap">{day(x.dueOn)}<span className="block text-sm">Every {ordinal(x.dayOfMonth)}</span></td>
       <td>{x.paymentMethod ? METHOD_LABEL[x.paymentMethod] : '—'}{x.account && <span className="block text-sm">{x.account.name}</span>}</td><td>{x.paidBy}</td><td><Badge value={state(x)[0]} tone={state(x)[1]} /></td>
       <td><span className="acts"><Act onClick={() => setCur(x)}>Edit</Act><Act danger onClick={() => setGone(x)}>Delete</Act></span></td></tr>)}</Table>}</State>
-    <RecurringDialog cur={cur} categories={categories} onClose={() => setCur(null)} onSaved={r.reload} />
+    <RecurringDialog cur={cur} categories={categories} couriers={couriers} onClose={() => setCur(null)} onSaved={r.reload} />
     <Dialog open={!!gone} onClose={() => setGone(null)} title="Delete recurring expense">{gone && <Form submit="Delete" onSubmit={async () => { await api(`/admin/expenses/recurring/${gone.id}`, 'DELETE'); setGone(null); notify('Recurring expense deleted'); await r.reload(); }}><p>Stop {gone.category} of {formatBDT(gone.defaultAmount)}? One that has already made expenses cannot be deleted: edit it and turn Active off.</p></Form>}</Dialog></section>;
 }
 
@@ -110,6 +112,7 @@ function Months() {
 
 export function ExpenseSetup() {
   const { can } = useAdmin(); const manage = can(P.EXPENSE_MANAGE); const c = useData<string[]>(manage ? '/admin/expenses/categories' : null);
+  const rules = useData<{ approvalThreshold: string | null; courierCategories: string[] }>(manage ? '/admin/expenses/policy' : null);
   if (!manage && !can(P.SETTINGS_EDIT)) return <Denied title="Expense setup" what="change how expenses work" />;
-  return <><Head title="Expense setup" />{manage && <State {...c}>{c.data && <><Recurring categories={c.data} /><Budgets categories={c.data} /><Rules /></>}</State>}<Months /></>;
+  return <><Head title="Expense setup" />{manage && <State {...c}>{c.data && <><Recurring categories={c.data} couriers={rules.data?.courierCategories ?? []} /><Budgets categories={c.data} /><Rules /></>}</State>}<Months /></>;
 }

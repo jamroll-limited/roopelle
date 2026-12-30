@@ -83,6 +83,7 @@ export async function reverseAccountTx(tx: Tx, r: { referenceType: string; refer
   const at = r.occurredAt ?? new Date();
   for (const x of rows) {
     const a = (await wallet(tx, x.accountId))!;
+    if (!a.isActive) throw new ConflictException(`"${a.name}" is inactive. Reactivate it first to reverse this entry`);
     await assertOpen(tx, a, at);
     await tx.accountTransaction.create({ data: {
       accountId: x.accountId, direction: x.direction === 'IN' ? 'OUT' : 'IN', category: x.category, amount: x.amount, referenceType: x.referenceType, referenceId: x.referenceId,
@@ -94,9 +95,9 @@ export async function reverseAccountTx(tx: Tx, r: { referenceType: string; refer
 
 /** What each wallet holds in minor units: opening balance plus IN minus OUT. `through` stops at the end of that Bangladesh day. */
 export async function accountBalances(tx: Tx, o: { accountId?: string; through?: string } = {}): Promise<Map<string, number>> {
-  const accounts = await tx.financialAccount.findMany({ where: { id: o.accountId }, select: { id: true, openingBalance: true } });
+  const accounts = await tx.financialAccount.findMany({ where: { id: o.accountId }, select: { id: true, openingBalance: true, openingDate: true } });
   const sums = await tx.accountTransaction.groupBy({ by: ['accountId', 'direction'], where: { accountId: o.accountId, occurredAt: o.through ? { lt: new Date(Date.parse(`${o.through}T00:00:00+06:00`) + 86_400_000) } : undefined }, _sum: { amount: true } });
-  const out = new Map(accounts.map((a) => [a.id, minorOf(a.openingBalance)]));
+  const out = new Map(accounts.map((a) => [a.id, o.through && iso(a.openingDate) > o.through ? 0 : minorOf(a.openingBalance)]));
   for (const s of sums) out.set(s.accountId, out.get(s.accountId)! + (s.direction === 'IN' ? 1 : -1) * minorOf(s._sum.amount));
   return out;
 }

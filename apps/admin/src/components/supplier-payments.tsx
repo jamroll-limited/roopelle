@@ -1,6 +1,6 @@
 'use client';
 import { PERMISSIONS as P, SUPPLIER_PAYMENT_METHODS } from '@roopelle/shared/enums';
-import { Doc, DocColumns, DocInfo, docMoney, DocNotes, docTime, DocTotals } from '@roopelle/shared/document';
+import { Doc, DocColumns, docDay, DocInfo, docMoney, DocNotes, docTime, DocTotals } from '@roopelle/shared/document';
 import { formatBDT, fromMinor, toMinor } from '@roopelle/shared/money';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -31,28 +31,37 @@ const today = () => new Date(Date.now() + 6 * 3_600_000).toISOString().slice(0, 
 
 /** Pays a Supplier outside a Purchase. Paying more than the balance asks first, then records an advance. */
 export function PayDialog({ supplier, balance, open, onClose }: { supplier: { id: string; name: string }; balance: string; open: boolean; onClose: () => void }) {
-  const { notify } = useAdmin(); const router = useRouter(); const [method, setMethod] = useState('CASH'); const [ask, setAsk] = useState<Record<string, string> | null>(null);
+  const { notify } = useAdmin(); const router = useRouter(); const [method, setMethod] = useState('CASH'); const [ask, setAsk] = useState<{ v: Record<string, string>; liveBalance: string } | null>(null);
   const send = async (v: Record<string, string>, confirmAdvance: boolean) => {
-    const r = await api<Receipt>(`/admin/suppliers/${supplier.id}/payments`, 'POST', { amount: v.amount, method: v.method, accountId: v.accountId, reference: v.reference, note: v.note, paidAt: v.paidAt, confirmAdvance });
-    onClose(); notify('Payment recorded'); router.push(`/supplier-payments/${r.id}/receipt`);
+    try {
+      const r = await api<Receipt>(`/admin/suppliers/${supplier.id}/payments`, 'POST', { amount: v.amount, method: v.method, accountId: v.accountId, reference: v.reference, note: v.note, paidAt: v.paidAt, confirmAdvance });
+      onClose(); notify('Payment recorded'); router.push(`/supplier-payments/${r.id}/receipt`);
+    } catch (e) {
+      if (!confirmAdvance && e instanceof RequestError && e.status === 409 && e.body?.requiresConfirmation) {
+        setAsk({ v, liveBalance: typeof e.body.balance === 'string' ? e.body.balance : balance });
+        return;
+      }
+      throw e;
+    }
   };
-  const owing = toMinor(balance); let extra = 0; if (ask) { try { extra = toMinor(ask.amount) - Math.max(owing, 0); } catch { /* the server explains a bad amount */ } }
+  const currentBalance = ask?.liveBalance ?? balance;
+  const owing = toMinor(currentBalance); let extra = 0; if (ask) { try { extra = toMinor(ask.v.amount) - Math.max(owing, 0); } catch { /* the server explains a bad amount */ } }
   return <Dialog open={open} onClose={() => { onClose(); setAsk(null); setMethod('CASH'); }} title={`Pay ${supplier.name}`}>
     <div hidden={!!ask}><Form submit="Record payment" onSubmit={async (v) => {
       let minor = 0; try { minor = toMinor(v.amount ?? '0'); } catch { /* the server explains a bad amount */ }
-      if (minor > owing) { setAsk(v); return; }
+      if (minor > 0 && minor > toMinor(balance)) { setAsk({ v, liveBalance: balance }); return; }
       await send(v, false);
     }}>
       <p>Balance to pay: <b className="text-ink">{owed(balance)}</b></p>
-      <Field name="amount" label="Amount" inputMode="decimal" placeholder="0.00" defaultValue={owing > 0 ? balance : ''} />
+      <Field name="amount" label="Amount" inputMode="decimal" placeholder="0.00" defaultValue={toMinor(balance) > 0 ? balance : ''} />
       <MethodField value={method} onChange={setMethod} methods={SUPPLIER_PAYMENT_METHODS} />
       <WalletField method={method} label="Paid from" />
       <Field name="reference" label="Reference" optional={method === 'CASH'} maxLength={120} hint={method === 'CASH' ? undefined : 'The bank transfer or mobile banking transaction number.'} />
       <Field name="paidAt" label="Date paid" type="date" max={today()} defaultValue={today()} />
       <Field name="note" label="Note" optional maxLength={500} />
     </Form></div>
-    {ask && <Form className="grid gap-4" onSubmit={() => send(ask, true)}>{({ busy, error }) => <>
-      <p role="alert" className="rounded-xl border border-brand bg-soft p-3 text-ink">{owing > 0 ? <>You are paying {formatBDT(ask.amount)} but only {formatBDT(balance)} is owed. </> : <>Nothing is owed to {supplier.name}. </>}The extra {formatBDT(fromMinor(extra))} is recorded as an advance to the Supplier.</p>
+    {ask && <Form className="grid gap-4" onSubmit={() => send(ask.v, true)}>{({ busy, error }) => <>
+      <p role="alert" className="rounded-xl border border-brand bg-soft p-3 text-ink">{owing > 0 ? <>You are paying {formatBDT(ask.v.amount)} but only {formatBDT(currentBalance)} is owed. </> : <>Nothing is owed to {supplier.name}. </>}The extra {formatBDT(fromMinor(Math.max(0, extra)))} is recorded as an advance to the Supplier.</p>
       {error}
       <div className="flex flex-wrap gap-2"><button className="btn" disabled={busy}>Confirm advance payment</button><button type="button" className="btn btn-outline" disabled={busy} onClick={() => setAsk(null)}>Change amount</button></div>
     </>}</Form>}
@@ -76,7 +85,7 @@ export function SupplierReceipt({ id }: { id: string }) {
   return <State {...r}>{x && <>
     <div className="no-print"><Head title={title}><Link href={`/suppliers/${x.supplier.id}`} className="btn btn-outline btn-sm">Back</Link><PrintButton disabled={!store} /></Head></div>
     {store && <Doc logo={docLogo} store={store} label={title} title={x.reversalOfId ? 'Payment Reversal' : 'Payment Receipt'} badge={x.reversedBy ? { text: 'Reversed', tone: 'bad' } : x.reversalOfId ? { text: 'Reversal', tone: 'bad' } : { text: 'Paid', tone: 'ok' }}
-      facts={[['Date', docTime(x.paidAt)], ['Payment Method', method], ['Reference', x.reference || '—'], ['Purchase', x.purchase?.purchaseNumber ?? '—']]}
+      facts={[['Date', docDay(x.paidAt)], ['Payment Method', method], ['Reference', x.reference || '—'], ['Purchase', x.purchase?.purchaseNumber ?? '—']]}
       parties={[{ heading: 'Paid to', name: x.supplier.name, lines: [x.supplier.address, x.supplier.phone] }, { heading: 'Paid by', name: store.name, lines: [x.account && `Wallet: ${x.account.name}`, `Entered by: ${x.createdByName ?? '—'}`] }]} thanks={[`Thank you for working with ${store.name}`, 'Please keep this receipt for your records.']}>
       {x.reversedBy && <p role="status" className="doc-alert"><b>Reversed on {docTime(x.reversedBy.paidAt)}.</b> {x.reversedBy.note} <Link className="no-print" href={`/supplier-payments/${x.reversedBy.id}/receipt`}>See the reversal</Link></p>}
       {x.reversalOfId && <p className="doc-alert">This cancels an earlier payment. <Link className="no-print" href={`/supplier-payments/${x.reversalOfId}/receipt`}>See that payment</Link></p>}

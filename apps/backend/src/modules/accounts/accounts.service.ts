@@ -218,6 +218,7 @@ export class AccountsService {
     if (b.day > today()) throw fieldError('day', 'This day has not come yet');
     return this.db.$transaction(async (tx) => {
       const a = await this.lock(tx, b.accountId);
+      if (!a.isActive) throw fieldError('accountId', `"${a.name}" is inactive. Reactivate it first to close a day`);
       if (b.day < iso(a.openingDate)) throw fieldError('day', `This wallet starts on ${iso(a.openingDate)}`);
       const through = await closedThrough(tx, a.id);
       if (through && b.day <= through) throw fieldError('day', `This wallet is already closed up to ${through}`);

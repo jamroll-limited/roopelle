@@ -32,10 +32,10 @@ export class MissingGoodsService {
 
   /** The refused lines of an order, what was recorded as missing, and the Delivery partner the goods are expected back from. */
   async get(orderId: string): Promise<OrderRefusedDTO> {
-    const o = await this.db.order.findUnique({ where: { id: orderId }, include: { ...deliveryInclude, missingGoods: { orderBy: { createdAt: 'asc' }, include: { orderItem: { select: { productName: true } }, createdBy: { select: { name: true } } } } } });
+    const o = await this.db.order.findUnique({ where: { id: orderId }, include: { ...deliveryInclude, customDeliveryPartner: { select: { id: true, name: true, kind: true } }, missingGoods: { orderBy: { createdAt: 'asc' }, include: { orderItem: { select: { productName: true } }, createdBy: { select: { name: true } } } } } });
     if (!o) throw new NotFoundException('Order not found');
     const handover = await this.db.handoverItem.findFirst({ where: { orderId, flagged: false, handover: { status: 'ACCEPTED' } }, select: { handover: { select: { partner: { select: { id: true, name: true, kind: true } } } } } });
-    return { orderId, partner: handover?.handover.partner ?? null, lines: o.items.map(outcomeLine).filter((l) => l.refused > 0), missingGoods: o.missingGoods.map(row) };
+    return { orderId, partner: handover?.handover.partner ?? o.customDeliveryPartner ?? null, lines: o.items.map(outcomeLine).filter((l) => l.refused > 0), missingGoods: o.missingGoods.map(row) };
   }
 
   async record(orderId: string, input: MissingGoodsInput, actorId: string, ip?: string) {

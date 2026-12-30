@@ -3,7 +3,7 @@ import { cashReceiptInputSchema, cashReceiptReversalSchema, PERMISSIONS as P, ty
 import type { Response } from 'express';
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
-import { RequirePermission, type AppRequest } from '../../common/auth.js';
+import { RequireAnyPermission, RequirePermission, type AppRequest } from '../../common/auth.js';
 import { csv } from '../../common/csv.js';
 import { ZBody, ZQuery } from '../../common/zod.js';
 import { dhakaDay } from '../purchases/purchases.service.js';
@@ -29,7 +29,7 @@ export class PartnerLedgerController {
   }
 
   /** The counter's picker; declared before `cash-receipts/:id` so "partners" is not read as an id. */
-  @RequirePermission(P.LEDGER_RECEIVE) @Get('cash-receipts/partners')
+  @RequireAnyPermission(P.LEDGER_VIEW, P.LEDGER_RECEIVE) @Get('cash-receipts/partners')
   partners() { return this.ledger.partners(); }
 
   @RequirePermission(P.LEDGER_VIEW) @Get('cash-receipts')

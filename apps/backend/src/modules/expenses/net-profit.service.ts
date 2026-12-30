@@ -42,14 +42,15 @@ export class NetProfitService {
       ORDER BY x.at DESC, o.number DESC`);
   }
 
-  /** Pathao's fees by outcome day, and the delivery charge the Customers of those orders paid (a Returned order pays none). */
+  /** Pathao's fees by outcome day, and the delivery charge the Customers of those orders paid (a Returned order pays none). Unknown-fee orders are excluded from both cost and delivery comparison. */
   private async courier(from: string, to: string) {
     const [r] = await this.db.$queryRaw<{ orders: number; delivery: string; cod: string; charged: string; unknown: number }[]>(Prisma.sql`
       WITH x AS (${SOLD_ORDERS})
-      SELECT count(*)::int AS orders, (count(*) FILTER (WHERE l.fee IS NULL AND c."totalFee" IS NULL))::int AS unknown,
-        COALESCE(sum(CASE WHEN l.fee IS NOT NULL THEN l.delivery ELSE LEAST(COALESCE(c."deliveryFee", c."totalFee"), c."totalFee") END), 0)::text AS delivery,
-        COALESCE(sum(CASE WHEN l.fee IS NOT NULL THEN l.cod ELSE c."totalFee" - LEAST(COALESCE(c."deliveryFee", c."totalFee"), c."totalFee") END), 0)::text AS cod,
-        COALESCE(sum(o."shippingTotal") FILTER (WHERE x.status <> 'RETURNED'), 0)::text AS charged
+      SELECT (count(*) FILTER (WHERE l.fee IS NOT NULL OR c."totalFee" IS NOT NULL))::int AS orders,
+        (count(*) FILTER (WHERE l.fee IS NULL AND c."totalFee" IS NULL))::int AS unknown,
+        COALESCE(sum(CASE WHEN l.fee IS NOT NULL THEN l.delivery WHEN c."totalFee" IS NOT NULL THEN LEAST(COALESCE(c."deliveryFee", c."totalFee"), c."totalFee") ELSE 0 END), 0)::text AS delivery,
+        COALESCE(sum(CASE WHEN l.fee IS NOT NULL THEN l.cod WHEN c."totalFee" IS NOT NULL THEN c."totalFee" - LEAST(COALESCE(c."deliveryFee", c."totalFee"), c."totalFee") ELSE 0 END), 0)::text AS cod,
+        COALESCE(sum(o."shippingTotal") FILTER (WHERE x.status <> 'RETURNED' AND (l.fee IS NOT NULL OR c."totalFee" IS NOT NULL)), 0)::text AS charged
       FROM x JOIN "Order" o ON o.id = x.id JOIN "Consignment" c ON c."orderId" = x.id AND c."consignmentId" IS NOT NULL
       LEFT JOIN LATERAL (SELECT sum(p."deliveryCharge" + p."codFee") AS fee, sum(p."deliveryCharge") AS delivery, sum(p."codFee") AS cod FROM "PathaoPayoutLine" p WHERE p."consignmentId" = c."consignmentId") l ON true
       WHERE x.day BETWEEN ${from}::date AND ${to}::date`);

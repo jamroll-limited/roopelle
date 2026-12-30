@@ -45,7 +45,7 @@ function ExpenseForm({ x, categories, couriers, threshold, onClose, onSaved }: {
     <Field name="category" label="Category" as="select" defaultValue={x?.category ?? ''} hint={categories.length ? undefined : 'No categories are set. Add them first.'}><option value="" disabled>Choose a category</option>{list.map((c) => <option key={c} value={c}>{c}</option>)}</Field>
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <Field name="amount" label="Amount, BDT" inputMode="decimal" pattern="\d{1,10}(\.\d{1,2})?" placeholder="0.00" defaultValue={x?.amount ?? ''} hint={threshold ? `Above ${formatBDT(threshold)} it waits for approval.` : undefined} />
-      <Field name="date" label="Date" type="date" defaultValue={x?.date ?? todayIso()} hint="In a month that is still open." />
+      <Field name="date" label="Date" type="date" max={todayIso()} defaultValue={x?.date ?? todayIso()} hint="In a month that is still open." />
       <PaidWithField value={method} onChange={setMethod} required={!x} />
       {/* An older expense in no wallet stays that way until somebody picks one. */}
       <WalletField method={same ? undefined : method} initial={same ? x.account?.id : null} current={x?.account} optional />

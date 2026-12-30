@@ -4,6 +4,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
 import { voucherNumber } from '../delivery/partner-ledger.js';
 import { orderNumber } from '../orders/orders.service.js';
+import { purchaseNumber } from '../purchases/purchases.service.js';
 import { paged, type Paging } from '../reports/range.js';
 import { minorOf, postAccountTx, postPayment } from './post.js';
 
@@ -15,6 +16,7 @@ interface Row { type: UnplacedDTO['type']; id: string; label: string; ref: strin
  */
 const UNPLACED = Prisma.sql`
   WITH w AS (SELECT min("openingDate") AS first FROM "FinancialAccount" WHERE "isActive"),
+  g AS (SELECT "openingDate" FROM "FinancialAccount" WHERE type = 'GATEWAY' AND "isActive" ORDER BY "createdAt" ASC LIMIT 1),
   r AS (
     SELECT 'advance' AS type, a.id, 'Advance ' || a."transactionId" AS label, a."orderId" AS ref, 'IN' AS direction, a.method::text AS method, a.amount, a."verifiedAt" AS at FROM "Advance" a WHERE a.status = 'VERIFIED' AND a."accountId" IS NULL
     UNION ALL SELECT 'refund', f.id, 'Refund ' || f.reference, f."orderId", 'OUT', f.method::text, f.amount, f."paidAt" FROM "Refund" f WHERE f.status = 'PAID' AND f."accountId" IS NULL
@@ -26,7 +28,7 @@ const UNPLACED = Prisma.sql`
     UNION ALL SELECT 'payment', m.id, 'Online payment', m."orderId", 'IN', NULL, m.amount, COALESCE((SELECT min(t."createdAt") FROM "PaymentTransaction" t WHERE t."paymentId" = m.id AND t.type = 'VALIDATE' AND t.status = 'VALID'), m."updatedAt")
       FROM "Payment" m WHERE m.provider <> 'cod' AND m.status = 'PAID' AND NOT EXISTS (SELECT 1 FROM "AccountTransaction" x WHERE x."referenceType" = 'payment' AND x."referenceId" = m.id)
   ),
-  u AS (SELECT r.* FROM r CROSS JOIN w LEFT JOIN "FinancialAccount" d ON d."isActive" AND d."defaultForMethod"::text = r.method WHERE (r.at AT TIME ZONE 'Asia/Dhaka')::date >= COALESCE(d."openingDate", w.first))`;
+  u AS (SELECT r.* FROM r CROSS JOIN w LEFT JOIN g ON true LEFT JOIN "FinancialAccount" d ON d."isActive" AND d."defaultForMethod"::text = r.method WHERE (r.at AT TIME ZONE 'Asia/Dhaka')::date >= COALESCE(CASE WHEN r.type = 'payment' THEN g."openingDate" ELSE d."openingDate" END, w.first))`;
 
 @Injectable()
 export class UnplacedService {
@@ -76,9 +78,9 @@ export class UnplacedService {
           await tx.partnerPayment.update({ where: { id: b.id }, data: { accountId: b.accountId } }); amount = x.amount.toFixed(2); break;
         }
         case 'supplier-payment': {
-          await lock('SupplierPayment'); const x = await tx.supplierPayment.findUnique({ where: { id: b.id }, include: { supplier: { select: { name: true } }, reversedBy: { select: { id: true } } } });
+          await lock('SupplierPayment'); const x = await tx.supplierPayment.findUnique({ where: { id: b.id }, include: { supplier: { select: { name: true } }, purchase: { select: { number: true } }, reversedBy: { select: { id: true } } } });
           if (!x) throw new NotFoundException(); if (x.accountId || x.reversalOfId || x.reversedBy) throw taken();
-          await postAccountTx(tx, { ...base, direction: 'OUT', category: 'SUPPLIER_PAYMENT', amount: minorOf(x.amount), referenceNumber: x.reference, note: `To ${x.supplier.name}`, occurredAt: x.paidAt });
+          await postAccountTx(tx, { ...base, direction: 'OUT', category: 'SUPPLIER_PAYMENT', amount: minorOf(x.amount), referenceNumber: x.purchase ? purchaseNumber(x.purchase.number) : x.reference, note: `To ${x.supplier.name}`, occurredAt: x.paidAt });
           await tx.supplierPayment.update({ where: { id: b.id }, data: { accountId: b.accountId } }); amount = x.amount.toFixed(2); break;
         }
         case 'expense': {

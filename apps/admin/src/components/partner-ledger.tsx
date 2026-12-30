@@ -70,7 +70,7 @@ export function CashReceiptScreen() {
           </Form>
         </>}
       </section>
-      <section aria-label="Unpaid orders">{!p ? <Empty>Choose a Delivery partner to see what he still holds.</Empty> : !can(P.LEDGER_VIEW) ? null : <State {...report}>{report.data && (row
+      <section aria-label="Unpaid orders">{!p ? <Empty>Choose a Delivery partner to see what he still holds.</Empty> : !can(P.LEDGER_VIEW) ? null : <State {...report}>{report.data && (row?.orders.length
         ? <Table heads={['Oldest first', 'Reported', 'Charged', 'Paid', 'Still to pay']} empty="">{row.orders.map((o) => <tr key={o.orderId}><td className="whitespace-nowrap"><A href={`/orders/${o.orderId}`}>{o.orderNumber}</A></td><td className="whitespace-nowrap">{day(o.outcomeAt)}<span className="block text-sm">{o.ageDays} {o.ageDays === 1 ? 'day' : 'days'}</span></td><td className="whitespace-nowrap">{formatBDT(o.charged)}</td><td className="whitespace-nowrap">{formatBDT(o.paid)}</td><td className="whitespace-nowrap font-semibold text-ink">{formatBDT(o.remaining)}</td></tr>)}</Table>
         : <Empty>{p.name} holds no unpaid orders.</Empty>)}</State>}</section>
     </div>}</State></>;
@@ -128,7 +128,7 @@ export function ReceivableReport() {
       <p className="mb-3">A partner is overdue when his oldest unpaid order is more than {days(d.overdueAfterDays)} old. The limit is set under Store settings.</p>
       <Table heads={['Order', 'Outcome reported', 'Charged', 'Paid', 'Still to pay']} empty="No Delivery partner holds any cash.">{d.rows.length ? [
         ...d.rows.flatMap((x) => [
-          <tr key={x.id} className="bg-soft"><td colSpan={4}><A href={`/partner-ledger/${x.id}`}>{x.name}</A>{x.phone && <span className="ml-3">{x.phone}</span>}{x.overdue && <span className="ml-3"><Badge value="Overdue" tone="bad" /></span>}<span className="block">Holds {holds(x.balance)} · oldest {days(x.oldestDays)}{x.credit !== '0.00' ? ` · paid ahead ${formatBDT(x.credit)}` : ''}</span></td><td>{can(P.LEDGER_RECEIVE) && <Link className="btn btn-outline btn-sm" href={`/cash-receipt?partnerId=${x.id}`}>Take cash</Link>}</td></tr>,
+          <tr key={x.id} className="bg-soft"><td colSpan={4}><A href={`/partner-ledger/${x.id}`}>{x.name}</A>{x.phone && <span className="ml-3">{x.phone}</span>}{x.overdue && <span className="ml-3"><Badge value="Overdue" tone="bad" /></span>}<span className="block">Holds {holds(x.balance)}{x.orders.length > 0 ? ` · oldest ${days(x.oldestDays)}` : ''}{x.credit !== '0.00' ? ` · paid ahead ${formatBDT(x.credit)}` : ''}</span></td><td>{can(P.LEDGER_RECEIVE) && <Link className="btn btn-outline btn-sm" href={`/cash-receipt?partnerId=${x.id}`}>Take cash</Link>}</td></tr>,
           ...x.orders.map((o) => <tr key={`${x.id}-${o.orderId}`}><td className="whitespace-nowrap"><A href={`/orders/${o.orderId}`}>{o.orderNumber}</A></td><td className="whitespace-nowrap">{day(o.outcomeAt)}<span className={`block text-sm ${o.ageDays > d.overdueAfterDays ? 'font-semibold text-brand-dark' : ''}`}>{days(o.ageDays)}</span></td><td className="whitespace-nowrap">{formatBDT(o.charged)}</td><td className="whitespace-nowrap">{formatBDT(o.paid)}</td><td className="whitespace-nowrap font-semibold text-ink">{formatBDT(o.remaining)}</td></tr>),
         ]),
         <tr key="total"><td className="font-semibold text-ink" colSpan={4}>Total · {d.totals.partners} {d.totals.partners === 1 ? 'partner' : 'partners'} · {d.totals.orders} unpaid {d.totals.orders === 1 ? 'order' : 'orders'}</td><td className="whitespace-nowrap font-semibold text-ink">{holds(d.totals.balance)}</td></tr>,
@@ -138,7 +138,7 @@ export function ReceivableReport() {
 
 /** Every Cash receipt and reversal. The total nets a receipt against its reversal. */
 export function CashReceipts() {
-  const { can } = useAdmin(); const allowed = can(P.LEDGER_VIEW); const s = useListState(); const wallets = useWallets(allowed); const partners = useData<CashReceiptPartnerDTO[]>(allowed && can(P.LEDGER_RECEIVE) ? '/admin/cash-receipts/partners' : null).data;
+  const { can } = useAdmin(); const allowed = can(P.LEDGER_VIEW); const s = useListState(); const wallets = useWallets(allowed); const partners = useData<CashReceiptPartnerDTO[]>(allowed ? '/admin/cash-receipts/partners' : null).data;
   const r = useData<MoneyPage<CashReceiptRowDTO>>(allowed ? `/admin/cash-receipts?${s.query}` : null); const d = r.data;
   if (!allowed) return <Denied title="Cash receipts" what="see cash receipts" />;
   return <><Head title="Cash receipts"><ExportButton url={`/admin/cash-receipts/export.csv?${s.query}`} name="cash-receipts.csv" disabled={!d?.total} />{can(P.LEDGER_RECEIVE) && <Link href="/cash-receipt" className="btn btn-sm">Take cash</Link>}</Head>

@@ -21,18 +21,21 @@ export const ageDays = (from: Date) => Math.round((Date.parse(dhakaDay(new Date(
 export class PartnerLedgerService {
   constructor(private readonly db: PrismaService) {}
 
-  /** Every entry oldest first with the running balance after it. A Cash receipt line is `reversed` once a later reversal cancelled it. */
+  /** Every entry oldest first with the running balance after it. Backdated Cash receipts follow their `receivedAt` date so statements agree with Cashbook and Cash receipts. */
   async ledger(partner: PartnerRefDTO): Promise<DeliveryManLedgerDTO> {
     const entries = await this.db.partnerLedgerEntry.findMany({
       where: { partnerId: partner.id }, orderBy: { seq: 'asc' },
-      include: { order: { select: { number: true } }, payment: { select: { number: true, reversedBy: { select: { id: true } }, reversalOf: { select: { number: true } } } } },
+      include: { order: { select: { number: true } }, payment: { select: { number: true, receivedAt: true, reversedBy: { select: { id: true } }, reversalOf: { select: { number: true } } } } },
     });
+    const ordered = entries
+      .map((e) => ({ e, at: e.kind === 'PAYMENT' && e.payment ? e.payment.receivedAt : e.createdAt }))
+      .sort((a, b) => a.at.getTime() - b.at.getTime() || a.e.seq - b.e.seq);
     let running = 0;
-    const lines = entries.map((e) => {
+    const lines = ordered.map(({ e, at }) => {
       running += money(e.amount);
       const voucher = e.payment ? e.payment.number ?? e.payment.reversalOf?.number ?? null : null;
       return {
-        id: e.id, date: e.createdAt.toISOString(), kind: e.kind, note: e.note ?? '', amount: e.amount.toFixed(2), balance: fromMinor(running),
+        id: e.id, date: at.toISOString(), kind: e.kind, note: e.note ?? '', amount: e.amount.toFixed(2), balance: fromMinor(running),
         orderId: e.orderId, orderNumber: e.order ? orderNumber(e.order.number) : null, paymentId: e.paymentId, voucherNumber: voucher === null ? null : voucherNumber(voucher),
         reversed: e.kind === 'PAYMENT' && !!e.payment?.reversedBy,
       };
@@ -42,6 +45,7 @@ export class PartnerLedgerService {
 
   /** The ledger of some days, by kind or words. A filter hides lines but never changes a balance. */
   async statement(partnerId: string, f: { from?: string; to?: string; kind?: PartnerLedgerKind; q?: string }): Promise<PartnerStatementDTO> {
+    if (f.from && f.to && f.from > f.to) throw fieldError('from', 'The first day cannot be after the last day');
     const partner = await this.db.deliveryPartner.findUnique({ where: { id: partnerId }, select: { id: true, name: true, kind: true } });
     if (!partner) throw new NotFoundException('Delivery partner not found');
     const all = await this.ledger(partner);
@@ -173,19 +177,30 @@ export class PartnerLedgerService {
     ]);
     const balance = new Map(balances.map((b) => [b.partnerId, b._sum.amount ? money(b._sum.amount) : 0]));
     const rows = partners.map((p) => {
-      const orders = unpaid.filter((o) => o.partnerId === p.id);
-      const owed = orders.reduce((n, o) => n + o.remaining, 0);
+      const rawOrders = unpaid.filter((o) => o.partnerId === p.id);
+      const rawOwed = rawOrders.reduce((n, o) => n + o.remaining, 0);
       const bal = balance.get(p.id) ?? 0;
-      return { p, orders, owed, bal, credit: owed - bal };
-    }).filter((r) => r.owed !== 0 || r.bal !== 0).sort((a, b) => b.bal - a.bal || a.p.name.localeCompare(b.p.name));
+      const rawCredit = rawOwed - bal;
+      // Net any unallocated credit FIFO against the oldest open orders so covered orders never inflate aging or trigger false Overdue alerts.
+      let cover = Math.min(rawOwed, Math.max(0, rawCredit));
+      const used = cover;
+      const uncovered: typeof unpaid = [];
+      for (const o of rawOrders) {
+        const use = Math.min(cover, o.remaining);
+        cover -= use;
+        const left = o.remaining - use;
+        if (left > 0) uncovered.push({ ...o, paid: o.paid + use, remaining: left });
+      }
+      return { p, orders: uncovered, owed: rawOwed - used, bal, credit: rawCredit - used };
+    }).filter((r) => r.bal !== 0).sort((a, b) => b.bal - a.bal || a.p.name.localeCompare(b.p.name));
     const limit = typeof setting?.value === 'number' ? setting.value : DASHBOARD_ALERT_DEFAULTS.cashDays;
     const aging = (orders: typeof unpaid) => { const b = [0, 0, 0, 0]; for (const o of orders) b[agingBucket(ageDays(o.at))]! += o.remaining; return b.map(fromMinor); };
-    const late = (orders: typeof unpaid) => !!orders[0] && ageDays(orders[0].at) > limit;
+    const late = (r: (typeof rows)[number]) => r.bal > 0 && !!r.orders[0] && ageDays(r.orders[0].at) > limit;
     const sum = (f: (r: (typeof rows)[number]) => number) => fromMinor(rows.reduce((n, r) => n + f(r), 0));
     return {
-      overdueAfterDays: limit, overduePartners: rows.filter((r) => late(r.orders)).length, aging: aging(rows.flatMap((r) => r.orders)),
+      overdueAfterDays: limit, overduePartners: rows.filter(late).length, aging: aging(rows.flatMap((r) => r.orders)),
       rows: rows.map((r) => ({
-        aging: aging(r.orders), overdue: late(r.orders), id: r.p.id, name: r.p.name, kind: r.p.kind, phone: r.p.phone, owed: fromMinor(r.owed), credit: fromMinor(r.credit), balance: fromMinor(r.bal), oldestDays: r.orders[0] ? ageDays(r.orders[0].at) : 0,
+        aging: aging(r.orders), overdue: late(r), id: r.p.id, name: r.p.name, kind: r.p.kind, phone: r.p.phone, owed: fromMinor(r.owed), credit: fromMinor(r.credit), balance: fromMinor(r.bal), oldestDays: r.orders[0] ? ageDays(r.orders[0].at) : 0,
         orders: r.orders.map((o) => ({ orderId: o.orderId, orderNumber: orderNumber(o.number), outcomeAt: o.at.toISOString(), ageDays: ageDays(o.at), charged: fromMinor(o.owed), paid: fromMinor(o.paid), remaining: fromMinor(o.remaining) })),
       })),
       totals: { partners: rows.length, orders: rows.reduce((n, r) => n + r.orders.length, 0), owed: sum((r) => r.owed), credit: sum((r) => r.credit), balance: sum((r) => r.bal) },

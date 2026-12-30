@@ -5,7 +5,7 @@ import { AuditService } from '../../common/audit.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
 import { StorageService } from '../../infra/storage.service.js';
-import { momentOf, postAccountTx, reverseAccountTx } from '../accounts/post.js';
+import { closedThrough, momentOf, postAccountTx, reverseAccountTx } from '../accounts/post.js';
 import { dhakaDay, fieldError } from '../purchases/purchases.service.js';
 import { paged, slice, type Paging } from '../reports/range.js';
 
@@ -30,8 +30,8 @@ const currentMonth = () => dhakaDay(new Date()).slice(0, 7);
 const monthOf = (d: Date) => iso(d).slice(0, 7);
 const lastDay = (m: string) => { const [y, n] = m.split('-').map(Number); return iso(new Date(Date.UTC(y!, n!, 0))); };
 
-/** The current month as a pair of days: the default range of both reports. */
-export function thisMonth() { const m = currentMonth(); return { from: `${m}-01`, to: lastDay(m) }; }
+/** The current month so far as a pair of days: the default range of both reports. */
+export function thisMonth() { const today = dhakaDay(new Date()); return { from: `${today.slice(0, 7)}-01`, to: today }; }
 
 /** `receipt` is the file name the admin image route serves; the storage key never leaves the server. `editable` is false once the month has closed. */
 const view = ({ receiptKey, createdBy, updatedBy, decidedBy, amount, date, recurringId, recurringMonth: _m, deletedById: _d, deletedAt: _a, deleteReason: _r, ...e }: Row, isOpen: (month: string) => boolean) => ({
@@ -124,8 +124,9 @@ export class ExpensesService {
   /* ---------- Writing ---------- */
 
   private async check(b: ExpenseInput, isOpen: (m: string) => boolean, kept?: string) {
-    if (!(await this.categories()).includes(b.category)) throw fieldError('category', 'Choose a category from the list in App settings');
+    if (b.category !== kept && !(await this.categories()).includes(b.category)) throw fieldError('category', 'Choose a category from the list in App settings');
     if (b.category !== kept && (await this.policy()).courierCategories.some((c) => c.toLowerCase() === b.category.toLowerCase())) throw fieldError('category', 'Net profit already takes courier fees from the Pathao payouts, so they are not entered as an expense');
+    if (b.date > dhakaDay(new Date())) throw fieldError('date', 'The expense date cannot be in the future');
     if (!isOpen(b.date.slice(0, 7))) throw fieldError('date', `${b.date.slice(0, 7)} is closed: choose a date in an open month`);
   }
 
@@ -190,12 +191,21 @@ export class ExpensesService {
         // Without a wallet in the request, a changed method goes to that method's default wallet; otherwise the wallet stays.
         const wanted = b.accountId === undefined ? (method === old.paymentMethod ? old.accountId : null) : b.accountId;
         if (wanted && wanted !== old.accountId && !(await tx.financialAccount.count({ where: { id: wanted, isActive: true } }))) throw fieldError('accountId', 'Choose an active wallet');
+        const defaultWallet = !wanted && method ? await tx.financialAccount.findFirst({ where: { defaultForMethod: method, isActive: true }, select: { id: true } }) : null;
+        const effectiveAccountId = wanted ?? defaultWallet?.id ?? null;
         const raised = toMinor(b.amount) > minor(old.amount);
         const status: ExpenseStatus = old.status === 'APPROVED' && !(over && raised) ? 'APPROVED' : over ? 'PENDING_APPROVAL' : 'APPROVED';
-        const moved = toMinor(b.amount) !== minor(old.amount) || b.date !== iso(old.date) || method !== old.paymentMethod || wanted !== old.accountId || status !== old.status;
-        if (moved && old.status === 'APPROVED') await reverseAccountTx(tx, { referenceType: 'expense', referenceId: id, note: 'Expense changed', actorId });
+        const moved = toMinor(b.amount) !== minor(old.amount) || b.date !== iso(old.date) || method !== old.paymentMethod || effectiveAccountId !== old.accountId || status !== old.status;
+        if (moved && old.status === 'APPROVED') {
+          // Match the original posting day when still open so historical daily balances & closings never double-deduct.
+          const orig = await tx.accountTransaction.findFirst({ where: { referenceType: 'expense', referenceId: id, reversalOfId: null, reversedBy: null }, select: { accountId: true, occurredAt: true } });
+          const origDay = orig ? dhakaDay(orig.occurredAt) : null;
+          const closed = orig ? await closedThrough(tx, orig.accountId) : null;
+          const occurredAt = orig && (!closed || origDay! > closed) ? orig.occurredAt : undefined;
+          await reverseAccountTx(tx, { referenceType: 'expense', referenceId: id, note: 'Expense changed', actorId, occurredAt });
+        }
         const row = await tx.expense.update({ where: { id }, data: {
-          category: b.category, amount: b.amount, date: utc(b.date), paidBy: b.paidBy, note: b.note, paymentMethod: method, accountId: wanted, status, ...(newKey ? { receiptKey: newKey } : {}), updatedById: actorId,
+          category: b.category, amount: b.amount, date: utc(b.date), paidBy: b.paidBy, note: b.note, paymentMethod: method, accountId: moved ? wanted : old.accountId, status, ...(newKey ? { receiptKey: newKey } : {}), updatedById: actorId,
           ...(status !== old.status ? { decidedById: null, decidedAt: null, rejectReason: null } : {}),
         } });
         const accountId = moved && status === 'APPROVED' ? await this.post(tx, row, wanted, actorId) : row.accountId;
@@ -241,13 +251,15 @@ export class ExpensesService {
       date: f.from || f.to ? { gte: f.from ? utc(f.from) : undefined, lte: f.to ? utc(f.to) : undefined } : undefined,
       OR: f.q ? [{ paidBy: { contains: f.q, mode: 'insensitive' } }, { note: { contains: f.q, mode: 'insensitive' } }] : undefined,
     };
-    const [isOpen, sum, waiting, rows] = await Promise.all([
+    const sumWhere = f.status ? where : { ...where, status: { not: 'REJECTED' as const } };
+    const [isOpen, count, sum, waiting, rows] = await Promise.all([
       this.openMonths(),
-      this.db.expense.aggregate({ where, _count: true, _sum: { amount: true } }),
-      this.db.expense.aggregate({ where: { AND: [where, { status: 'PENDING_APPROVAL' }] }, _count: true, _sum: { amount: true } }),
+      this.db.expense.count({ where }),
+      this.db.expense.aggregate({ where: sumWhere, _sum: { amount: true } }),
+      this.db.expense.aggregate({ where: { ...where, status: 'PENDING_APPROVAL' }, _count: true, _sum: { amount: true } }),
       this.db.expense.findMany({ where, include, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], ...slice(p) }),
     ]);
-    const list = paged(rows.map((r) => view(r, isOpen)), sum._count, p);
+    const list = paged(rows.map((r) => view(r, isOpen)), count, p);
     return { ...list, totalPages: p ? list.totalPages : 1, totalAmount: (sum._sum.amount ?? new Prisma.Decimal(0)).toFixed(2), waiting: { count: waiting._count, amount: (waiting._sum.amount ?? new Prisma.Decimal(0)).toFixed(2) } };
   }
 
@@ -308,10 +320,11 @@ export class ExpensesService {
   }
 
   async saveRecurring(id: string | null, { accountId, ...b }: RecurringExpenseInput, actorId: string, ip?: string) {
-    if (!(await this.categories()).includes(b.category)) throw fieldError('category', 'Choose a category from the list in App settings');
-    if (accountId && !(await this.db.financialAccount.count({ where: { id: accountId, isActive: true } }))) throw fieldError('accountId', 'Choose an active wallet');
     const before = id ? await this.db.recurringExpense.findUnique({ where: { id } }) : null;
     if (id && !before) throw new NotFoundException('Recurring expense not found');
+    if (b.category !== before?.category && !(await this.categories()).includes(b.category)) throw fieldError('category', 'Choose a category from the list in App settings');
+    if (b.category !== before?.category && (await this.policy()).courierCategories.some((c) => c.toLowerCase() === b.category.toLowerCase())) throw fieldError('category', 'Net profit already takes courier fees from the Pathao payouts, so they are not entered as an expense');
+    if (accountId && accountId !== before?.accountId && !(await this.db.financialAccount.count({ where: { id: accountId, isActive: true } }))) throw fieldError('accountId', 'Choose an active wallet');
     const data = { ...b, accountId: accountId ?? null };
     const r = id ? await this.db.recurringExpense.update({ where: { id }, data }) : await this.db.recurringExpense.create({ data });
     await this.audit.log(actorId, id ? 'expense.recurring.update' : 'expense.recurring.create', 'RecurringExpense', r.id, before ?? undefined, r, ip);

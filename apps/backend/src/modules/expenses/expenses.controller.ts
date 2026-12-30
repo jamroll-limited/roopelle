@@ -144,10 +144,11 @@ export class ExpensesController {
     const { from, to } = span(q); const r = await this.profit.report(from, to, 1, 1); const was = r.previous;
     await this.audit.log(req.user!.id, 'net-profit.export', 'Report', null, undefined, { from, to }, req.ip);
     const line = (label: string, pick: (f: typeof was) => string | null) => [label, pick(r) ?? '', pick(was) ?? ''];
+    const neg = (v: string) => (v === '0.00' ? '0.00' : v.startsWith('-') ? v.slice(1) : `-${v}`);
     this.file(res, `net-profit-${from}-to-${to}.csv`, csv(['Profit and loss', `${from} to ${to}`, `${was.from} to ${was.to}`], [
-      line('Sales of delivered orders', (f) => f.sales), line('Returns after delivery', (f) => `-${f.returns}`), line('Refunds beyond returned goods', (f) => `-${f.refunds}`), line('Net sale', (f) => f.netSale), line('Cost of goods', (f) => `-${f.cogs}`),
-      line('Gross profit', (f) => f.grossProfit), line('Gross margin %', (f) => f.grossMargin), line('Pathao delivery fees', (f) => `-${f.courierDelivery}`), line('Pathao COD fees', (f) => `-${f.courierCod}`), line('Payment gateway fees', (f) => `-${f.gatewayFees}`),
-      line('Transfer fees', (f) => `-${f.transferFees}`), line('Expenses', (f) => `-${f.expenses}`), line('Stock adjustment loss', (f) => `-${f.adjustmentLoss}`), line('Net profit', (f) => f.netProfit), line('Net margin %', (f) => f.netMargin),
+      line('Sales of delivered orders', (f) => f.sales), line('Returns after delivery', (f) => neg(f.returns)), line('Refunds beyond returned goods', (f) => neg(f.refunds)), line('Net sale', (f) => f.netSale), line('Cost of goods', (f) => neg(f.cogs)),
+      line('Gross profit', (f) => f.grossProfit), line('Gross margin %', (f) => f.grossMargin), line('Pathao delivery fees', (f) => neg(f.courierDelivery)), line('Pathao COD fees', (f) => neg(f.courierCod)), line('Payment gateway fees', (f) => neg(f.gatewayFees)),
+      line('Transfer fees', (f) => neg(f.transferFees)), line('Expenses', (f) => neg(f.expenses)), line('Stock adjustment loss', (f) => neg(f.adjustmentLoss)), line('Net profit', (f) => f.netProfit), line('Net margin %', (f) => f.netMargin),
       [], ['Expenses by category', 'Total', 'Count'], ...r.expenseRows.map((x) => [x.category, x.total, x.count]),
     ]));
   }

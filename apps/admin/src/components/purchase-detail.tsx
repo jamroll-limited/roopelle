@@ -161,16 +161,16 @@ function HoldCard({ p, send, manage }: CardProps & { manage: boolean }) {
 /* ---------- approval ---------- */
 
 function ApproveCard({ p, send }: CardProps) {
-  const { can } = useAdmin(); const [open, setOpen] = useState(false); const [paidNow, setPaidNow] = useState(''); const [method, setMethod] = useState('CASH'); const paid = money(paidNow); const units = unitsOf(p);
+  const { can } = useAdmin(); const [open, setOpen] = useState(false); const [paidNow, setPaidNow] = useState(''); const [method, setMethod] = useState('CASH'); const trimmed = paidNow.trim(); const paid = money(trimmed); const hasPaidInput = trimmed !== '' && !/^0+(\.0+)?$/.test(trimmed); const units = unitsOf(p);
   return <Card tone="ok" title="All products passed QA">
     <p>All products passed QA. Waiting for Super Admin approval to update stock.</p>
     {can(P.PURCHASE_APPROVE) ? <div><button type="button" className="btn" onClick={() => setOpen(true)}>Approve &amp; Update Stock</button></div> : <p className="font-semibold">Waiting for Super Admin approval</p>}
-    <Dialog open={open} onClose={() => { setOpen(false); setPaidNow(''); setMethod('CASH'); }} title={`Approve ${p.purchaseNumber}`} wide><Form className="grid gap-4" onSubmit={(v) => send('approve', { note: v.note, ...(paid > 0 ? { paidNow, paymentMethod: method, paymentReference: v.paymentReference, accountId: v.accountId } : {}) }, 'Purchase approved, stock updated')}>{({ busy, error }) => <>
+    <Dialog open={open} onClose={() => { setOpen(false); setPaidNow(''); setMethod('CASH'); }} title={`Approve ${p.purchaseNumber}`} wide><Form className="grid gap-4" onSubmit={(v) => send('approve', { note: v.note, ...(hasPaidInput ? { paidNow: trimmed, paymentMethod: method, paymentReference: v.paymentReference, accountId: v.accountId } : {}) }, 'Purchase approved, stock updated')}>{({ busy, error }) => <>
       <p>This cannot be undone. It adds the units below to stock, sets the cost prices, and adds {formatBDT(p.total)} to what you owe {p.supplier.name}.</p>
       <Table heads={['Product', 'Batch', 'Expiry', 'Added to stock']} empty="">{[...p.lines.map((l) => <tr key={l.id}><td>{nameOf(l)}</td><td>{l.batchCode}</td><td className="whitespace-nowrap">{l.expiresAt ? day(l.expiresAt) : '—'}</td><td className="font-semibold text-ink">+{l.quantity}</td></tr>), <tr key="total" className="font-semibold text-ink"><td colSpan={3}>Total</td><td>+{units}</td></tr>]}</Table>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field name="paidNow" label="Pay supplier now" optional inputMode="decimal" placeholder="0.00" hint="Leave empty to pay later. The rest stays owed to the supplier." value={paidNow} onChange={(e) => setPaidNow(e.target.value)} />
-        {paid > 0 && <><Field name="paymentMethod" label="Paid by" as="select" value={method} onChange={(e) => setMethod(e.target.value)}>{SUPPLIER_PAYMENT_METHODS.map((m) => <option key={m} value={m}>{label(m)}</option>)}</Field><Field name="paymentReference" label="Payment reference" optional maxLength={120} /><WalletField method={method} label="Paid from" /></>}
+        <Field name="paidNow" label="Pay supplier now" optional inputMode="decimal" pattern="\d{1,10}(\.\d{1,2})?" placeholder="0.00" hint="Leave empty to pay later. The rest stays owed to the supplier." value={paidNow} onChange={(e) => setPaidNow(e.target.value)} />
+        {(paid > 0 || hasPaidInput) && <><Field name="paymentMethod" label="Paid by" as="select" value={method} onChange={(e) => setMethod(e.target.value)}>{SUPPLIER_PAYMENT_METHODS.map((m) => <option key={m} value={m}>{label(m)}</option>)}</Field><Field name="paymentReference" label="Payment reference" optional maxLength={120} /><WalletField method={method} label="Paid from" /></>}
       </div>
       <Field name="note" label="Approval note" optional maxLength={500} />
       {error}
