@@ -3,7 +3,7 @@ import { BadRequestException, ConflictException, Controller, Delete, ForbiddenEx
 import { ALL_PERMISSIONS, bannerInputSchema, checkOrderSmsTemplate, confirmDeliveryQuery, couponInputSchema, CUTOFF_KEY, customDeliveryManSchema, customDeliveryStatusUpdateSchema, directHandOverSchema, discountInputSchema, homepageSectionInputSchema, manualOrderSchema, moneySchema, needsConfirmPermission, orderCancelSchema, orderConfirmSchema, orderRejectSchema, orderStatusUpdateSchema, packagingInputSchema, PERMISSIONS as P, shipmentInputSchema, slugSchema, staffCreateSchema, staffUpdateSchema } from "@roopelle/shared";
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
-import { RequirePermission, type AppRequest } from '../../common/auth.js';
+import { RequireAnyPermission, RequirePermission, type AppRequest } from '../../common/auth.js';
 import { ZBody, ZQuery } from '../../common/zod.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
@@ -14,6 +14,7 @@ import { AggregateService } from '../catalog/aggregate.service.js';
 import { imageUpload } from '../content/content.controller.js';
 import { AdvancesService } from '../orders/advances.service.js';
 import { orderInclude, OrdersService, orderNumber } from '../orders/orders.service.js';
+import { paystation } from '../orders/payments.js';
 import { rates } from '../customers/customers.controller.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { DashboardService } from '../dashboard/dashboard.service.js';
@@ -54,8 +55,20 @@ export class AdminStoreController {
 
   /* ---------- dashboard ---------- */
   @RequirePermission(P.ORDER_VIEW) @Get('dashboard') async dashboard() {
-    const recent = await this.db.order.findMany({ orderBy: { placedAt: 'desc' }, take: 8, select: { id: true, number: true, status: true, grandTotal: true, placedAt: true } });
+    const recent = await this.db.order.findMany({ orderBy: { placedAt: 'desc' }, take: 8, select: { id: true, number: true, status: true, paymentMethod: true, paymentStatus: true, grandTotal: true, placedAt: true } });
     return { recentOrders: recent.map((o) => ({ ...o, orderNumber: orderNumber(o.number) })) };
+  }
+
+  /* ---------- PayStation setup & sync ---------- */
+  @RequirePermission(P.SETTINGS_EDIT) @Get('payments/paystation/setup') paystationSetup() { return this.orders.paystationSetup(); }
+  @RequirePermission(P.SETTINGS_EDIT) @HttpCode(200) @Post('payments/paystation/check') async paystationCheck() {
+    if (!paystation.enabled()) throw new BadRequestException('PayStation credentials are not configured on the server');
+    return paystation.check();
+  }
+  @RequireAnyPermission(P.SETTINGS_EDIT, P.ORDER_EDIT) @HttpCode(200) @Post('payments/paystation/sync') async paystationSync(@Req() req: AppRequest) {
+    const res = await this.orders.syncPaystationNow();
+    await this.log(req, 'payment.paystation.sync', 'Payment', null, res);
+    return res;
   }
 
   /* ---------- orders ---------- */
@@ -92,7 +105,7 @@ export class AdminStoreController {
     const customer = u ? { ...u, successRate: rates(u).successRate, risky: u.tag === 'RISKY' || (u.deliveredCount + u.returnedCount >= t.riskyMinOrders && (rates(u).successRate ?? 100) < t.riskyRate), riskyRate: t.riskyRate } : null;
     const { handoverItems, ...rest } = o;
     const deliveryMan = o.customDeliveryManName ? { partnerId: o.customDeliveryPartnerId, partner: o.customDeliveryPartner, name: o.customDeliveryManName, phone: o.customDeliveryManPhone, note: o.customDeliveryManNote, status: o.customDeliveryStatus, custom: !o.customDeliveryPartnerId } : null;
-    return { ...rest, orderNumber: orderNumber(o.number), customer, deliveryMan, hasOpenHandover: handoverItems.length > 0, money: await this.advances.money(id) };
+    return { ...rest, orderNumber: orderNumber(o.number), customer, deliveryMan, hasOpenHandover: handoverItems.length > 0, money: await this.advances.money(id), onlinePayment: o.paymentMethod !== 'cod' ? await this.orders.gatewayDetails(id) : null };
   }
   @RequirePermission(P.ORDER_EDIT) @Put('orders/:id/delivery-man') async deliveryMan(@Param('id') id: string, @ZBody(customDeliveryManSchema) b: z.infer<typeof customDeliveryManSchema>, @Req() req: AppRequest) {
     const deliveryMan = await this.orders.assignDeliveryMan(id, req.user!.id, b, req.user);
@@ -107,6 +120,11 @@ export class AdminStoreController {
   @RequirePermission(P.ORDER_EDIT) @HttpCode(200) @Post('orders/:id/hand-over') async handOverDirect(@Param('id') id: string, @ZBody(directHandOverSchema) b: z.infer<typeof directHandOverSchema>, @Req() req: AppRequest) {
     const res = await this.orders.handOverDirect(id, req.user!.id, b, req.user);
     await this.log(req, 'order.hand-over', 'Order', id, { status: res.status, deliveryMan: res.deliveryMan });
+    return res;
+  }
+  @RequireAnyPermission(P.ORDER_EDIT, P.ORDER_CONFIRM) @HttpCode(200) @Post('orders/:id/sync-payment') async syncPayment(@Param('id') id: string, @Req() req: AppRequest) {
+    const res = await this.orders.syncOrderPayment(id);
+    if (res.changed) await this.log(req, 'order.payment.sync', 'Order', id, { paymentStatus: res.paymentStatus, status: res.status });
     return res;
   }
   @RequirePermission(P.ORDER_EDIT) @Patch('orders/:id/status') async status(@Param('id') id: string, @ZBody(orderStatusUpdateSchema) b: z.infer<typeof orderStatusUpdateSchema>, @Req() req: AppRequest) {

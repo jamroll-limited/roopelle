@@ -34,7 +34,7 @@ Before resuming writes, compare per-variant balances, check invoice/barcode cont
 1. Set production variables (`apps/*/.env.example`): `NODE_ENV=production`, `COOKIE_SECURE=true`, `ALLOWED_ORIGINS` (both sites), `STOREFRONT_URL`, `PUBLIC_API_URL`, `MAIL_DRIVER=smtp`, `SMTP_URL`, `TRUST_PROXY`, a random `REVALIDATE_SECRET` (API and storefront).
 2. `API_INTERNAL_URL` and `NEXT_PUBLIC_SITE_URL` are read when the Next.js apps are **built**.
 3. `npx prisma migrate deploy` (the migration `checkout_packaging` makes the order email optional; `product_returns` adds the optional per-product returns text), then `pnpm seed` once with `SEED_ADMIN_*`; remove those variables afterwards.
-4. Proxy `/api/v1/payments/*` on the public host to the API for SSLCommerz callbacks.
+4. Proxy `/api/v1/payments/*` on the public host to the API for SSLCommerz and PayStation callbacks. For PayStation set `PAYSTATION_MERCHANT_ID`, `PAYSTATION_PASSWORD` and `PAYSTATION_SANDBOX=false`, and ask PayStation to register `<PUBLIC_API_URL>/api/v1/payments/paystation/ipn` as the merchant IPN URL. The worker must run: it checks open payments every 5 minutes, so an order is still marked paid when the customer closes the browser. PayStation reports no fee, so enter its fee yourself in the wallet or as an expense.
 5. Check `/api/v1/health`, place a COD order, receive the email, cancel it.
 6. Import products, create the pages `about-us`, `shipping-delivery`, `refund-returns`, `privacy-policy`, `terms-and-conditions`.
 

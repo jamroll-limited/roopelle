@@ -2,7 +2,7 @@
 import { timeLabel } from '@roopelle/shared/cutoff';
 import { formatBDT } from '@roopelle/shared/money';
 import type { CartDTO, CartLineDTO, PaymentMethodDTO, PublicCutoffDTO } from '@roopelle/shared';
-import { Check, X } from 'lucide-react';
+import { Check, Lock, X } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -48,7 +48,7 @@ export function CheckoutView() {
   const toItems = (c: CartDTO): TrackItem[] => c.items.map((i, index) => ({ id: i.sku || i.variantId || i.productId, name: i.name, variant: i.variantName, price: Number(i.unitPrice), quantity: i.quantity, index }));
   // A choice shows at once; when the server has answered, its cart replaces it.
   const chosen = pending > 0 ? picked : {};
-  useEffect(() => { api<PaymentMethodDTO[]>('/checkout/payment-methods').then((m) => { setMethods(m); setPay(m.find((x) => x.available)?.id ?? ''); }, (e: Error) => setMethodError(e.message)); }, []);
+  useEffect(() => { api<PaymentMethodDTO[]>('/checkout/payment-methods').then((m) => { setMethods(m); setPay((m.find((x) => x.id === 'cod' && x.available) ?? m.find((x) => x.available))?.id ?? ''); }, (e: Error) => setMethodError(e.message)); }, []);
   useEffect(() => { if (user) api<Record<string, string>[]>('/account/addresses').then(setSaved, () => setSaved([])); }, [user]);
   useEffect(() => {
     if (!ready || !cart?.items.length || trackedCheckout.current) return;
@@ -62,12 +62,18 @@ export function CheckoutView() {
     trackAddShippingInfo(toItems(cart), Number(cart.grandTotal), zone, cart.coupon?.code);
   }, [cart]);
   const district = chosen.district ?? cart?.district ?? ''; const policeStationId = chosen.policeStationId ?? cart?.policeStationId ?? '';
+  const codBlocked = cart?.delivery?.codAllowed === false;
+  useEffect(() => {
+    if (!codBlocked || pay !== 'cod' || !methods) return;
+    const alt = methods.find((x) => x.id !== 'cod' && x.available);
+    setPay(alt?.id ?? '');
+  }, [codBlocked, pay, methods]);
   const draft = useIncompleteCheckout(cart, { district, policeStationId, packagingOptionId: chosen.packagingOptionId ?? cart?.selectedPackagingId ?? undefined, paymentMethod: pay });
   // Saved addresses load before the form is shown, so they never replace something already typed.
   if (!ready || (user && !saved) || (adding > 0 && !cart?.items.length)) return <div aria-busy className="h-96 animate-pulse bg-mist" />;
   if (!cart?.items.length) return <div className="py-12 text-center"><p className="mb-6 text-lg text-ink">Your cart is empty, so there’s nothing to check out yet.</p><Link href="/shop" className="btn">Browse products</Link></div>;
   const ship = (b: typeof picked, body: object = b) => { setPicked({ ...chosen, ...b }); send(() => api<CartDTO>('/cart/shipping', 'PUT', body)).catch((e: Error) => notify(e.message)); }; const busyCart = pending > 0;
-  const def = saved?.find((a) => a.isDefaultShipping) ?? saved?.[0]; const pack = cart.packagingOptions.find((p) => p.id === (chosen.packagingOptionId ?? cart.selectedPackagingId)); const codBlocked = cart.delivery?.codAllowed === false;
+  const def = saved?.find((a) => a.isDefaultShipping) ?? saved?.[0]; const pack = cart.packagingOptions.find((p) => p.id === (chosen.packagingOptionId ?? cart.selectedPackagingId));
   const row = (l: string, v: string, id: string) => <div className="flex justify-between gap-4 py-2"><dt>{l}</dt><dd className="font-semibold text-brand tabular-nums" data-testid={id}>{v}</dd></div>;
   return (
     <div ref={draft.box} onInput={draft.onInput}><Form className="checkout grid gap-6 lg:grid-cols-2" onSubmit={async (v) => {
@@ -103,11 +109,11 @@ export function CheckoutView() {
           <dl className="py-3">{row(`Subtotal (${cart.itemCount} ${cart.itemCount === 1 ? 'product' : 'products'})`, formatBDT(cart.subtotal), 'subtotal')}{cart.discount && row(`Discount: ${cart.discount.name}`, `−${formatBDT(cart.discount.amount)}`, 'auto-discount')}{cart.coupon && row(`Coupon ${cart.coupon.code}`, cart.coupon.freeShipping ? 'Free delivery' : `−${formatBDT(cart.coupon.discount)}`, 'discount')}{row('Shipping', !policeStationId ? 'Choose an area' : cart.shippingTotal === null ? (busyCart ? 'Calculating…' : 'Not available here') : cost(isZero(cart.shippingTotal), cart.shippingTotal), 'shipping')}{pack && row(`Packaging: ${pack.name}`, cost(isZero(cart.packagingTotal), cart.packagingTotal), 'packaging')}</dl>
           <p className="flex items-baseline justify-between border-y border-line py-4 text-lg text-ink" aria-live="polite"><span>Total</span><span className="text-2xl font-semibold text-brand tabular-nums" data-testid="total">{formatBDT(cart.grandTotal)}</span></p></section>
         {cart.deliveryZones.length > 0 && <section aria-labelledby="co-c" className="border-b border-line py-6"><h2 id="co-c" className="co-h mb-3">Delivery Charge</h2><ul>{cart.deliveryZones.map((z) => <li key={z.id} className={`flex min-h-10 items-center gap-4 pl-3 ${z.isSelected ? 'text-brand' : ''}`}><span className="flex-1">{z.name}{z.isSelected && <span className="sr-only"> (selected)</span>}</span><span className="font-semibold tabular-nums">{cost(z.isFree, z.cost)}</span><span aria-hidden className={`radio ${z.isSelected ? 'radio-on' : ''}`} /></li>)}</ul><p className="mt-2 text-sm">Delivery charge is set automatically from the area you select.{cart.delivery?.estimatedDays && ` Delivery takes ${cart.delivery.estimatedDays}.`}</p></section>}
-        <fieldset className="border-b border-line py-6"><legend className="co-h float-left mb-3 w-full">Select Payment Method</legend><div className="clear-both">{methodError ? <p role="alert" className="text-brand">{methodError}</p> : !methods ? <div aria-busy className="h-24 animate-pulse bg-mist" /> : methods.map((m) => { const off = !m.available || (m.id === 'cod' && codBlocked); const on = pay === m.id; return <div key={m.id}><label className={`flex min-h-11 items-center gap-4 pl-3 ${off ? '' : 'cursor-pointer'} ${on ? 'text-brand' : off ? '' : 'text-ink'}`}><span className="flex-1">{m.label}{off && <span className="ml-2 text-sm">({m.available ? 'not available for this delivery' : 'not connected yet'})</span>}</span><input type="radio" name="pay" className="radio" checked={on} disabled={off} aria-label={m.label} onChange={() => { setPay(m.id); if (lastPaymentTracked.current !== m.id) { lastPaymentTracked.current = m.id; trackAddPaymentInfo(toItems(cart), Number(cart.grandTotal), m.id, cart.coupon?.code); } }} /></label>{on && m.description && <p className="mb-2 rounded bg-mist px-3 py-2.5 text-sm">{m.description}</p>}</div>; })}</div></fieldset>
+        <fieldset className="border-b border-line py-6"><legend className="co-h float-left mb-3 w-full">Select Payment Method</legend><div className="clear-both grid gap-2">{methodError ? <p role="alert" className="text-brand">{methodError}</p> : !methods ? <div aria-busy className="h-24 animate-pulse bg-mist" /> : methods.map((m) => { const off = !m.available || (m.id === 'cod' && codBlocked); const on = pay === m.id; return <div key={m.id} className={`rounded border px-3 py-1 transition-colors ${on ? 'border-[#e5c3cb] bg-soft/45' : 'border-transparent'}`}><label className={`flex min-h-11 items-center gap-4 ${off ? '' : 'cursor-pointer'} ${on ? 'font-medium text-brand' : off ? '' : 'text-ink'}`}><span className="flex flex-1 flex-wrap items-center gap-x-2 gap-y-1"><span>{m.label}</span>{m.id === 'paystation' && m.available && <span className="flex flex-wrap gap-1 text-xs font-normal text-body">{['bKash', 'Nagad', 'Rocket', 'Cards'].map((ch) => <span key={ch} className="rounded bg-white px-1.5 py-0.5 text-ink ring-1 ring-line">{ch}</span>)}</span>}{off && <span className="text-sm font-normal">({m.available ? 'not available for this delivery' : 'not connected yet'})</span>}</span><input type="radio" name="pay" className="radio" checked={on} disabled={off} aria-label={m.label} onChange={() => { setPay(m.id); if (lastPaymentTracked.current !== m.id) { lastPaymentTracked.current = m.id; trackAddPaymentInfo(toItems(cart), Number(cart.grandTotal), m.id, cart.coupon?.code); } }} /></label>{on && m.description && <p className="mb-2 rounded bg-mist px-3 py-2.5 text-sm">{m.description}{m.id === 'paystation' && <span className="mt-1.5 flex items-center gap-1.5 text-xs text-ink"><Lock size={13} aria-hidden className="shrink-0 text-brand" />You will be redirected to PayStation’s secure checkout to complete your payment.</span>}</p>}</div>; })}</div></fieldset>
         <label className="flex items-start gap-3 py-5"><input type="checkbox" name="acceptTerms" required className="tick" /><span className="mark">I agree to the {[['Terms', '/terms-and-conditions'], ['Privacy Policy', '/privacy-policy'], ['Return Policy', '/refund-returns']].map(([l, h], i) => <span key={h}>{i === 2 ? ', and ' : i ? ', ' : ''}<Link href={h} target="_blank" className="font-semibold text-ink underline">{l}</Link></span>)}.</span></label>
         <CutoffNotice />
         {error && <div className="mb-4">{error}</div>}
-        <button className="btn btn-lg w-full rounded" disabled={busy || !!placed || busyCart || !pay}>{busy || placed ? 'Placing order…' : 'Place order'}</button>
+        <button className="btn btn-lg w-full rounded" disabled={busy || !!placed || busyCart || !pay}>{busy || placed ? (pay === 'paystation' ? 'Redirecting to PayStation…' : 'Placing order…') : pay === 'paystation' ? 'Proceed to PayStation' : 'Place order'}</button>
       </div></>}
     </Form></div>
   );

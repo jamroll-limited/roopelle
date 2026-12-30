@@ -16,7 +16,7 @@
 | Product page (to the video reference): gallery, hover zoom, full-screen viewer, neighbours, sharing, sections, star reviews, buy bar, related row | ✅ | Payment marks show only when an online method works, or outside production |
 | Wishlist, cart, merge on login, coupons | ✅ | |
 | Checkout (guest and account), COD | ✅ | Built to the checkout design: packaging, coupon, District and Area (the area decides the Police station and delivery charge), terms. Email is optional; no SMS is sent |
-| PayStation | ❌ | Shown as "not connected yet" outside production, hidden in production. Needs its API documentation and sandbox credentials |
+| PayStation | 🟡 | Hosted checkout, return page, IPN and a 5-minute check of open payments. Sandbox verified; the live account is not. Shown once `PAYSTATION_MERCHANT_ID` and `PAYSTATION_PASSWORD` are set |
 | Online payment (SSLCommerz) | 🟡 | Written from its public interface; **never run against the gateway**. Needs your credentials |
 | Stripe | ❌ | Not added: no credentials or stated need |
 | Order status rules, stock return, tracking | ✅ | Refund records only; it does not send money |

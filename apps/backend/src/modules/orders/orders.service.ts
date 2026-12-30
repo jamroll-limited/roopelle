@@ -1,8 +1,8 @@
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import { BD_PHONE_REGEX, canTransition, fromMinor, isUnpaidOnline, normalizeBdPhone, ORDER_SMS_PURPOSE, ORDER_TRANSITIONS, toMinor, type AssignablePartnerOptionDTO, type CheckoutInput, type CustomDeliveryManDTO, type CustomDeliveryManInput, type CustomDeliveryStatus, type CustomDeliveryStatusUpdateInput, type DeliveryOutcomeInput, type DirectHandOverInput, type ManualOrderInput, type OrderConfirmInput, type OrderStatus, type PartnerKind, type SessionUserDTO } from '@roopelle/shared';
-import { postOnlinePayment } from '../accounts/post.js';
+import { accountBalances, postOnlinePayment } from '../accounts/post.js';
 import { config } from '../../config.js';
-import { hashToken, newToken, type AppRequest } from '../../common/auth.js';
+import { hashToken, newToken, ORDER_ACCESS_COOKIE, type AppRequest } from '../../common/auth.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { escapeHtml, MailService } from '../../infra/mail.service.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
@@ -22,7 +22,7 @@ import { OUTCOME_STATUSES, settleOutcome, type OutcomeStatus, type Settled } fro
 import { closeLeadsForOrder, reopenLeadForOrder } from '../drop/leads.js';
 import { postOutcome } from '../delivery/partner-ledger.js';
 import { assertAssignable, assignablePartner, partnerForStation } from '../delivery/partners.js';
-import { paymentMethods, sslcommerz } from './payments.js';
+import { gateways, paymentMethods, paystation, type GatewayId } from './payments.js';
 
 export const orderNumber = (n: number) => `RP-${n}`;
 export const paymentCancellation = {
@@ -34,6 +34,10 @@ export const paymentCancellation = {
 export const orderInclude = { items: true, addresses: true, advances: verifiedAdvances, payments: { select: { provider: true, status: true, amount: true, createdAt: true } }, shipments: { include: { events: { orderBy: { occurredAt: 'desc' } } } }, statusHistory: { orderBy: { createdAt: 'asc' }, select: { fromStatus: true, toStatus: true, createdAt: true } } } satisfies Prisma.OrderInclude;
 type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 const PAYMENT_WINDOW_MIN = 60;
+/** How long PayStation is still asked about an attempt whose order has already ended, in case the money came in late. */
+const LATE_PAYMENT_MIN = 180;
+/** While PayStation cannot be asked, an order waits past the payment window, up to this. */
+const UNCHECKED_LIMIT_MIN = 24 * 60;
 const fieldError = (path: string, message: string) => new BadRequestException({ message, errors: [{ path, message }] });
 /** A calendar day in Bangladesh, `offsetDays` from today, as YYYY-MM-DD. */
 const dhakaDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
@@ -262,12 +266,13 @@ export class OrdersService implements OnModuleInit {
     const order = await this.db.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true, addresses: true, payments: true } });
     const payment = order.payments[0];
     try {
-      const r = await sslcommerz.init(order, payment.id, order.items.map((i) => i.productName).join(', '));
+      const r = await gateways[payment.provider as GatewayId].init(order, payment.id, order.items.map((i) => i.productName).join(', '));
       await this.db.payment.update({ where: { id: payment.id }, data: { providerRef: r.sessionKey, transactions: { create: { type: 'INIT', status: 'SUCCESS', amount: payment.amount } } } });
       return r.url;
     } catch (e) {
+      this.log.warn(`Payment for ${orderNumber(order.number)} not started: ${String((e as Error).cause ?? (e as Error).message)}`);
       await this.failPayment(orderId, paymentCancellation.start);
-      throw e;
+      throw e instanceof HttpException ? e : new BadGatewayException('Online payment is temporarily unavailable');
     }
   }
 
@@ -275,16 +280,19 @@ export class OrdersService implements OnModuleInit {
    * Called from return URL and IPN. Idempotent. Marks paid only after provider validation of amount + currency + transaction, which is what
    * lets the order into the Pending queue. A failed or cancelled attempt ends the unpaid order instead (forging that only cancels an unpaid order).
    */
-  async confirmOnlinePayment(paymentId: string, valId: string | undefined, gatewayStatus?: string) {
-    const payment = await this.db.payment.findFirst({ where: { id: paymentId, provider: 'sslcommerz' }, include: { order: true } });
-    if (!payment || !sslcommerz.enabled()) throw new NotFoundException();
+  async confirmOnlinePayment(provider: GatewayId, paymentId: string, valId?: string, gatewayStatus?: string) {
+    const payment = await this.db.payment.findFirst({ where: { id: paymentId, provider }, include: { order: true } });
+    if (!payment || !gateways[provider].enabled()) throw new NotFoundException();
     if (payment.status === 'PAID') return payment.order;
-    if (!valId) {
-      const s = String(gatewayStatus ?? '').toUpperCase();
+    const ended = async () => {
+      const s = String(gatewayStatus ?? '').toUpperCase().replace('CANCELED', 'CANCELLED');
       if ((s === 'FAILED' || s === 'CANCELLED') && isUnpaidOnline(payment.order)) await this.failPayment(payment.orderId, paymentCancellation[s]);
       return payment.order;
-    }
-    const v = await sslcommerz.validate(valId);
+    };
+    // PayStation is asked by our own invoice number, so also when the callback says the payment failed.
+    if (provider === 'sslcommerz' && !valId) return ended();
+    const v = provider === 'paystation' ? await paystation.validate(payment.id) : await gateways.sslcommerz.validate(valId!);
+    if (provider === 'paystation' && !v.valid) return ended();
     const ok = v.valid && v.transactionId === payment.id && v.currency === payment.currency && v.amountMinor === toMinor(payment.amount);
     await this.db.paymentTransaction.create({ data: { paymentId, type: 'VALIDATE', status: ok ? 'VALID' : 'REJECTED', amount: fromMinor(v.amountMinor), payload: v.raw as Prisma.InputJsonObject } });
     if (!ok) return payment.order;
@@ -296,7 +304,9 @@ export class OrdersService implements OnModuleInit {
       if (!won.count) return false;
       const order = await tx.order.update({ where: { id: orderId }, data: { paymentStatus: 'PAID' }, select: { status: true, number: true } });
       // The money came in even when the order was cancelled meanwhile; giving it back is a Refund.
-      await postOnlinePayment(tx, { paymentId, orderNumber: orderNumber(order.number), amount: v.amountMinor, storeAmount: v.raw.store_amount });
+      const label = gateways[provider].label;
+      const channel = typeof v.raw.card_type === 'string' && v.raw.card_type ? ` (${v.raw.card_type})` : '';
+      await postOnlinePayment(tx, { paymentId, orderNumber: orderNumber(order.number), amount: v.amountMinor, storeAmount: v.raw.store_amount, note: `${label}${channel}` });
       if (order.status !== 'PENDING') {
         await tx.orderNote.create({ data: { orderId, body: `Payment received while order was ${order.status}. Refund or review required.` } });
         return false;
@@ -304,6 +314,7 @@ export class OrdersService implements OnModuleInit {
       await tx.orderLog.create({ data: { orderId, actorId: null, field: 'paymentStatus', fromValue: payment.order.paymentStatus, toValue: 'PAID', note: 'Payment confirmed' } });
       return true;
     });
+    await this.redis.invalidate('dashboard');
     if (notify) {
       const paidOrder = await this.db.order.findUniqueOrThrow({ where: { id: payment.orderId }, include: orderInclude });
       await this.sendOrderEmail(paidOrder, 'paid');
@@ -330,7 +341,10 @@ export class OrdersService implements OnModuleInit {
 
   /** A payment that failed or could not start: the unpaid order is Cancelled with that reason. No stock was taken for it, so none is given back. */
   private async failPayment(orderId: string, note: string) {
-    try { await this.sendOrderEmail(await this.change(orderId, 'CANCELLED', null, note, false, { onlyUnpaid: true }), 'payment_failed'); } catch (e) { this.log.warn((e as Error).message); }
+    try {
+      await this.sendOrderEmail(await this.change(orderId, 'CANCELLED', null, note, false, { onlyUnpaid: true }), 'payment_failed');
+      await this.redis.invalidate('dashboard');
+    } catch (e) { this.log.warn((e as Error).message); }
   }
 
   private async afterStockChange(productIds: (string | null)[]) {
@@ -913,9 +927,84 @@ export class OrdersService implements OnModuleInit {
     return { id: orderId, status: 'HANDED_OVER' as const, deliveryMan: handed.deliveryMan };
   }
 
+  /**
+   * Asks PayStation about every attempt it has not confirmed yet, so an order is paid here even when the customer closed the browser and no IPN came.
+   * Returns the orders that could not be checked: those must not be ended as unpaid.
+   */
+  async syncPaystation(minAgeMin = 2): Promise<Set<string>> {
+    const unknown = new Set<string>(); if (!paystation.enabled()) return unknown;
+    const ago = (min: number) => new Date(Date.now() - min * 60_000);
+    // For automatic polling, the first minutes belong to the customer on PayStation's page; manual admin sync checks all open attempts immediately.
+    const open = await this.db.payment.findMany({ where: { provider: 'paystation', status: { in: ['PENDING', 'FAILED'] }, ...(minAgeMin > 0 ? { createdAt: { lt: ago(minAgeMin) } } : {}), OR: [{ status: 'PENDING' }, { createdAt: { gt: ago(LATE_PAYMENT_MIN) } }] }, orderBy: { createdAt: 'asc' }, select: { id: true, orderId: true } });
+    for (let i = 0; i < open.length; i += 5) await Promise.all(open.slice(i, i + 5).map((p) => this.confirmOnlinePayment('paystation', p.id).catch((e: Error) => { unknown.add(p.orderId); this.log.warn(`PayStation check of payment ${p.id}: ${e.message}`); })));
+    return unknown;
+  }
+
+  /** Manual staff check of one order's PayStation payment against PayStation's live transaction-status API. */
+  async syncOrderPayment(orderId: string) {
+    const o = await this.db.order.findUnique({ where: { id: orderId }, include: { payments: { where: { provider: 'paystation' }, orderBy: { createdAt: 'desc' }, take: 1 } } });
+    if (!o) throw new NotFoundException('Order not found');
+    const payment = o.payments[0];
+    if (o.paymentMethod !== 'paystation' || !payment) throw new BadRequestException('This order does not use PayStation');
+    if (!paystation.enabled()) throw new BadRequestException('PayStation credentials are not configured on the server');
+    const before = o.paymentStatus;
+    if (payment.status !== 'PAID') await this.confirmOnlinePayment('paystation', payment.id);
+    const fresh = await this.db.order.findUniqueOrThrow({ where: { id: orderId }, select: { id: true, number: true, status: true, paymentStatus: true } });
+    return { id: fresh.id, orderNumber: orderNumber(fresh.number), status: fresh.status, paymentStatus: fresh.paymentStatus, changed: fresh.paymentStatus !== before, onlinePayment: await this.gatewayDetails(orderId) };
+  }
+
+  /** Manual staff sync of all open PayStation attempts from Admin Settings. */
+  async syncPaystationNow() {
+    if (!paystation.enabled()) throw new BadRequestException('PayStation credentials are not configured on the server');
+    const ago = (min: number) => new Date(Date.now() - min * 60_000);
+    const open = await this.db.payment.findMany({ where: { provider: 'paystation', status: { in: ['PENDING', 'FAILED'] }, OR: [{ status: 'PENDING' }, { createdAt: { gt: ago(LATE_PAYMENT_MIN) } }] }, orderBy: { createdAt: 'asc' }, select: { id: true, orderId: true } });
+    let confirmed = 0; let failed = 0;
+    for (let i = 0; i < open.length; i += 5) {
+      await Promise.all(open.slice(i, i + 5).map(async (p) => {
+        try {
+          await this.confirmOnlinePayment('paystation', p.id);
+          const now = await this.db.payment.findUnique({ where: { id: p.id }, select: { status: true } });
+          if (now?.status === 'PAID') confirmed++;
+        } catch (e) {
+          failed++;
+          this.log.warn(`PayStation manual check of payment ${p.id}: ${(e as Error).message}`);
+        }
+      }));
+    }
+    return { checked: open.length, confirmed, failed };
+  }
+
+  /** Live configuration summary for Admin Settings → PayStation setup. */
+  async paystationSetup() {
+    const missingConfig: string[] = [];
+    if (!config.PAYSTATION_MERCHANT_ID) missingConfig.push('PAYSTATION_MERCHANT_ID');
+    if (!config.PAYSTATION_PASSWORD) missingConfig.push('PAYSTATION_PASSWORD');
+    const [awaitingCount, gw] = await Promise.all([
+      this.db.order.count({ where: { status: 'PENDING', paymentMethod: 'paystation', paymentStatus: { not: 'PAID' } } }),
+      this.db.financialAccount.findFirst({ where: { type: 'GATEWAY', isActive: true }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, provider: true } }),
+    ]);
+    let gatewayWallet: { id: string; name: string; provider: string | null; balance: string } | null = null;
+    if (gw) {
+      const bal = (await accountBalances(this.db, { accountId: gw.id })).get(gw.id) ?? 0;
+      gatewayWallet = { ...gw, balance: fromMinor(bal) };
+    }
+    const base = config.PUBLIC_API_URL.replace(/\/$/, '');
+    return {
+      configured: paystation.enabled(),
+      mode: config.PAYSTATION_SANDBOX ? ('sandbox' as const) : ('production' as const),
+      merchantId: config.PAYSTATION_MERCHANT_ID ?? null,
+      missingConfig,
+      returnUrl: `${base}/api/v1/payments/paystation/return`,
+      ipnUrl: `${base}/api/v1/payments/paystation/ipn`,
+      awaitingCount,
+      gatewayWallet,
+    };
+  }
+
   async expireUnpaid() {
-    const stale = await this.db.order.findMany({ where: { status: 'PENDING', paymentMethod: { not: 'cod' }, paymentStatus: { not: 'PAID' }, placedAt: { lt: new Date(Date.now() - PAYMENT_WINDOW_MIN * 60_000) } }, select: { id: true } });
-    for (const o of stale) await this.change(o.id, 'CANCELLED', null, paymentCancellation.expired, true, { onlyUnpaid: true }).catch((e: Error) => this.log.warn(e.message));
+    const unknown = await this.syncPaystation(); const limit = Date.now() - UNCHECKED_LIMIT_MIN * 60_000;
+    const stale = await this.db.order.findMany({ where: { status: 'PENDING', paymentMethod: { not: 'cod' }, paymentStatus: { not: 'PAID' }, placedAt: { lt: new Date(Date.now() - PAYMENT_WINDOW_MIN * 60_000) } }, select: { id: true, placedAt: true } });
+    for (const o of stale) if (!unknown.has(o.id) || o.placedAt.getTime() < limit) await this.change(o.id, 'CANCELLED', null, paymentCancellation.expired, true, { onlyUnpaid: true }).catch((e: Error) => this.log.warn(e.message));
   }
 
   private async sendOrderEmail(o: Prisma.OrderGetPayload<{ include: { items: true } }>, event: string) {
@@ -937,18 +1026,28 @@ export class OrdersService implements OnModuleInit {
     const n = Number(v.replace(/^#?RP-/i, '').trim());
     return Number.isInteger(n) && n > 0 && n < 2_147_483_647 ? n : -1;
   }
-  /** Owner, or holder of the random token issued at checkout. Anyone else gets 404. */
-  async view(numberStr: string, req: AppRequest, token?: string) {
-    const o = await this.db.order.findUnique({ where: { number: this.parseNumber(numberStr) }, include: orderInclude });
-    const allowed = o && ((req.user && o.userId === req.user.id) || (token && o.accessTokenHash === hashToken(token)));
+  /** Owner, or holder of the random token issued at checkout (in query or the checkout cookie). Anyone else gets 404. */
+  async view(numberStr: string, req: AppRequest, token?: string, check = false) {
+    let o = await this.db.order.findUnique({ where: { number: this.parseNumber(numberStr) }, include: orderInclude });
+    const cookieToken = (req.cookies as Record<string, string> | undefined)?.[ORDER_ACCESS_COOKIE];
+    const presented = token || cookieToken;
+    const allowed = o && ((req.user && o.userId === req.user.id) || (presented && o.accessTokenHash === hashToken(presented)));
     if (!o || !allowed) throw new NotFoundException('Order not found');
+    if (check && o.paymentMethod === 'paystation' && isUnpaidOnline(o) && paystation.enabled()) {
+      const p = await this.db.payment.findFirst({ where: { orderId: o.id, provider: 'paystation' }, orderBy: { createdAt: 'desc' }, select: { id: true } });
+      if (p) {
+        await this.confirmOnlinePayment('paystation', p.id).catch((e: Error) => this.log.warn(`PayStation check on order view ${orderNumber(o!.number)}: ${e.message}`));
+        o = await this.db.order.findUniqueOrThrow({ where: { id: o.id }, include: orderInclude });
+      }
+    }
     return { ...orderDto(o), paidInAdvance: fromMinor(verifiedTotal(o.advances)), onlinePayment: o.paymentMethod !== 'cod' && o.paymentStatus === 'PAID' ? await this.gatewayDetails(o.id) : null };
   }
-  /** What the gateway reported for a paid order, for the customer's receipt: its transaction ID and the card or wallet type. No card number is stored. */
-  private async gatewayDetails(orderId: string) {
+  /** What the gateway reported for a paid order, for the customer's receipt and the staff order page: its transaction ID and the card or wallet type. No card number is stored. */
+  async gatewayDetails(orderId: string) {
     const tx = await this.db.paymentTransaction.findFirst({ where: { payment: { orderId }, type: 'VALIDATE', status: 'VALID' }, orderBy: { createdAt: 'desc' }, select: { payload: true } });
     const p = (tx?.payload ?? {}) as Record<string, unknown>; const text = (v: unknown) => (typeof v === 'string' && v ? v : null);
-    return { transactionId: text(p.bank_tran_id), cardType: text(p.card_type) };
+    const payerPhone = text(p.payer_phone);
+    return { transactionId: text(p.bank_tran_id), cardType: text(p.card_type), ...(payerPhone ? { payerPhone } : {}) };
   }
   /** Tracking reveals status only: no address, items or totals. */
   async track(numberStr: string, email?: string, phone?: string) {

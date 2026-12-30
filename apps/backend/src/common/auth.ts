@@ -10,6 +10,7 @@ import { RedisService } from '../infra/redis.service.js';
 export const SESSION_COOKIE = 'rp_session';
 export const CART_COOKIE = 'rp_cart';
 export const WISHLIST_COOKIE = 'rp_wl';
+export const ORDER_ACCESS_COOKIE = 'rp_order_access';
 export const newToken = () => randomBytes(32).toString('base64url');
 export const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 export const cookieOptions = (maxAgeDays?: number) => ({ httpOnly: true, secure: config.COOKIE_SECURE, sameSite: 'lax' as const, path: '/', ...(maxAgeDays ? { maxAge: maxAgeDays * 86_400_000 } : {}) });

@@ -809,7 +809,7 @@ model OrderNote {
 model Payment {
   id           String               @id @default(cuid())
   orderId      String
-  provider     String // cod | sslcommerz | stripe
+  provider     String // cod | paystation | sslcommerz | stripe
   status       PaymentStatus        @default(PENDING)
   amount       Decimal              @db.Decimal(12, 2)
   currency     String               @default("BDT") @db.Char(3)

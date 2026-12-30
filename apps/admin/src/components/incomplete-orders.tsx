@@ -32,7 +32,7 @@ interface Made { id: string; orderNumber: string; problem?: string; confirmLocke
 type Action = 'call' | 'accept' | 'dismiss' | 'assign';
 
 const base = '/admin/drop/incomplete-orders';
-const PAY: Record<string, string> = { cod: 'Cash on delivery', sslcommerz: 'Online payment', stripe: 'Card' };
+const PAY: Record<string, string> = { cod: 'Cash on delivery', paystation: 'PayStation', sslcommerz: 'Online payment', stripe: 'Card' };
 const who = (l: Lead) => l.fullName ?? l.customer?.name ?? 'No name yet';
 const itemName = (i: Item) => (i.variantName ? `${i.productName} – ${i.variantName}` : i.productName);
 const whatsapp = (l: Lead) => `https://wa.me/88${phoneKey(l.phone)}?text=${encodeURIComponent(`Hello${l.fullName ? ` ${l.fullName}` : ''}, this is Roopelle. You left some items in your cart. Can we help you complete the order?`)}`;

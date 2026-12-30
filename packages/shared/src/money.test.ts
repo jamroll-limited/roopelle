@@ -75,7 +75,7 @@ describe('schemas', () => {
     fails({ shippingAddress: { ...order.shippingAddress, area: undefined } });
     fails({ shippingAddress: { ...order.shippingAddress, policeStationId: undefined } });
     fails({ email: undefined, marketingConsent: true });
-    fails({ paymentMethod: 'paystation' });
+    fails({ paymentMethod: 'unknown' });
   });
   it('lists areas for all 64 districts, without repeats', () => {
     expect(Object.keys(BD_AREAS).sort()).toEqual([...BD_DISTRICTS].sort());

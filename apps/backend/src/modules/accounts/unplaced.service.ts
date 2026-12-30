@@ -24,7 +24,7 @@ const UNPLACED = Prisma.sql`
       WHERE p."accountId" IS NULL AND p."reversalOfId" IS NULL AND NOT EXISTS (SELECT 1 FROM "SupplierPayment" x WHERE x."reversalOfId" = p.id)
     UNION ALL SELECT 'expense', e.id, 'Expense, ' || e.category, e.id, 'OUT', e."paymentMethod"::text, e.amount, LEAST((e.date::timestamp + interval '12 hours') AT TIME ZONE 'Asia/Dhaka', now()) FROM "Expense" e WHERE e.status = 'APPROVED' AND e."deletedAt" IS NULL AND e."accountId" IS NULL
     UNION ALL SELECT 'payment', m.id, 'Online payment', m."orderId", 'IN', NULL, m.amount, COALESCE((SELECT min(t."createdAt") FROM "PaymentTransaction" t WHERE t."paymentId" = m.id AND t.type = 'VALIDATE' AND t.status = 'VALID'), m."updatedAt")
-      FROM "Payment" m WHERE m.provider = 'sslcommerz' AND m.status = 'PAID' AND NOT EXISTS (SELECT 1 FROM "AccountTransaction" x WHERE x."referenceType" = 'payment' AND x."referenceId" = m.id)
+      FROM "Payment" m WHERE m.provider <> 'cod' AND m.status = 'PAID' AND NOT EXISTS (SELECT 1 FROM "AccountTransaction" x WHERE x."referenceType" = 'payment' AND x."referenceId" = m.id)
   ),
   u AS (SELECT r.* FROM r CROSS JOIN w LEFT JOIN "FinancialAccount" d ON d."isActive" AND d."defaultForMethod"::text = r.method WHERE (r.at AT TIME ZONE 'Asia/Dhaka')::date >= COALESCE(d."openingDate", w.first))`;
 

@@ -32,6 +32,10 @@ const schema = z.object({
   SSLCOMMERZ_STORE_ID: z.string().optional(),
   SSLCOMMERZ_STORE_PASSWORD: z.string().optional(),
   SSLCOMMERZ_SANDBOX: bool.default(true),
+  /** PayStation shows at checkout once both are set. The sandbox and the live account have different ones. */
+  PAYSTATION_MERCHANT_ID: opt,
+  PAYSTATION_PASSWORD: opt,
+  PAYSTATION_SANDBOX: bool.default(true),
   SMS_DRIVER: z.enum(['memory', 'muthofun']).default(process.env.NODE_ENV === 'test' ? 'memory' : 'muthofun'),
   /** Required for the Muthofun driver; gateway failures are recorded without sensitive response bodies. */
   MUTHOFUN_API_KEY: opt,

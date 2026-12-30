@@ -111,15 +111,15 @@ export function marginOf(part: number, whole: number): string | null {
  * A confirmed online payment arrives in the payment gateway wallet (the oldest active one): the amount in, the gateway's fee out. It runs while a Customer pays, so
  * it never refuses: with no such wallet, before its opening date or on a day already closed nothing is written and the payment is listed as in no wallet.
  */
-export async function postOnlinePayment(tx: Tx, p: { paymentId: string; orderNumber: string; amount: number; storeAmount: unknown }): Promise<void> {
+export async function postOnlinePayment(tx: Tx, p: { paymentId: string; orderNumber: string; amount: number; storeAmount: unknown; note?: string }): Promise<void> {
   const g = await tx.financialAccount.findFirst({ where: { type: 'GATEWAY', isActive: true }, orderBy: { createdAt: 'asc' }, select: { id: true } });
   const a = g && (await wallet(tx, g.id)); const now = new Date(); const closed = a && (await closedThrough(tx, a.id));
   if (!a || !a.isActive || dhaka(now) < iso(a.openingDate) || (closed && dhaka(now) <= closed)) return;
   await postPayment(tx, a.id, p, now, null);
 }
-export async function postPayment(tx: Tx, accountId: string, p: { paymentId: string; orderNumber: string; amount: number; storeAmount: unknown }, occurredAt: Date, actorId: string | null) {
+export async function postPayment(tx: Tx, accountId: string, p: { paymentId: string; orderNumber: string; amount: number; storeAmount: unknown; note?: string }, occurredAt: Date, actorId: string | null) {
   const base = { accountId, referenceType: 'payment', referenceId: p.paymentId, referenceNumber: p.orderNumber, occurredAt, actorId };
-  await postAccountTx(tx, { ...base, direction: 'IN', category: 'ONLINE_PAYMENT', amount: p.amount, note: 'Online payment' });
+  await postAccountTx(tx, { ...base, direction: 'IN', category: 'ONLINE_PAYMENT', amount: p.amount, note: p.note || 'Online payment' });
   const kept = /^\d{1,10}(\.\d{1,2})?$/.test(String(p.storeAmount ?? '')) ? p.amount - toMinor(String(p.storeAmount)) : 0;
   if (kept > 0) await postAccountTx(tx, { ...base, direction: 'OUT', category: 'GATEWAY_FEE', amount: kept, note: 'Payment gateway fee' });
 }

@@ -100,6 +100,8 @@ Every Pathao call goes through one adapter (`apps/backend/src/modules/pathao/ada
 | GET | `/pages/:slug` | public |  |  |
 | POST | `/payments/sslcommerz/ipn` | public |  | A payment validated after cancellation is marked paid and flagged in an order note for refund or review. It does not reopen the order or send a new-order SMS. |
 | POST | `/payments/sslcommerz/return` | public |  | Redirects to `/order/:number?payment=success`, `cancelled` or `failed`; the value only chooses the wording, the page reads the order itself |
+| POST | `/payments/paystation/ipn` | public |  | Unsigned. Only `invoice_number` is read; the payment counts after PayStation's transaction-status answer matches. An error answer makes PayStation retry |
+| GET | `/payments/paystation/return` | public |  | Redirects to `/order/:number?payment=success`, `pending`, `cancelled` or `failed`, after the same check |
 | POST | `/product-requests` | public | `productRequestSchema` | 5 per 3600s |
 | GET | `/redirects` | public | `path` (required, up to 600 characters) | Where an old WooCommerce address now lives: `{ "to": "/product/<slug>" }`, or 404. Only `/product/…`, `/product-category/…` and `/brand/…` addresses are looked up. The path is normalised first (percent-encoding decoded whatever the hex case, lower case, no host, query or trailing slash), so `/product/tulsi-powder-%e0%a6%a4/` and the same with upper-case hex find the same row. Cached for 600s and dropped when rows are loaded. The storefront's `src/proxy.ts` calls it and answers 301; a failed call lets the page render as usual |
 | GET | `/products` | public | `productListQuerySchema` |  |

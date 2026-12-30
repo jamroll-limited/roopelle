@@ -96,7 +96,7 @@ export function Unplaced() {
   return <><Head title="Not in any wallet"><Link href="/accounts" className="btn btn-outline btn-sm">Overview</Link></Head>
     <p className="mb-4 max-w-[80ch]">These records count in orders, ledgers and reports, but no wallet balance includes them. Put each one in the wallet its money really went through. To stop it happening, give every method a default wallet on the <A href="/accounts/wallets">Wallets</A> page.</p>
     <State {...r}>{r.data && <><Table heads={['Date', 'Record', 'Method', 'Money in', 'Money out', ...(manage ? [''] : [])]} empty="All money is in a wallet.">{r.data.items.map((x) => <tr key={x.type + x.id}>
-      <td className="whitespace-nowrap">{date(x.at)}</td><td><A href={x.href}>{x.label}</A></td><td>{x.method ? METHOD_LABEL[x.method] : x.type === 'payment' ? 'SSLCommerz' : '—'}</td>
+      <td className="whitespace-nowrap">{date(x.at)}</td><td><A href={x.href}>{x.label}</A></td><td>{x.method ? METHOD_LABEL[x.method] : x.type === 'payment' ? 'Online payment' : '—'}</td>
       <td className="whitespace-nowrap text-ink tabular-nums">{x.direction === 'IN' ? formatBDT(x.amount) : ''}</td><td className="whitespace-nowrap text-ink tabular-nums">{x.direction === 'OUT' ? formatBDT(x.amount) : ''}</td>
       {manage && <td><Act onClick={() => setCur(x)}>Put in a wallet</Act></td>}</tr>)}</Table><Pager page={r.data.page} totalPages={r.data.totalPages} total={r.data.total} /></>}</State>
     <Dialog open={!!cur} onClose={() => setCur(null)} title="Put in a wallet">{cur && <Form submit="Put in wallet" onSubmit={async (v) => { await api('/admin/accounts/unplaced/place', 'POST', { type: cur.type, id: cur.id, accountId: v.accountId }); setCur(null); notify('Placed in the wallet'); await r.reload(); }}>

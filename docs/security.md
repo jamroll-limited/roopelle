@@ -8,7 +8,7 @@
 | Authorisation | Permission checked in the backend for every admin endpoint; unit costs need `product.cost`; sales reports need `report.view` except area sales and its CSV, which also accept `report.area`; order export needs `order.edit` | yes |
 | Order privacy | Owner, or holder of a one-time random token; others get 404. Tracking needs matching contact and returns no address | yes |
 | Prices, stock, totals, coupons | Computed by the backend under row locks | yes, with concurrent buyers |
-| Payments | Paid only after SSLCommerz validation of transaction, amount and currency. No card data stored | refusal tested; **real gateway not** |
+| Payments | Paid only after SSLCommerz or PayStation itself confirms the transaction, amount and currency. No card data stored | refusal tested; PayStation sandbox paid end to end; **live gateways not** |
 | Injection / XSS | Parameterised SQL; HTML sanitised on save; JSON-LD escaped | yes |
 | Uploads | Type read from content, re-encoded, SVG refused, 10 MB; customer uploads visible to staff only | partly |
 | Coupon limits | Counted by account, email and phone under a row lock | yes |

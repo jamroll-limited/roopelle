@@ -35,7 +35,11 @@ function outcome(o: OrderDTO): Outcome {
 }
 const when = (d: string) => new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Dhaka' }).replace(/ (am|pm)$/, (m) => m.toUpperCase());
 const free = (v: string) => (toMinor(v) === 0 ? 'Free' : formatBDT(v));
-const methodText = (o: OrderDTO) => (o.paymentMethod === 'cod' ? 'Cash on delivery' : `Online payment${o.onlinePayment?.cardType ? ` (${o.onlinePayment.cardType})` : ''}`);
+const methodText = (o: OrderDTO) => {
+  if (o.paymentMethod === 'cod') return 'Cash on delivery';
+  const base = o.paymentMethod === 'paystation' ? 'PayStation' : o.paymentMethod === 'sslcommerz' ? 'SSL Commerz' : 'Online payment';
+  return `${base}${o.onlinePayment?.cardType ? ` (${o.onlinePayment.cardType})` : ''}`;
+};
 const shipTo = (o: OrderDTO) => o.addresses.find((x) => x.type === 'SHIPPING');
 function totals(o: OrderDTO): [string, string][] {
   const auto = toMinor(o.autoDiscountTotal ?? '0'); const rest = toMinor(o.discountTotal) - auto;
@@ -114,9 +118,23 @@ function Help({ store }: { store: StoreInfo }) {
 }
 
 export function OrderView({ number, payment, store, days }: Props) {
-  const { user } = useStore(); const [o, setO] = useState<OrderDTO | null>(null); const [err, setErr] = useState(''); const [printing, setPrinting] = useState(false); const printed = useCallback(() => setPrinting(false), []);
-  const load = useCallback(() => { const t = sessionStorage.getItem(`order:${number}`); return api<OrderDTO>(`/orders/${encodeURIComponent(number)}${t ? `?token=${encodeURIComponent(t)}` : ''}`).then(setO, (e: Error) => setErr(e.message)); }, [number]);
-  useEffect(() => { void load(); }, [load]);
+  const { user } = useStore(); const [o, setO] = useState<OrderDTO | null>(null); const [err, setErr] = useState(''); const [printing, setPrinting] = useState(false); const [checking, setChecking] = useState(false); const printed = useCallback(() => setPrinting(false), []);
+  const load = useCallback((check = false) => {
+    const t = sessionStorage.getItem(`order:${number}`);
+    const qs = new URLSearchParams();
+    if (t) qs.set('token', t);
+    if (check) qs.set('check', '1');
+    const q = qs.toString();
+    return api<OrderDTO>(`/orders/${encodeURIComponent(number)}${q ? `?${q}` : ''}`).then(setO, (e: Error) => setErr(e.message));
+  }, [number]);
+  useEffect(() => { void load(payment === 'pending'); }, [load, payment]);
+  // The gateway can confirm a little after the customer is back: ask the server to check PayStation for two minutes, then "Check again" is left.
+  const waiting = !!o && outcome(o) === 'checking';
+  useEffect(() => {
+    if (!waiting) return;
+    let left = 12; const t = setInterval(() => { if (left-- > 0) void load(true); else clearInterval(t); }, 10_000);
+    return () => clearInterval(t);
+  }, [waiting, load]);
   useEffect(() => {
     if (!o) return;
     const k = outcome(o);
@@ -151,9 +169,12 @@ export function OrderView({ number, payment, store, days }: Props) {
     {kind === 'unpaid' && <Unpaid o={o} payment={payment} store={store} />}
     {kind === 'paid' && <><Head tone="ok" title="Payment Successful!" label="Order ID" number={o.orderNumber}>{isNew ? <>Thank you for shopping with {store.name}. Your order has been placed{o.email && ' and a confirmation has been sent to your email'}.</> : status}</Head>
       <Facts title="Order Details" rows={[['Order Date', when(o.placedAt)], ['Payment Method', methodText(o)], ...(o.onlinePayment?.transactionId ? [['Transaction ID', o.onlinePayment.transactionId] as [string, string]] : []), ...(a ? [['Delivery Address', [a.line1, a.area, a.district].filter(Boolean).join(', ')] as [string, string]] : []), ...(o.shippingMethodName ? [['Delivery', o.shippingMethodName] as [string, string]] : []), ['Amount Paid', <span key="p" className="text-lg font-semibold text-brand-dark">{formatBDT(o.grandTotal)}</span>]]} />
-      {estimate && <Note icon={Truck} title={`Estimated delivery: ${estimate}`}>You can follow your order at any time with its order number.</Note>}<Actions>{orders}{shop}</Actions></>}
+      <Summary o={o} />
+      {estimate && <Note icon={Truck} title={`Estimated delivery: ${estimate}`}>You can follow your order at any time with its order number.</Note>}
+      <Actions>{orders}{shop}</Actions>
+      <div className="mt-3"><button type="button" className={`${OUTLINE} w-full`} onClick={() => setPrinting(true)}><Download size={16} aria-hidden />Download invoice</button></div></>}
     {kind === 'checking' && <><Head tone="wait" title="Payment not confirmed yet" label="Order ID" number={o.orderNumber}>We’re waiting for your payment to be confirmed. If you have just paid, this can take a few minutes. Please don’t pay again yet.</Head>
-      <Facts title="Payment Details" rows={[['Attempted On', when(o.placedAt)], ['Payment Method', methodText(o)], ['Amount', formatBDT(o.grandTotal)], ['Status', 'Waiting for confirmation']]} /><Actions><button type="button" className="btn" onClick={() => void load()}>Check again</button>{shop}</Actions><Help store={store} /></>}
+      <Facts title="Payment Details" rows={[['Attempted On', when(o.placedAt)], ['Payment Method', methodText(o)], ['Amount', formatBDT(o.grandTotal)], ['Status', 'Waiting for confirmation']]} /><Actions><button type="button" className="btn" disabled={checking} onClick={() => { setChecking(true); void load(true).finally(() => setChecking(false)); }}>{checking ? 'Checking…' : 'Check again'}</button>{shop}</Actions><Help store={store} /></>}
     {(kind === 'thanks' || kind === 'closed') && <>{kind === 'thanks'
       ? <Head tone="ok" title="Thank you for your order!" label="Order number" number={o.orderNumber}>{isNew ? 'Your order has been received and is being processed' : status}</Head>
       : <Head tone="bad" title={/REFUNDED/.test(o.paymentStatus) ? 'Order refunded' : `Order ${o.status.toLowerCase()}`} label="Order number" number={o.orderNumber}>{o.paymentStatus === 'PAID' ? 'We received your payment, but this order is closed. Please contact us about your refund.' : /REFUNDED/.test(o.paymentStatus) ? `Payment: ${statusLabel(o.paymentStatus)}` : 'This order is closed and will not be delivered.'}</Head>}

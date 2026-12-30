@@ -142,7 +142,7 @@ export const wishlistItemSchema = z.object({ productId: idSchema });
 const draft = (max: number) => z.string().trim().transform((v) => v.slice(0, max) || null).nullish().catch(null);
 export const incompleteCheckoutSchema = z.object({
   phone: z.string().max(40).catch(''), fullName: draft(120), email: z.string().trim().toLowerCase().email().max(254).nullish().catch(null), line1: draft(255), area: draft(120), district: draft(120),
-  policeStationId: draft(64), customerNote: draft(1000), paymentMethod: z.enum(['cod', 'sslcommerz', 'stripe']).nullish().catch(null), packagingOptionId: draft(64),
+  policeStationId: draft(64), customerNote: draft(1000), paymentMethod: z.enum(['cod', 'paystation', 'sslcommerz', 'stripe']).nullish().catch(null), packagingOptionId: draft(64),
 });
 export type IncompleteCheckoutInput = z.infer<typeof incompleteCheckoutSchema>;
 export const checkoutSchema = z
@@ -153,7 +153,7 @@ export const checkoutSchema = z
     billingSameAsShipping: z.boolean().default(true),
     billingAddress: addressSchema.omit({ label: true, isDefaultBilling: true, isDefaultShipping: true }).optional(),
     packagingOptionId: idSchema.optional(),
-    paymentMethod: z.enum(['cod', 'sslcommerz', 'stripe']),
+    paymentMethod: z.enum(['cod', 'paystation', 'sslcommerz', 'stripe']),
     acceptTerms: z.literal(true, { error: 'Please agree to the terms to place your order' }),
     marketingConsent: z.boolean().optional(),
     customerNote: trimmed(1000).optional(),

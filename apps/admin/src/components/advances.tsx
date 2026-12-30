@@ -98,8 +98,8 @@ function RefundTable({ rows, onDone, showOrder, empty }: { rows: RefundDTO[]; on
 }
 
 /** The order page's Advances and Refunds sections. Only a verified Advance lowers the cash to collect; a paid Refund lowers the net sale and never calls a gateway. */
-export function OrderMoney({ id, money: m, status, onDone }: { id: string; money: OrderMoneyDTO; status: string; onDone: () => Promise<unknown> }) {
-  const { can } = useAdmin(); const open = !['CANCELLED', 'REJECTED'].includes(status); const record = open && can(P.ADVANCE_CREATE); const refund = can(P.ORDER_REFUND) && Number(m.refundable) > 0;
+export function OrderMoney({ id, money: m, status, paidOnline, onDone }: { id: string; money: OrderMoneyDTO; status: string; paidOnline?: boolean; onDone: () => Promise<unknown> }) {
+  const { can } = useAdmin(); const open = !['CANCELLED', 'REJECTED'].includes(status); const record = open && !paidOnline && can(P.ADVANCE_CREATE); const refund = can(P.ORDER_REFUND) && Number(m.refundable) > 0;
   return <>
     {(m.advances.length > 0 || record) && <section className="panel"><h2 className="mb-3 text-lg">Advances</h2>
       <p className="mb-3 text-sm">Money the customer sent before delivery. It lowers the cash to collect only after Accounts verifies it.</p>
