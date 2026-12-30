@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useId, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
+import { trackLogin, trackSignUp } from '@/lib/tracking';
 import { Field, Form } from './form';
 import { useStore } from './store-provider';
 
@@ -64,12 +65,12 @@ export function SignIn() {
     <Tabs label="How to sign in" value={tab} onChange={(t) => { setTab(t); setPhone(''); }} tabs={[['otp', 'Sign in with OTP'], ['password', 'Sign in with Password']]} />
     <div role="tabpanel">
       {tab === 'otp' && (phone
-        ? <CodeStep phone={phone} submit="Sign in" backText="Change number" onBack={() => setPhone('')} onResend={() => send(phone)} onVerify={async (code) => { await api('/auth/login-otp', 'POST', { phone, code, remember: true }); await done(); }} />
+        ? <CodeStep phone={phone} submit="Sign in" backText="Change number" onBack={() => setPhone('')} onResend={() => send(phone)} onVerify={async (code) => { await api('/auth/login-otp', 'POST', { phone, code, remember: true }); trackLogin('otp'); await done(); }} />
         : <Form className="grid gap-9" onSubmit={async (v) => { const p = digitsOnly(v.phone ?? ''); await send(p); setPhone(p); }}>{({ busy, error }) => <>
           <Field name="phone" label="Phone Number" mark lead="+88" type="tel" inputMode="tel" autoComplete="tel-national" placeholder="Enter 11-digit phone number" pattern="01[3-9][0-9]{8}" title="An 11-digit mobile number, e.g. 01712345678" />
           {error}
           <button className="btn btn-lg w-full" disabled={busy}>{busy ? 'Sending…' : 'Send OTP'}</button></>}</Form>)}
-      {tab === 'password' && <Form className="grid gap-6" onSubmit={async (v) => { const id = (v.identity ?? '').trim(); await api('/auth/login', 'POST', { ...(id.includes('@') ? { email: id } : { phone: digitsOnly(id) }), password: v.password, remember: true }); await done(); }}>{({ busy, error }) => <>
+      {tab === 'password' && <Form className="grid gap-6" onSubmit={async (v) => { const id = (v.identity ?? '').trim(); await api('/auth/login', 'POST', { ...(id.includes('@') ? { email: id } : { phone: digitsOnly(id) }), password: v.password, remember: true }); trackLogin('password'); await done(); }}>{({ busy, error }) => <>
         <Field name="identity" label="Email Address" mark autoComplete="username" placeholder="Enter email address" />
         <div><Field name="password" label="Password" mark reveal autoComplete="current-password" placeholder="Enter your password" /><p className="mt-3 text-right"><Link href="/forgot-password" className="text-[15px] text-brand hover:underline">Lost your password?</Link></p></div>
         {error}
@@ -86,7 +87,7 @@ export function SignUp() {
     <Tabs label="How to sign up" value="password" tabs={[['password', verifying ? 'Verify your phone' : 'Sign up with Password']]} />
     <div role="tabpanel">
       {verifying && details
-        ? <CodeStep phone={details.phone} submit="Verify and create account" backText="Edit details" onBack={() => setVerifying(false)} onResend={() => send(details.phone)} onVerify={async (code) => { await api('/auth/register', 'POST', { ...details, code }); await done(); }} />
+        ? <CodeStep phone={details.phone} submit="Verify and create account" backText="Edit details" onBack={() => setVerifying(false)} onResend={() => send(details.phone)} onVerify={async (code) => { await api('/auth/register', 'POST', { ...details, code }); trackSignUp('otp_password', { email: details.email, phone: details.phone, name: details.name }); await done(); }} />
         : <Form className="grid gap-6" onSubmit={async (v) => {
           if (v.password !== v.passwordAgain) throw new RequestError(400, 'The passwords do not match.', { passwordAgain: 'Type the same password again' });
           const d = { name: (v.name ?? '').trim(), email: (v.email ?? '').trim(), phone: digitsOnly(v.phone ?? ''), password: v.password ?? '' };

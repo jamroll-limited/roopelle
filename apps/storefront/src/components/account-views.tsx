@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/client';
+import { trackLead } from '@/lib/tracking';
 import { Field, Form } from './form';
 import { LocationPicker } from './location-picker';
 import { statusLabel, type OrderDTO } from './order-view';
@@ -23,7 +24,7 @@ export function Track() {
   const [r, setR] = useState<{ orderNumber: string; status: string; history: { toStatus: string; createdAt: string }[]; shipments: { carrier: string; trackingNumber: string | null; trackingUrl: string | null }[] } | null>(null);
   return <div className="grid gap-10"><Form submit="Track order" onSubmit={async (v) => setR(await api('/orders/track', 'POST', { orderNumber: v.orderNumber, ...(v.contact?.includes('@') ? { email: v.contact } : { phone: v.contact }) }))}><Field name="orderNumber" label="Order number" placeholder="RP-100001" /><Field name="contact" label="Email or mobile number used for the order" autoComplete="email" /></Form>{r && <section aria-live="polite" data-testid="tracking"><h2 className="text-xl font-semibold">{r.orderNumber}: {statusLabel(r.status)}</h2><ol className="mt-4 border-l-2 border-brand pl-5">{r.history.map((h) => <li key={h.createdAt + h.toStatus} className="py-2"><b className="text-ink">{statusLabel(h.toStatus)}</b> <span className="text-sm">{new Date(h.createdAt).toLocaleString('en-GB')}</span></li>)}</ol>{r.shipments.map((s, i) => <p key={i} className="mt-4">{s.carrier} {s.trackingUrl && /^https?:/.test(s.trackingUrl) ? <a className="text-brand underline" href={s.trackingUrl} rel="noopener noreferrer">{s.trackingNumber ?? 'Track parcel'}</a> : s.trackingNumber}</p>)}</section>}</div>;
 }
-export function Contact() { const [ok, setOk] = useState(false); return ok ? <p role="status">Thank you. We’ll reply within one business day.</p> : <Form submit="Send message" onSubmit={async (v) => { await api('/contact', 'POST', v); setOk(true); }}><Field name="name" label="Full name" autoComplete="name" /><Field name="phone" label="Mobile number" type="tel" autoComplete="tel" /><Field name="email" label="Email" type="email" autoComplete="email" /><Field name="subject" label="Subject" /><Field name="message" label="Message" as="textarea" /></Form>; }
+export function Contact() { const [ok, setOk] = useState(false); return ok ? <p role="status">Thank you. We’ll reply within one business day.</p> : <Form submit="Send message" onSubmit={async (v) => { await api('/contact', 'POST', v); trackLead('contact', { label: v.subject, email: v.email, phone: v.phone, name: v.name }); setOk(true); }}><Field name="name" label="Full name" autoComplete="name" /><Field name="phone" label="Mobile number" type="tel" autoComplete="tel" /><Field name="email" label="Email" type="email" autoComplete="email" /><Field name="subject" label="Subject" /><Field name="message" label="Message" as="textarea" /></Form>; }
 export function WishlistView() {
   const { wishlist, ready } = useStore(); const [items, setItems] = useState<ProductCardDTO[] | null>(null);
   useEffect(() => { if (ready) api<{ items: ProductCardDTO[] }>('/wishlist').then((r) => setItems(r.items), () => setItems([])); }, [ready]);

@@ -1,4 +1,4 @@
-import type { DeliveryInfoDTO, HomepageSectionInput, Paginated, ProductCardDTO, ProductDetailDTO } from '@roopelle/shared';
+import type { DeliveryInfoDTO, HomepageSectionInput, Paginated, ProductCardDTO, ProductDetailDTO, PublicMarketingConfigDTO } from '@roopelle/shared';
 
 const BASE = `${process.env.API_INTERNAL_URL ?? 'http://localhost:4000'}/api/v1`;
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -24,6 +24,8 @@ export type Listing = Paginated<ProductCardDTO> & { facets: Facets };
 export const getCategories = () => buildSafe(get<Category[]>('/categories', 300, ['taxonomy']), []);
 export const getBrands = () => buildSafe(get<Brand[]>('/brands', 300, ['taxonomy']), []);
 export const getSettings = () => buildSafe(get<Record<string, unknown>>('/settings', 300, ['content']), {});
+const EMPTY_MARKETING: PublicMarketingConfigDTO = { gtmId: '', gtmEnabled: false, ga4Id: '', ga4Enabled: false, ga4DebugMode: false, metaPixelId: '', metaEnabled: false, metaCapiEnabled: false, tiktokPixelId: '', tiktokEnabled: false, tiktokEventsApiEnabled: false, clarityId: '', clarityEnabled: false };
+export const getMarketingConfig = () => get<PublicMarketingConfigDTO>('/marketing/config', 60, ['content']).catch(() => EMPTY_MARKETING);
 export const getHomepage = () => buildSafe(get<Section[]>('/homepage', 60, ['content', 'products', 'taxonomy']), []);
 export const getBanners = (placement: StoreBanner['placement']) => buildSafe(get<StoreBanner[]>(`/banners?placement=${placement}`, 60, ['content']), []);
 export const getDelivery = () => buildSafe(get<DeliveryInfoDTO[]>('/delivery', 60, ['content']), []);

@@ -6,8 +6,9 @@ import { Check, X } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
+import { getAttribution, identifyUser, trackAddPaymentInfo, trackAddShippingInfo, trackBeginCheckout, type TrackItem } from '@/lib/tracking';
 import { Quantity } from './cart-drawer';
 import { Field, Form } from './form';
 import { AreaPicker } from './location-picker';
@@ -41,10 +42,25 @@ export function CheckoutView() {
   // Once the order is placed the form stays as it was until the next page is ready: an emptied, shorter page would jump to the footer.
   const store = useStore(); const { ready, user, pending, adding, send, refresh, notify } = store; const router = useRouter(); const [placed, setPlaced] = useState<CartDTO | null>(null); const cart = placed ?? store.cart;
   const [methods, setMethods] = useState<PaymentMethodDTO[] | null>(null); const [methodError, setMethodError] = useState(''); const [pay, setPay] = useState(''); const [saved, setSaved] = useState<Record<string, string>[] | null>(null); const [picked, setPicked] = useState<{ district?: string; policeStationId?: string; packagingOptionId?: string }>({});
+  const trackedCheckout = useRef(false);
+  const lastShippingTier = useRef('');
+  const lastPaymentTracked = useRef('');
+  const toItems = (c: CartDTO): TrackItem[] => c.items.map((i, index) => ({ id: i.sku || i.variantId || i.productId, name: i.name, variant: i.variantName, price: Number(i.unitPrice), quantity: i.quantity, index }));
   // A choice shows at once; when the server has answered, its cart replaces it.
   const chosen = pending > 0 ? picked : {};
   useEffect(() => { api<PaymentMethodDTO[]>('/checkout/payment-methods').then((m) => { setMethods(m); setPay(m.find((x) => x.available)?.id ?? ''); }, (e: Error) => setMethodError(e.message)); }, []);
   useEffect(() => { if (user) api<Record<string, string>[]>('/account/addresses').then(setSaved, () => setSaved([])); }, [user]);
+  useEffect(() => {
+    if (!ready || !cart?.items.length || trackedCheckout.current) return;
+    trackedCheckout.current = true;
+    trackBeginCheckout(toItems(cart), Number(cart.grandTotal), cart.coupon?.code);
+  }, [ready, cart]);
+  useEffect(() => {
+    const zone = cart?.delivery?.zone;
+    if (!cart?.items.length || !zone || lastShippingTier.current === zone) return;
+    lastShippingTier.current = zone;
+    trackAddShippingInfo(toItems(cart), Number(cart.grandTotal), zone, cart.coupon?.code);
+  }, [cart]);
   const district = chosen.district ?? cart?.district ?? ''; const policeStationId = chosen.policeStationId ?? cart?.policeStationId ?? '';
   const draft = useIncompleteCheckout(cart, { district, policeStationId, packagingOptionId: chosen.packagingOptionId ?? cart?.selectedPackagingId ?? undefined, paymentMethod: pay });
   // Saved addresses load before the form is shown, so they never replace something already typed.
@@ -60,7 +76,12 @@ export function CheckoutView() {
       if (pay === 'cod' && codBlocked) throw new RequestError(400, 'Cash on delivery is not available for this delivery. Choose another payment method.');
       try {
         const get = (k: string) => v[`shippingAddress.${k}`];
-        const r = await api<{ orderNumber: string; accessToken: string; redirectUrl: string | null }>('/checkout', 'POST', { email: v.email, phone: get('phone'), shippingAddress: { fullName: get('fullName'), phone: get('phone'), line1: get('line1'), area: get('area'), district, policeStationId }, packagingOptionId: pack?.id, paymentMethod: pay, customerNote: v.customerNote, saveAddress: v.saveAddress === 'on', acceptTerms: v.acceptTerms === 'on', expectedTotal: cart.grandTotal });
+        identifyUser({ email: v.email, phone: get('phone'), name: get('fullName') });
+        if (pay && lastPaymentTracked.current !== pay) {
+          lastPaymentTracked.current = pay;
+          trackAddPaymentInfo(toItems(cart), Number(cart.grandTotal), pay, cart.coupon?.code);
+        }
+        const r = await api<{ orderNumber: string; accessToken: string; redirectUrl: string | null }>('/checkout', 'POST', { email: v.email, phone: get('phone'), shippingAddress: { fullName: get('fullName'), phone: get('phone'), line1: get('line1'), area: get('area'), district, policeStationId }, packagingOptionId: pack?.id, paymentMethod: pay, customerNote: v.customerNote, saveAddress: v.saveAddress === 'on', acceptTerms: v.acceptTerms === 'on', expectedTotal: cart.grandTotal, tracking: getAttribution() });
         draft.stop(); setPlaced(cart);
         sessionStorage.setItem(`order:${r.orderNumber}`, r.accessToken); // lets a guest see this confirmation in this tab only
         if (r.redirectUrl) { window.location.assign(r.redirectUrl); return; }
@@ -82,7 +103,7 @@ export function CheckoutView() {
           <dl className="py-3">{row(`Subtotal (${cart.itemCount} ${cart.itemCount === 1 ? 'product' : 'products'})`, formatBDT(cart.subtotal), 'subtotal')}{cart.discount && row(`Discount: ${cart.discount.name}`, `−${formatBDT(cart.discount.amount)}`, 'auto-discount')}{cart.coupon && row(`Coupon ${cart.coupon.code}`, cart.coupon.freeShipping ? 'Free delivery' : `−${formatBDT(cart.coupon.discount)}`, 'discount')}{row('Shipping', !policeStationId ? 'Choose an area' : cart.shippingTotal === null ? (busyCart ? 'Calculating…' : 'Not available here') : cost(isZero(cart.shippingTotal), cart.shippingTotal), 'shipping')}{pack && row(`Packaging: ${pack.name}`, cost(isZero(cart.packagingTotal), cart.packagingTotal), 'packaging')}</dl>
           <p className="flex items-baseline justify-between border-y border-line py-4 text-lg text-ink" aria-live="polite"><span>Total</span><span className="text-2xl font-semibold text-brand tabular-nums" data-testid="total">{formatBDT(cart.grandTotal)}</span></p></section>
         {cart.deliveryZones.length > 0 && <section aria-labelledby="co-c" className="border-b border-line py-6"><h2 id="co-c" className="co-h mb-3">Delivery Charge</h2><ul>{cart.deliveryZones.map((z) => <li key={z.id} className={`flex min-h-10 items-center gap-4 pl-3 ${z.isSelected ? 'text-brand' : ''}`}><span className="flex-1">{z.name}{z.isSelected && <span className="sr-only"> (selected)</span>}</span><span className="font-semibold tabular-nums">{cost(z.isFree, z.cost)}</span><span aria-hidden className={`radio ${z.isSelected ? 'radio-on' : ''}`} /></li>)}</ul><p className="mt-2 text-sm">Delivery charge is set automatically from the area you select.{cart.delivery?.estimatedDays && ` Delivery takes ${cart.delivery.estimatedDays}.`}</p></section>}
-        <fieldset className="border-b border-line py-6"><legend className="co-h float-left mb-3 w-full">Select Payment Method</legend><div className="clear-both">{methodError ? <p role="alert" className="text-brand">{methodError}</p> : !methods ? <div aria-busy className="h-24 animate-pulse bg-mist" /> : methods.map((m) => { const off = !m.available || (m.id === 'cod' && codBlocked); const on = pay === m.id; return <div key={m.id}><label className={`flex min-h-11 items-center gap-4 pl-3 ${off ? '' : 'cursor-pointer'} ${on ? 'text-brand' : off ? '' : 'text-ink'}`}><span className="flex-1">{m.label}{off && <span className="ml-2 text-sm">({m.available ? 'not available for this delivery' : 'not connected yet'})</span>}</span><input type="radio" name="pay" className="radio" checked={on} disabled={off} aria-label={m.label} onChange={() => setPay(m.id)} /></label>{on && m.description && <p className="mb-2 rounded bg-mist px-3 py-2.5 text-sm">{m.description}</p>}</div>; })}</div></fieldset>
+        <fieldset className="border-b border-line py-6"><legend className="co-h float-left mb-3 w-full">Select Payment Method</legend><div className="clear-both">{methodError ? <p role="alert" className="text-brand">{methodError}</p> : !methods ? <div aria-busy className="h-24 animate-pulse bg-mist" /> : methods.map((m) => { const off = !m.available || (m.id === 'cod' && codBlocked); const on = pay === m.id; return <div key={m.id}><label className={`flex min-h-11 items-center gap-4 pl-3 ${off ? '' : 'cursor-pointer'} ${on ? 'text-brand' : off ? '' : 'text-ink'}`}><span className="flex-1">{m.label}{off && <span className="ml-2 text-sm">({m.available ? 'not available for this delivery' : 'not connected yet'})</span>}</span><input type="radio" name="pay" className="radio" checked={on} disabled={off} aria-label={m.label} onChange={() => { setPay(m.id); if (lastPaymentTracked.current !== m.id) { lastPaymentTracked.current = m.id; trackAddPaymentInfo(toItems(cart), Number(cart.grandTotal), m.id, cart.coupon?.code); } }} /></label>{on && m.description && <p className="mb-2 rounded bg-mist px-3 py-2.5 text-sm">{m.description}</p>}</div>; })}</div></fieldset>
         <label className="flex items-start gap-3 py-5"><input type="checkbox" name="acceptTerms" required className="tick" /><span className="mark">I agree to the {[['Terms', '/terms-and-conditions'], ['Privacy Policy', '/privacy-policy'], ['Return Policy', '/refund-returns']].map(([l, h], i) => <span key={h}>{i === 2 ? ', and ' : i ? ', ' : ''}<Link href={h} target="_blank" className="font-semibold text-ink underline">{l}</Link></span>)}.</span></label>
         <CutoffNotice />
         {error && <div className="mb-4">{error}</div>}

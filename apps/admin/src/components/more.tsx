@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { api } from '@/lib/client';
 import { ChoiceChips } from './choice-chips';
 import { CutoffSettings } from './cutoff';
+import { MarketingSetup } from './marketing-setup';
 import { PathaoSetup } from './pathao-setup';
 import { Field, Form } from './form';
 import { ListPicker, ProductPicker } from './picker';
@@ -95,7 +96,7 @@ function SmsTemplate({ event, saved }: { event: OrderSmsEvent; saved: unknown })
 
 export function Settings() {
   const r = useData<{ key: string; value: unknown }[]>('/admin/settings'); const { notify } = useAdmin(); const val = (k: string) => r.data?.find((s) => s.key === k)?.value; const social = (val('store.social') ?? {}) as Record<string, string>;
-  return <><Head title="Store settings" /><CutoffSettings /><PathaoSetup /><State {...r}><Form key={JSON.stringify(r.data)} className="grid max-w-5xl gap-5 [&>.btn]:justify-self-start" submit="Save settings" onSubmit={async (v, form) => {
+  return <><Head title="Store settings" /><CutoffSettings /><PathaoSetup /><MarketingSetup /><State {...r}><Form key={JSON.stringify(r.data)} className="grid max-w-5xl gap-5 [&>.btn]:justify-self-start" submit="Save settings" onSubmit={async (v, form) => {
     const patch: Record<string, unknown> = {};
     function change(key: string, value: unknown, fallback: unknown) {
       if (JSON.stringify(value) !== JSON.stringify(val(key) ?? fallback)) patch[key] = value;

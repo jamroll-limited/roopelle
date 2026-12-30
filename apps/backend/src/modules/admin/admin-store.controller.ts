@@ -222,7 +222,7 @@ export class AdminStoreController {
   @RequirePermission(P.REQUEST_MANAGE) @Patch('reviews/:id') async moderate(@Param('id') id: string, @ZBody(reviewStatus) b: { status: 'APPROVED' | 'REJECTED' }, @Req() req: AppRequest) { const r = await this.db.productReview.update({ where: { id }, data: b }).catch((e) => { throw dup(e); }); await this.aggregates.refreshReviews(r.productId); await this.redis.invalidate('products'); await this.log(req, 'review.moderate', 'ProductReview', id, b); return r; }
 
   /* ---------- settings, staff, audit ---------- */
-  @RequirePermission(P.SETTINGS_EDIT) @Get('settings') settings() { return this.db.setting.findMany(); }
+  @RequirePermission(P.SETTINGS_EDIT) @Get('settings') settings() { return this.db.setting.findMany({ where: { NOT: { key: { startsWith: 'marketing.' } } } }); }
   @RequirePermission(P.SETTINGS_EDIT) @Put('settings/:key') async saveSetting(@Param('key') key: string, @ZBody(settingSchema) b: z.infer<typeof settingSchema>, @Req() req: AppRequest) {
     const [setting] = await this.writeSettings({ [key]: b.value }, req);
     return setting;
@@ -234,6 +234,7 @@ export class AdminStoreController {
     const entries = Object.entries(patch).map(([key, value]) => {
       if (!/^[a-z]+(\.[a-zA-Z]+)+$/.test(key)) throw new BadRequestException('Invalid setting key');
       if (key === CUTOFF_KEY) throw new ForbiddenException('The daily cutoff has its own page and only a Super Admin can change it');
+      if (key.startsWith('marketing.')) throw new ForbiddenException('Update marketing and tracking settings via the Marketing panel');
       const list = choiceSchemas.get(key)?.safeParse(value);
       if (list && !list.success) throw new BadRequestException({ message: 'Validation failed', errors: [{ path: key, message: list.error.issues[0].message }] });
       if (key.startsWith('customers.')) this.customers.checkThreshold(key, value);

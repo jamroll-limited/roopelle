@@ -2,7 +2,9 @@
 import { formatBDT, fromMinor, toMinor } from '@roopelle/shared/money';
 import type { CartDTO } from '@roopelle/shared';
 import Link from 'next/link';
+import { useEffect, useRef } from 'react';
 import { api } from '@/lib/client';
+import { trackViewCart } from '@/lib/tracking';
 import { CartLine } from './cart-drawer';
 import { Field, Form } from './form';
 import { useStore } from './store-provider';
@@ -19,6 +21,15 @@ export function CouponBox({ cart }: { cart: CartDTO }) {
 }
 export function CartView() {
   const { cart, ready, adding } = useStore();
+  const viewed = useRef(false);
+  useEffect(() => {
+    if (!ready || !cart?.items.length || viewed.current) return;
+    viewed.current = true;
+    trackViewCart(
+      cart.items.map((i, index) => ({ id: i.sku || i.variantId || i.productId, name: i.name, variant: i.variantName, price: Number(i.unitPrice), quantity: i.quantity, index })),
+      Number(cart.subtotal),
+    );
+  }, [ready, cart]);
   if (!ready || (adding > 0 && !cart?.items.length)) return <div aria-busy className="h-64 animate-pulse bg-soft" />;
   if (!cart?.items.length) return <div className="py-12 text-center"><p className="mb-6 text-lg text-ink">Your cart is currently empty.</p><Link href="/shop" className="btn">Browse products</Link></div>;
   return (

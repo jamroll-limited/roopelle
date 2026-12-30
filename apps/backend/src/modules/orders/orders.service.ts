@@ -15,6 +15,7 @@ import { currentPrice } from '../catalog/pricing.js';
 import { StockService } from '../stock/stock.service.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { CutoffService } from '../cutoff/cutoff.service.js';
+import { extractAttribution, MarketingService } from '../marketing/marketing.service.js';
 import { OrderSmsService } from './order-sms.service.js';
 import { verifiedAdvances, verifiedTotal } from './advances.js';
 import { OUTCOME_STATUSES, settleOutcome, type OutcomeStatus, type Settled } from './outcome.js';
@@ -53,7 +54,7 @@ export type ManualOrderHook = (tx: Tx, order: { id: string; orderNumber: string;
 @Injectable()
 export class OrdersService implements OnModuleInit {
   private readonly log = new Logger('Orders');
-  constructor(private readonly db: PrismaService, private readonly carts: CartService, private readonly aggregates: AggregateService, private readonly mail: MailService, private readonly redis: RedisService, private readonly queue: QueueService, private readonly stock: StockService, private readonly customers: CustomersService, private readonly orderSms: OrderSmsService, private readonly cutoff: CutoffService) {}
+  constructor(private readonly db: PrismaService, private readonly carts: CartService, private readonly aggregates: AggregateService, private readonly mail: MailService, private readonly redis: RedisService, private readonly queue: QueueService, private readonly stock: StockService, private readonly customers: CustomersService, private readonly orderSms: OrderSmsService, private readonly cutoff: CutoffService, private readonly marketing: MarketingService) {}
 
   onModuleInit() {
     this.queue.process('expire-unpaid', () => this.expireUnpaid());
@@ -126,12 +127,29 @@ export class OrdersService implements OnModuleInit {
 
     // Stock did not change, so there is nothing to refresh.
     if (input.marketingConsent && input.email) { const name = input.shippingAddress.fullName; await this.db.newsletterSubscription.upsert({ where: { email: input.email }, create: { email: input.email, name, source: 'checkout' }, update: { name, isActive: true, unsubscribedAt: null } }); }
+    const attribution = extractAttribution(req, input.tracking);
     let redirectUrl: string | null = null;
-    if (online) redirectUrl = await this.startPayment(order.id);
-    else {
+    if (online) {
+      await this.marketing.stashOrderAttribution(order.id, attribution);
+      redirectUrl = await this.startPayment(order.id);
+    } else {
       await this.sendOrderEmail(order, 'placed');
       // Not awaited: the SMS gateway may take up to 10 seconds, and the order is already saved. `send` never throws and logs a failure for staff to resend.
       void this.orderSms.send(order.id, 'placed');
+      void this.marketing.trackPurchase({
+        id: order.id,
+        orderNumber: orderNumber(order.number),
+        email: order.email,
+        phone: order.phone,
+        userId: order.userId,
+        grandTotal: order.grandTotal.toFixed(2),
+        shippingTotal: order.shippingTotal.toFixed(2),
+        discountTotal: order.discountTotal.toFixed(2),
+        couponCode: order.couponCode,
+        paymentMethod: order.paymentMethod,
+        shippingAddress: { fullName: input.shippingAddress.fullName, phone: input.shippingAddress.phone, district: input.shippingAddress.district, area: input.shippingAddress.area },
+        items: order.items.map((i) => ({ productId: i.productId, variantId: i.variantId, sku: i.sku, productName: i.productName, variantName: i.variantName, unitPrice: i.unitPrice.toFixed(2), quantity: i.quantity })),
+      }, attribution);
     }
     if (config.ADMIN_NOTIFY_EMAIL) await this.mail.send(config.ADMIN_NOTIFY_EMAIL, `New order ${orderNumber(order.number)}`, `<p>Total ৳${order.grandTotal.toFixed(2)} (${order.paymentMethod})</p>`, `admin-order-${order.id}`);
     return { orderNumber: orderNumber(order.number), accessToken: token, grandTotal: order.grandTotal.toFixed(2), redirectUrl };
@@ -287,8 +305,25 @@ export class OrdersService implements OnModuleInit {
       return true;
     });
     if (notify) {
-      await this.sendOrderEmail(await this.db.order.findUniqueOrThrow({ where: { id: payment.orderId }, include: orderInclude }), 'paid');
+      const paidOrder = await this.db.order.findUniqueOrThrow({ where: { id: payment.orderId }, include: orderInclude });
+      await this.sendOrderEmail(paidOrder, 'paid');
       await this.orderSms.send(payment.orderId, 'placed');
+      const attr = await this.marketing.popOrderAttribution(payment.orderId);
+      const ship = paidOrder.addresses.find((a) => a.type === 'SHIPPING');
+      void this.marketing.trackPurchase({
+        id: paidOrder.id,
+        orderNumber: orderNumber(paidOrder.number),
+        email: paidOrder.email,
+        phone: paidOrder.phone,
+        userId: paidOrder.userId,
+        grandTotal: paidOrder.grandTotal.toFixed(2),
+        shippingTotal: paidOrder.shippingTotal.toFixed(2),
+        discountTotal: paidOrder.discountTotal.toFixed(2),
+        couponCode: paidOrder.couponCode,
+        paymentMethod: paidOrder.paymentMethod,
+        shippingAddress: ship ? { fullName: ship.fullName, phone: ship.phone, district: ship.district, area: ship.area } : null,
+        items: paidOrder.items.map((i) => ({ productId: i.productId, variantId: i.variantId, sku: i.sku, productName: i.productName, variantName: i.variantName, unitPrice: i.unitPrice.toFixed(2), quantity: i.quantity })),
+      }, attr);
     }
     return payment.order;
   }

@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/client';
+import { trackPurchase } from '@/lib/tracking';
 import { Logo } from './design-icons';
 import { useStore } from './store-provider';
 
@@ -15,7 +16,7 @@ export const statusLabel = (s: string) => s.toLowerCase().replace(/_/g, ' ').rep
 export interface OrderDTO {
   id: string; orderNumber: string; invoiceNumber: number | null; confirmedAt: string | null; deliveryDate: string | null; outcomeTotal: string | null; /** Verified Advances. */ paidInAdvance: string; email: string | null; status: string; paymentStatus: string; paymentMethod: string; placedAt: string; customerNote: string | null;
   subtotal: string; discountTotal: string; couponCode: string | null; autoDiscountName: string | null; autoDiscountTotal: string | null; shippingTotal: string; shippingMethodName: string | null; packagingName: string | null; packagingTotal: string; grandTotal: string;
-  items: { id: string; variantId: string | null; productName: string; variantName: string | null; imageUrl: string | null; quantity: number; unitPrice: string; lineTotal: string }[];
+  items: { id: string; variantId: string | null; sku?: string | null; productName: string; variantName: string | null; imageUrl: string | null; quantity: number; unitPrice: string; lineTotal: string }[];
   addresses: { type: string; fullName: string; phone: string; line1: string; area: string | null; district: string }[];
   /** Only on a single order that was paid online: what the gateway reported. */
   onlinePayment?: { transactionId: string | null; cardType: string | null } | null;
@@ -116,6 +117,29 @@ export function OrderView({ number, payment, store, days }: Props) {
   const { user } = useStore(); const [o, setO] = useState<OrderDTO | null>(null); const [err, setErr] = useState(''); const [printing, setPrinting] = useState(false); const printed = useCallback(() => setPrinting(false), []);
   const load = useCallback(() => { const t = sessionStorage.getItem(`order:${number}`); return api<OrderDTO>(`/orders/${encodeURIComponent(number)}${t ? `?token=${encodeURIComponent(t)}` : ''}`).then(setO, (e: Error) => setErr(e.message)); }, [number]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!o) return;
+    const k = outcome(o);
+    if (k !== 'thanks' && k !== 'paid') return;
+    const recent = Date.now() - Date.parse(o.placedAt) < 24 * 3600_000;
+    if (!recent && payment !== 'success') return;
+    trackPurchase({
+      orderNumber: o.orderNumber,
+      grandTotal: o.grandTotal,
+      shippingTotal: o.shippingTotal,
+      discountTotal: o.discountTotal,
+      couponCode: o.couponCode,
+      paymentMethod: o.paymentMethod,
+      items: o.items.map((i, index) => ({
+        id: i.sku || i.variantId || i.id,
+        name: i.productName,
+        variant: i.variantName,
+        price: Number(i.unitPrice),
+        quantity: i.quantity,
+        index,
+      })),
+    });
+  }, [o, payment]);
   if (err) return <div className="py-12 text-center"><h1 className="h-page mb-4">We can’t show this order</h1><p className="mb-6">{err}. Sign in to the account that placed it, or track it with your order number and the email or mobile number you used.</p><Link href="/track-order" className="btn">Track order</Link></div>;
   if (!o) return <div aria-busy className="mx-auto h-96 max-w-[640px] animate-pulse bg-soft" />;
 

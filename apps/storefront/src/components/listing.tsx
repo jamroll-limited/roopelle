@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { getCategories, getListing, type Category } from '@/lib/api';
 import { FilterPanel, ListingToolbar } from './filters';
 import { ProductGrid } from './product-card';
+import { TrackItemList } from './track-events';
 
 export type SP = Record<string, string | string[] | undefined>;
 const KEYS = ['q', 'brand', 'minPrice', 'maxPrice', 'inStock', 'onSale', 'sort', 'page', 'perPage'];
@@ -32,14 +33,17 @@ export async function Listing({ base, sp, fixed = {}, category, search }: { base
   const tree = category ? categories.filter((c) => c.parentId === category.id) : categories.filter((c) => c.depth === 0);
   const pages = [...new Set([1, data.page - 1, data.page, data.page + 1, data.totalPages])].filter((n) => n >= 1 && n <= data.totalPages);
   const plain = Object.fromEntries(Object.entries(sp).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  const listName = search ? `Search: ${fixed.q ?? ''}` : category ? `Category: ${category.name}` : fixed.brand ? `Brand: ${fixed.brand}` : 'Shop';
+  const trackItems = data.items.map((p, index) => ({ id: p.defaultVariantId || p.id, name: p.name, price: Number(p.price), brand: p.brand?.name, category: category?.name, index }));
   return (
     <div className="grid gap-10 lg:grid-cols-[250px_1fr]">
+      <TrackItemList listName={listName} items={trackItems} searchQuery={search ? fixed.q : undefined} />
       <FilterPanel base={base} sp={plain} facets={data.facets} total={data.total} hideBrands={!!fixed.brand}>
         {tree.length > 0 && <section className="border-b border-line pb-6"><h2 className="mb-3 font-display text-lg">Product categories</h2><ul>{tree.map((c) => <li key={c.id}><Link href={`/product-category/${c.path}`} className="flex min-h-8 justify-between hover:text-brand"><span>{c.name}</span><span className="tabular-nums">{c.productCount}</span></Link></li>)}</ul></section>}
       </FilterPanel>
       <div>
         <ListingToolbar base={base} sp={plain} total={data.total} from={data.total ? (data.page - 1) * data.perPage + 1 : 0} to={Math.min(data.page * data.perPage, data.total)} search={search} />
-        {data.items.length ? <ProductGrid products={data.items} columns={4} eager={2} /> : <div className="border border-line p-10 text-center"><p className="mb-4 text-ink">No products match these filters.</p><Link href={search ? '/shop' : base} className="btn">{search ? 'Browse all products' : 'Clear filters'}</Link></div>}
+        {data.items.length ? <ProductGrid products={data.items} columns={4} eager={2} listName={listName} /> : <div className="border border-line p-10 text-center"><p className="mb-4 text-ink">No products match these filters.</p><Link href={search ? '/shop' : base} className="btn">{search ? 'Browse all products' : 'Clear filters'}</Link></div>}
         {data.totalPages > 1 && (
           <nav aria-label="Pagination" className="mt-12 flex flex-wrap justify-center gap-2">
             {data.page > 1 && <Link rel="prev" href={href(data.page - 1)} className="grid h-11 place-items-center border border-line px-4 hover:border-brand">Previous</Link>}

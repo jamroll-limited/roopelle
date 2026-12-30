@@ -2,6 +2,7 @@ export * from './money';
 export * from './enums';
 export * from './bd';
 export * from './cutoff';
+export * from './marketing';
 export * from './purchase-sheet';
 export * from './schemas';
 export * from './sms';

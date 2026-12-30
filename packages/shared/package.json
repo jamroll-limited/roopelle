@@ -25,6 +25,10 @@
       "types": "./dist/cutoff.d.ts",
       "default": "./dist/cutoff.js"
     },
+    "./marketing": {
+      "types": "./dist/marketing.d.ts",
+      "default": "./dist/marketing.js"
+    },
     "./purchase-sheet": {
       "types": "./dist/purchase-sheet.d.ts",
       "default": "./dist/purchase-sheet.js"

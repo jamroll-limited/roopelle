@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { BD_PHONE_REGEX, normalizeBdPhone } from './bd';
 import { CUTOFF_OVERRIDE_MODES } from './cutoff';
+import { checkoutTrackingSchema } from './marketing';
 import { ACCOUNT_TYPES, BANNER_LINK_TYPES, BANNER_PLACEMENTS, BULK_PURCHASE_MAX, BULK_PURCHASE_MAX_LINES, CUSTOM_DELIVERY_PROGRESS_STATUSES, CUSTOMER_TAGS, HOMEPAGE_SECTION_TYPES, MONEY_METHODS, ORDER_SOURCES, ORDER_STATUSES, PARTNER_KINDS, PRODUCT_COLLECTION_SOURCES, PRODUCT_SORTS, SUPPLIER_PAYMENT_METHODS } from './enums';
 
 /* ---------- primitives ---------- */
@@ -159,6 +160,8 @@ export const checkoutSchema = z
     saveAddress: z.boolean().optional(),
     /** Client-calculated total shown to the customer; backend rejects if it no longer matches. */
     expectedTotal: moneySchema.optional(),
+    /** Optional browser attribution identifiers for server-side Purchase matching (Meta CAPI / TikTok Events API). */
+    tracking: checkoutTrackingSchema.optional(),
   })
   .refine((d) => d.billingSameAsShipping || !!d.billingAddress, { path: ['billingAddress'], message: 'Billing address is required' })
   .refine((d) => !d.marketingConsent || !!d.email, { path: ['email'], message: 'Enter your email to receive offers, or untick the box' });

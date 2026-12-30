@@ -53,6 +53,17 @@ const schema = z.object({
   PUBLIC_API_URL: z.string().default('http://localhost:4000'),
   /** Shared with the storefront. When set, catalogue and content changes refresh storefront pages at once. */
   REVALIDATE_SECRET: z.string().min(16).optional().or(z.literal('').transform(() => undefined)),
+  /** Optional .env fallbacks for Marketing & Tracking (can also be configured in Admin → Settings). */
+  GTM_CONTAINER_ID: opt,
+  GA4_MEASUREMENT_ID: opt,
+  GA4_DEBUG_MODE: bool.default(false),
+  META_PIXEL_ID: opt,
+  META_CAPI_ACCESS_TOKEN: opt,
+  META_TEST_EVENT_CODE: opt,
+  TIKTOK_PIXEL_ID: opt,
+  TIKTOK_EVENTS_API_ACCESS_TOKEN: opt,
+  TIKTOK_TEST_EVENT_CODE: opt,
+  CLARITY_PROJECT_ID: opt,
   WORKER_MODE: bool.default(false),
   RATE_LIMIT_ENABLED: bool.default(true),
 }).refine((c) => c.NODE_ENV !== 'production' || c.COOKIE_SECURE, { message: 'COOKIE_SECURE must be true in production', path: ['COOKIE_SECURE'] })

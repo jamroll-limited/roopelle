@@ -4,6 +4,8 @@ import type { CartLineDTO } from '@roopelle/shared';
 import { Minus, Plus, Trash2 } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { useEffect } from 'react';
+import { trackViewCart } from '@/lib/tracking';
 import { Dialog } from './dialog';
 import { useStore } from './store-provider';
 
@@ -41,6 +43,13 @@ const AddingLine = () => <li aria-busy className="flex gap-4 border-b border-lin
 export function CartDrawer() {
   const { cart, drawer, adding, message, setDrawer } = useStore();
   const close = () => setDrawer(false);
+  useEffect(() => {
+    if (!drawer || !cart?.items.length) return;
+    trackViewCart(
+      cart.items.map((i, index) => ({ id: i.sku || i.variantId || i.productId, name: i.name, variant: i.variantName, price: Number(i.unitPrice), quantity: i.quantity, index })),
+      Number(cart.subtotal),
+    );
+  }, [drawer]); // eslint-disable-line react-hooks/exhaustive-deps -- fire once per drawer open
   return (
     <Dialog open={drawer} onClose={close} title="Shopping cart" side="right">
       {message && <p role="alert" className="bg-soft px-5 py-3 text-sm text-ink">{message}</p>}

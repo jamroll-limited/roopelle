@@ -3,6 +3,7 @@ import { fromMinor, toMinor } from '@roopelle/shared/money';
 import type { CartDTO, ProductCardDTO, SessionUserDTO } from '@roopelle/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/client';
+import { trackAddToCart, trackAddToWishlist, trackRemoveFromCart, type TrackItem } from '@/lib/tracking';
 
 interface Store {
   cart: CartDTO | null; user: SessionUserDTO | null; ready: boolean; wishlist: ReadonlySet<string>; drawer: boolean; message: string;
@@ -13,7 +14,7 @@ interface Store {
   send: (request: () => Promise<CartDTO | null>, guess?: (c: CartDTO) => CartDTO) => Promise<void>;
   /** Shows the new quantity (0 removes the line) at once, then saves it. */
   setQuantity: (itemId: string, quantity: number) => void;
-  add: (variantId: string, quantity?: number) => Promise<void>; toggleWish: (id: string) => Promise<void>;
+  add: (variantId: string, quantity?: number) => Promise<void>; toggleWish: (id: string, item?: TrackItem) => Promise<void>;
 }
 const Ctx = createContext<Store | null>(null);
 export const useStore = () => { const s = useContext(Ctx); if (!s) throw new Error('StoreProvider missing'); return s; };
@@ -52,19 +53,40 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return done;
   }, []);
   const setQuantity = useCallback((itemId: string, quantity: number) => {
+    const prevLine = saved.current?.items.find((i) => i.id === itemId);
     const mine = {}; wanted.current.set(itemId, mine);
     // Several quick presses: only the last quantity still waiting is sent.
-    send(async () => (wanted.current.get(itemId) === mine ? api<CartDTO>(`/cart/items/${itemId}`, quantity ? 'PATCH' : 'DELETE', quantity ? { quantity } : undefined) : null), (c) => withQuantity(c, itemId, quantity)).catch((e: Error) => notify(e.message));
+    send(async () => {
+      if (wanted.current.get(itemId) !== mine) return null;
+      const next = await api<CartDTO>(`/cart/items/${itemId}`, quantity ? 'PATCH' : 'DELETE', quantity ? { quantity } : undefined);
+      if (prevLine) {
+        const delta = quantity - prevLine.quantity;
+        const item: TrackItem = { id: prevLine.sku || prevLine.variantId || prevLine.productId, name: prevLine.name, variant: prevLine.variantName, price: Number(prevLine.unitPrice), quantity: Math.abs(delta) };
+        if (delta < 0) trackRemoveFromCart(item);
+        else if (delta > 0) trackAddToCart(item);
+      }
+      return next;
+    }, (c) => withQuantity(c, itemId, quantity)).catch((e: Error) => notify(e.message));
   }, [send, notify]);
   const add = useCallback(async (variantId: string, quantity = 1) => {
     setAdding((n) => n + 1); setDrawer(true);
-    try { await send(() => api<CartDTO>('/cart/items', 'POST', { variantId, quantity })); } catch (e) { setDrawer(false); notify((e as Error).message); } finally { setAdding((n) => n - 1); }
+    try {
+      await send(async () => {
+        const next = await api<CartDTO>('/cart/items', 'POST', { variantId, quantity });
+        const line = next.items.find((i) => i.variantId === variantId);
+        if (line) {
+          trackAddToCart({ id: line.sku || line.variantId || line.productId, name: line.name, variant: line.variantName, price: Number(line.unitPrice), quantity });
+        }
+        return next;
+      });
+    } catch (e) { setDrawer(false); notify((e as Error).message); } finally { setAdding((n) => n - 1); }
   }, [send, notify]);
-  const toggleWish = useCallback(async (id: string) => {
+  const toggleWish = useCallback(async (id: string, item?: TrackItem) => {
     try {
       const has = wishlist.has(id);
       const r = has ? await api<{ productIds: string[] }>(`/wishlist/items/${id}`, 'DELETE') : await api<{ productIds: string[] }>('/wishlist/items', 'POST', { productId: id });
       setWish(new Set(r.productIds)); notify(has ? 'Removed from wishlist' : 'Added to wishlist');
+      if (!has && item) trackAddToWishlist(item);
     } catch (e) { notify((e as Error).message); }
   }, [wishlist, notify]);
   const value = useMemo(() => ({ cart, user, ready, wishlist, drawer, message, adding, pending, setCart, setDrawer, notify, refresh, send, setQuantity, add, toggleWish }), [cart, user, ready, wishlist, drawer, message, adding, pending, setCart, notify, refresh, send, setQuantity, add, toggleWish]);

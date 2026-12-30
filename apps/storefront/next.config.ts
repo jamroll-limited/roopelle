@@ -1,6 +1,18 @@
 import type { NextConfig } from 'next';
 const api = process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
-const csp = ["default-src 'self'", "img-src 'self' data: blob:", "style-src 'self' 'unsafe-inline'", `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''}`, "connect-src 'self'", "font-src 'self'", "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'"].join('; ');
+const csp = [
+  "default-src 'self'",
+  "img-src 'self' data: blob: https://www.googletagmanager.com https://www.google-analytics.com https://*.google-analytics.com https://www.facebook.com https://analytics.tiktok.com https://*.clarity.ms https://c.bing.com",
+  "style-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://tagassistant.google.com https://fonts.googleapis.com",
+  `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''} https://www.googletagmanager.com https://tagassistant.google.com https://www.google-analytics.com https://connect.facebook.net https://analytics.tiktok.com https://*.clarity.ms https://c.bing.com`,
+  "connect-src 'self' https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com https://tagassistant.google.com https://stats.g.doubleclick.net https://www.facebook.com https://connect.facebook.net https://analytics.tiktok.com https://*.tiktok.com https://*.clarity.ms https://c.bing.com",
+  "frame-src 'self' https://www.googletagmanager.com https://tagassistant.google.com https://www.facebook.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
 /** Old WooCommerce and Yoast sitemap files: one index and eleven children (the product list is split in two). */
 const yoast = ['sitemap_index', 'wp-sitemap', ...['post', 'page', 'product', 'product2', 'category', 'cms_block_cat', 'woodmart_slider', 'product_brand', 'product_cat', 'product_tag', 'author'].map((n) => (n === 'product2' ? 'product-sitemap2' : `${n}-sitemap`))];
 const config: NextConfig = {
