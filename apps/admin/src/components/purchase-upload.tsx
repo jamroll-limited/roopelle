@@ -77,8 +77,8 @@ export function PurchaseUpload({ suppliers }: { suppliers: SupplierRow[] }) {
   };
 
   if (saved) return <section className="panel grid gap-4">
-    <div role="status"><h2 ref={top} tabIndex={-1} className="outline-none text-lg">{count(saved.length, 'purchase')} added to the Purchases list</h2><p className="mt-1">Stock has not changed yet. Open each purchase when its products arrive: mark it received, verify it in QA, then a Super Admin approves it.</p></div>
-    <Table heads={['Purchase', 'Supplier', 'Products', 'Units', 'Total', 'Status']} empty="Nothing was saved.">{saved.map((p) => <tr key={p.id}><td className="whitespace-nowrap"><A href={`/purchases/${p.id}`}>{p.purchaseNumber}</A></td><td>{p.supplier.name}</td><td>{p.lines.length}</td><td>{p.lines.reduce((n, l) => n + l.quantity, 0).toLocaleString('en')}</td><td className="whitespace-nowrap">{formatBDT(p.total)}</td><td><PurchaseBadge status={p.status} /></td></tr>)}</Table>
+    <div role="status"><h2 ref={top} tabIndex={-1} className="outline-none text-lg">{count(saved.length, 'purchase')} added to the Purchases list</h2><p className="mt-1">Stock has not changed yet. Open each purchase when its products arrive: mark it received, verify it in QA, then update the stock.</p></div>
+    <Table heads={['Purchase', 'Supplier', 'Products', 'Units', 'Total', 'Status', 'Quotation']} empty="Nothing was saved.">{saved.map((p) => <tr key={p.id}><td className="whitespace-nowrap"><A href={`/purchases/${p.id}`}>{p.purchaseNumber}</A></td><td>{p.supplier.name}</td><td>{p.lines.length}</td><td>{p.lines.reduce((n, l) => n + l.quantity, 0).toLocaleString('en')}</td><td className="whitespace-nowrap">{formatBDT(p.total)}</td><td><PurchaseBadge stage={p.stage} /></td><td><A href={`/purchases/${p.id}/print`}>Print<span className="sr-only"> {p.purchaseNumber}</span></A></td></tr>)}</Table>
     <div className="flex flex-wrap gap-3"><Link className="btn" href="/purchases">Go to Purchases list</Link><button type="button" className="btn btn-outline" onClick={reset}>Upload another sheet</button></div>
   </section>;
 
@@ -103,7 +103,7 @@ export function PurchaseUpload({ suppliers }: { suppliers: SupplierRow[] }) {
       <p role="status">{summary.errorRows ? `${count(summary.errorRows, 'row')} ${summary.errorRows === 1 ? 'needs' : 'need'} fixing before you can add these purchases. Correct or remove them here, or upload a revised sheet. The totals leave them out.` : summary.totalRows ? 'Every row is valid.' : 'No rows are left. Upload a different file.'}</p>
       {sheet.limitError && <p role="alert" className="rounded-xl border border-brand bg-soft p-3 text-ink">{sheet.limitError}</p>}
     </section>
-    <p className="panel font-semibold text-ink">Uploading adds these purchases to the Purchases list as Invoiced. Stock will NOT update until products are received, verified in QA, and approved by Super Admin.</p>
+    <p className="panel font-semibold text-ink">Uploading adds these purchases to the Purchases list as quotations. Stock will NOT update until products are received and verified in QA.</p>
 
     <div className="grid gap-4" inert={busy}>{groups.map((g) => {
       const list = filtering ? g.rows.filter((r) => r.errors.length || open.has(r.id)) : g.rows; if (!list.length) return null;

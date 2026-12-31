@@ -1,9 +1,10 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { fromMinor, toMinor, type MoneyPage, type OpenPayableDTO, type SupplierPaymentInput, type SupplierPaymentRowDTO } from '@roopelle/shared';
+import { fromMinor, toMinor, type MoneyPage, type SupplierPaymentInput, type SupplierPaymentRowDTO } from '@roopelle/shared';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
 import { momentOf, postAccountTx, reverseAccountTx } from '../accounts/post.js';
 import { dhakaBetween, paged, slice, type ListFilter, type Paging } from '../reports/range.js';
+import { payables, unpaidPurchases } from './payables.js';
 import { dhakaDay, fieldError, purchaseNumber, PurchasesService } from './purchases.service.js';
 
 /**
@@ -14,7 +15,7 @@ import { dhakaDay, fieldError, purchaseNumber, PurchasesService } from './purcha
 export class SupplierPaymentsService {
   constructor(private readonly db: PrismaService, private readonly purchases: PurchasesService) {}
 
-  /** Posts one payment. More than the balance (an advance) is refused with the balance until the caller sends `confirmAdvance`. */
+  /** Posts one payment, for one Purchase when `purchaseId` is given. More than the balance (an advance) is refused with the balance until the caller sends `confirmAdvance`. */
   async pay(supplierId: string, b: SupplierPaymentInput, actorId: string) {
     const amount = toMinor(b.amount);
     const today = dhakaDay(new Date());
@@ -25,6 +26,13 @@ export class SupplierPaymentsService {
       if (!found.length) throw new NotFoundException();
       const supplier = await tx.supplier.findUniqueOrThrow({ where: { id: supplierId } });
       if (supplier.isSystem) throw new ConflictException(`Nothing is owed to "${supplier.name}", so nothing can be paid`);
+      const purchase = b.purchaseId ? await tx.purchase.findFirst({ where: { id: b.purchaseId, supplierId }, select: { id: true, number: true } }) : null;
+      if (b.purchaseId) {
+        if (!purchase) throw new NotFoundException('Purchase not found');
+        const left = (await unpaidPurchases(tx, supplierId)).get(purchase.id) ?? 0;
+        if (!left) throw new ConflictException(`Nothing is left to pay on ${purchaseNumber(purchase.number)}`);
+        if (amount > left) throw fieldError('amount', `Only ${fromMinor(left)} is left to pay on ${purchaseNumber(purchase.number)}`);
+      }
       const balance = toMinor((await this.purchases.ledger(supplier, tx)).balanceToPay);
       if (amount > balance && !b.confirmAdvance) {
         throw new ConflictException({
@@ -35,8 +43,8 @@ export class SupplierPaymentsService {
       }
       // A date picked from the calendar is stored at noon Bangladesh time, so it shows on that day wherever it is read.
       const paidAt = momentOf(b.paidAt);
-      const p = await tx.supplierPayment.create({ data: { supplierId, amount: fromMinor(amount), method: b.method, reference: b.reference || null, note: b.note || null, paidAt, createdById: actorId } });
-      const posted = await postAccountTx(tx, { accountId: b.accountId, method: b.method, direction: 'OUT', category: 'SUPPLIER_PAYMENT', amount, referenceType: 'supplier-payment', referenceId: p.id, referenceNumber: b.reference || null, note: `To ${supplier.name}`, occurredAt: paidAt, actorId });
+      const p = await tx.supplierPayment.create({ data: { supplierId, purchaseId: purchase?.id, amount: fromMinor(amount), method: b.method, reference: b.reference || null, note: b.note || null, paidAt, createdById: actorId } });
+      const posted = await postAccountTx(tx, { accountId: b.accountId, method: b.method, direction: 'OUT', category: 'SUPPLIER_PAYMENT', amount, referenceType: 'supplier-payment', referenceId: p.id, referenceNumber: b.reference || (purchase && purchaseNumber(purchase.number)), note: `To ${supplier.name}`, occurredAt: paidAt, actorId });
       if (posted) await tx.supplierPayment.update({ where: { id: p.id }, data: { accountId: posted.accountId } });
       return p.id;
     });
@@ -94,60 +102,15 @@ export class SupplierPaymentsService {
     return { ...paged(items, sum._count, p), totalAmount: sum._sum.amount?.toFixed(2) ?? '0.00' };
   }
 
-  /**
-   * What is still owed on which invoice, oldest first. A payment linked to a Purchase (`linked`, net of reversals) pays that Purchase first, up to its total.
-   * The rest of `credit` (unlinked payments, returns, overpaid Purchases) pays the oldest remaining debt first (the opening balance counts from the day the
-   * Supplier was added), so what is left always adds up to the balance. Worked out each time and stored nowhere.
-   */
-  private open(s: { opening: number; createdAt: Date; creditDays: number | null }, purchases: { id: string; number: number; invoiceNo: string | null; purchasedAt: Date; total: Prisma.Decimal }[], credit: number, linked: Map<string, number>): OpenPayableDTO[] {
-    const today = Date.parse(dhakaDay(new Date()));
-    const debts = [
-      ...(s.opening > 0 ? [{ purchaseId: null, label: 'Opening balance', invoiceNo: null, date: dhakaDay(s.createdAt), total: s.opening }] : []),
-      ...purchases.map((p) => ({ purchaseId: p.id, label: purchaseNumber(p.number), invoiceNo: p.invoiceNo, date: p.purchasedAt.toISOString().slice(0, 10), total: toMinor(p.total.toFixed(2)) })),
-    ].sort((a, b) => a.date.localeCompare(b.date)).map((d) => ({ ...d, direct: d.purchaseId ? Math.min(linked.get(d.purchaseId) ?? 0, d.total) : 0 }));
-    let left = credit - debts.reduce((n, d) => n + d.direct, 0);
-    return debts.flatMap(({ direct, ...d }) => {
-      const extra = Math.min(left, d.total - direct); left -= extra;
-      const used = direct + extra;
-      const age = Math.round((today - Date.parse(d.date)) / 86_400_000);
-      return used === d.total ? [] : [{ ...d, ageDays: age, total: fromMinor(d.total), remaining: fromMinor(d.total - used), dueInDays: s.creditDays === null ? null : s.creditDays - age }];
-    });
-  }
-
-  /**
-   * What Roopelle owes each Supplier: opening balance plus approved Purchases minus payments (reversals are negative payments) minus goods sent
-   * back, one row per Supplier with a balance, so the total is the sum of the rows. A negative balance is an advance to that Supplier.
-   */
+  /** The payable report: one row per Supplier with a balance, so the total is the sum of the rows. */
   async payable() {
-    const [suppliers, bought, paid, sentBack] = await Promise.all([
-      this.db.supplier.findMany({ where: { isSystem: false }, select: { id: true, name: true, phone: true, isActive: true, openingBalance: true, creditDays: true, createdAt: true } }),
-      this.db.purchase.groupBy({ by: ['supplierId'], where: { status: 'APPROVED' }, _sum: { total: true } }),
-      this.db.supplierPayment.groupBy({ by: ['supplierId', 'purchaseId'], _sum: { amount: true } }),
-      this.db.supplierReturn.groupBy({ by: ['supplierId'], _sum: { amount: true } }),
-    ]);
-    const purchased = new Map(bought.map((g) => [g.supplierId, g._sum.total ? toMinor(g._sum.total.toFixed(2)) : 0]));
-    // `linked` is what was paid on each Purchase. A reversal keeps the `purchaseId` of the payment it cancels, so every sum is net of reversals.
-    const payments = new Map<string, number>(); const linked = new Map<string, number>();
-    for (const g of paid) {
-      const amount = g._sum.amount ? toMinor(g._sum.amount.toFixed(2)) : 0;
-      payments.set(g.supplierId, (payments.get(g.supplierId) ?? 0) + amount);
-      if (g.purchaseId) linked.set(g.purchaseId, amount);
-    }
-    const returns = new Map(sentBack.map((g) => [g.supplierId, g._sum.amount ? toMinor(g._sum.amount.toFixed(2)) : 0]));
-    const rows = suppliers
-      .map((s) => {
-        const opening = toMinor(s.openingBalance); const bou = purchased.get(s.id) ?? 0; const pay = payments.get(s.id) ?? 0; const ret = returns.get(s.id) ?? 0;
-        return { id: s.id, name: s.name, phone: s.phone, isActive: s.isActive, creditDays: s.creditDays, createdAt: s.createdAt, opening, purchased: bou, paid: pay, returned: ret, balance: opening + bou - pay - ret };
-      })
-      .filter((r) => r.balance !== 0)
-      .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
-    const bills = await this.db.purchase.findMany({ where: { status: 'APPROVED', supplierId: { in: rows.filter((r) => r.balance > 0).map((r) => r.id) } }, orderBy: [{ purchasedAt: 'asc' }, { number: 'asc' }], select: { id: true, supplierId: true, number: true, invoiceNo: true, purchasedAt: true, total: true } });
-    const unpaid = new Map(rows.map((r) => [r.id, r.balance > 0 ? this.open(r, bills.filter((b) => b.supplierId === r.id), r.paid + r.returned, linked) : []]));
-    const overdueOf = (id: string) => unpaid.get(id)!.filter((o) => o.dueInDays !== null && o.dueInDays < 0).reduce((n, o) => n + toMinor(o.remaining), 0);
+    const rows = await payables(this.db);
+    const overdue = new Map(rows.map((r) => [r.id, r.open.filter((o) => o.dueInDays !== null && o.dueInDays < 0).reduce((n, o) => n + toMinor(o.remaining), 0)]));
+    const overdueOf = (id: string) => overdue.get(id)!;
     const owed = rows.filter((r) => r.balance > 0).reduce((n, r) => n + r.balance, 0);
     const advance = rows.filter((r) => r.balance < 0).reduce((n, r) => n - r.balance, 0);
     return {
-      rows: rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, isActive: r.isActive, openingBalance: fromMinor(r.opening), totalPurchased: fromMinor(r.purchased), totalPaid: fromMinor(r.paid), totalReturned: fromMinor(r.returned), balance: fromMinor(r.balance), isAdvance: r.balance < 0, creditDays: r.creditDays, oldestDays: unpaid.get(r.id)![0]?.ageDays ?? null, overdue: fromMinor(overdueOf(r.id)), open: unpaid.get(r.id)! })),
+      rows: rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone, isActive: r.isActive, openingBalance: fromMinor(r.opening), totalPurchased: fromMinor(r.purchased), totalPaid: fromMinor(r.paid), totalReturned: fromMinor(r.returned), balance: fromMinor(r.balance), isAdvance: r.balance < 0, creditDays: r.creditDays, oldestDays: r.open[0]?.ageDays ?? null, overdue: fromMinor(overdueOf(r.id)), open: r.open })),
       totals: { overdue: fromMinor(rows.reduce((n, r) => n + overdueOf(r.id), 0)), overdueSuppliers: rows.filter((r) => overdueOf(r.id) > 0).length, suppliers: rows.length, toPay: fromMinor(owed), advance: fromMinor(advance), balance: fromMinor(owed - advance) },
     };
   }

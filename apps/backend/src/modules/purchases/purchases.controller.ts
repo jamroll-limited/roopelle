@@ -1,5 +1,5 @@
-import { Controller, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
-import { bulkPurchaseInputSchema, dayText, PERMISSIONS as P, PURCHASE_STATUSES, purchaseApproveSchema, purchaseCancelSchema, purchaseInputSchema, purchaseIssueInputSchema, purchaseQaSchema, purchaseReceiveSchema, purchaseReplaceSchema, type BulkPurchaseInput, type PurchaseApproveInput, type PurchaseCancelInput, type PurchaseInput, type PurchaseIssueInput, type PurchaseQaInput, type PurchaseReceiveInput, type PurchaseReplaceInput } from '@roopelle/shared';
+import { Controller, ForbiddenException, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import { bulkPurchaseInputSchema, dayText, PERMISSIONS as P, PURCHASE_STAGES, purchaseApproveSchema, purchaseCancelSchema, purchaseInputSchema, purchaseQaSchema, purchaseReceiveSchema, type BulkPurchaseInput, type PurchaseApproveInput, type PurchaseCancelInput, type PurchaseInput, type PurchaseQaInput, type PurchaseReceiveInput } from '@roopelle/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { AuditService } from '../../common/audit.service.js';
@@ -7,20 +7,18 @@ import { RequirePermission, type AppRequest } from '../../common/auth.js';
 import { csv } from '../../common/csv.js';
 import { ZBody, ZQuery } from '../../common/zod.js';
 import { pageQuery } from '../admin/admin-catalog.controller.js';
-import { dhakaDay, PurchasesService } from './purchases.service.js';
+import { PurchasesService } from './purchases.service.js';
 
 /** Unknown or malformed filter values are ignored, so an old or edited link still opens. */
 const filterId = z.string().max(64).optional().catch(undefined);
 const range = { supplierId: filterId, from: dayText.optional().catch(undefined), to: dayText.optional().catch(undefined) };
-const listQuery = pageQuery.pick({ q: true, page: true, perPage: true }).extend({ ...range, status: z.enum(PURCHASE_STATUSES).optional().catch(undefined) });
+const listQuery = pageQuery.pick({ q: true, page: true, perPage: true }).extend({ ...range, status: z.enum([...PURCHASE_STAGES, 'APPROVED']).optional().catch(undefined) });
 const reportQuery = z.object({ by: z.enum(['supplier', 'product']).default('supplier').catch('supplier'), productId: filterId, ...range });
 const variantQuery = z.object({ q: z.string().trim().max(120).optional() });
-const issueFilters = z.object({ ...range, productId: filterId, employeeId: filterId, purchaseId: filterId });
-const issueQuery = pageQuery.pick({ page: true, perPage: true }).extend(issueFilters.shape);
 
 /**
- * What was invoiced is read-only: there is no edit or delete route. A Purchase only moves through its steps (receive, quality check, replacement, approval) or is
- * cancelled before approval; after it, a correction is an Adjustment or a Supplier return.
+ * What was invoiced is read-only: there is no edit or delete route. A Purchase only moves through its steps (receive, quality check, into stock) or is
+ * cancelled before it is in stock; after it, a correction is an Adjustment or a Supplier return.
  */
 @Controller('admin')
 export class PurchasesController {
@@ -42,12 +40,16 @@ export class PurchasesController {
   }
 
   private logCreate(p: Awaited<ReturnType<PurchasesService['create']>>, req: AppRequest) {
-    return this.audit.log(req.user!.id, 'purchase.create', 'Purchase', p.id, undefined, { number: p.purchaseNumber, supplierId: p.supplierId, total: p.total, status: p.status, lines: p.lines.length, issueId: p.issueId }, req.ip);
+    return this.audit.log(req.user!.id, 'purchase.create', 'Purchase', p.id, undefined, { number: p.purchaseNumber, supplierId: p.supplierId, total: p.total, status: p.status, lines: p.lines.length }, req.ip);
   }
+
+  /** Declared before `purchases/:id`, which would otherwise take it. */
+  @RequirePermission(P.PURCHASE_MANAGE) @Get('purchases/receivers')
+  receivers() { return this.purchases.receivers(); }
 
   @RequirePermission(P.PURCHASE_MANAGE) @HttpCode(200) @Post('purchases/:id/receive')
   receive(@Param('id') id: string, @ZBody(purchaseReceiveSchema) b: PurchaseReceiveInput, @Req() req: AppRequest) {
-    return this.step('receive', this.purchases.receive(id, b.note, req.user!.id, this.showCost(req)), b, req);
+    return this.step('receive', this.purchases.receive(id, b, req.user!.id, this.showCost(req)), b, req);
   }
 
   @RequirePermission(P.PURCHASE_MANAGE) @HttpCode(200) @Post('purchases/:id/qa')
@@ -55,13 +57,10 @@ export class PurchasesController {
     return this.step('qa', this.purchases.qa(id, b, req.user!.id, this.showCost(req)), b, req);
   }
 
-  @RequirePermission(P.PURCHASE_MANAGE) @HttpCode(200) @Post('purchases/:id/replace')
-  replace(@Param('id') id: string, @ZBody(purchaseReplaceSchema) b: PurchaseReplaceInput, @Req() req: AppRequest) {
-    return this.step('replace', this.purchases.replace(id, b, req.user!.id, this.showCost(req)), b, req);
-  }
-
-  @RequirePermission(P.PURCHASE_APPROVE) @HttpCode(200) @Post('purchases/:id/approve')
+  /** Puts the checked goods in stock. Money leaves only for someone who may pay Suppliers. */
+  @RequirePermission(P.PURCHASE_MANAGE) @HttpCode(200) @Post('purchases/:id/approve')
   approve(@Param('id') id: string, @ZBody(purchaseApproveSchema) b: PurchaseApproveInput, @Req() req: AppRequest) {
+    if (/[1-9]/.test(b.paidNow) && !req.user!.permissions.includes(P.LEDGER_PAY)) throw new ForbiddenException('You do not have permission to pay suppliers');
     return this.step('approve', this.purchases.approve(id, b, req.user!.id, this.showCost(req)), b, req);
   }
 
@@ -88,28 +87,6 @@ export class PurchasesController {
 
   @RequirePermission(P.PURCHASE_VIEW) @Get('purchases/:id')
   detail(@Param('id') id: string, @Req() req: AppRequest) { return this.purchases.detail(id, this.showCost(req)); }
-
-  @RequirePermission(P.PURCHASE_MANAGE) @Post('purchase-issues')
-  async recordIssue(@ZBody(purchaseIssueInputSchema) b: PurchaseIssueInput, @Req() req: AppRequest) {
-    const issue = await this.purchases.recordIssue(b, req.user!.id);
-    await this.audit.log(req.user!.id, 'purchase-issue.create', 'PurchaseIssue', issue.id, undefined, b, req.ip);
-    return issue;
-  }
-
-  @RequirePermission(P.PURCHASE_VIEW) @Get('purchase-issues')
-  issues(@ZQuery(issueQuery) q: z.infer<typeof issueQuery>, @Req() req: AppRequest) { return this.purchases.issues(q, this.showCost(req), { page: q.page, perPage: q.perPage }); }
-
-  @RequirePermission(P.PURCHASE_VIEW) @Get('purchase-issues/options')
-  issueOptions() { return this.purchases.issueOptions(); }
-
-  @RequirePermission(P.PURCHASE_VIEW, P.REPORT_VIEW) @Get('purchase-issues/export.csv')
-  async exportIssues(@ZQuery(issueFilters) q: z.infer<typeof issueFilters>, @Req() req: AppRequest, @Res() res: Response) {
-    const { items } = await this.purchases.issues(q, this.showCost(req));
-    await this.audit.log(req.user!.id, 'purchase-issue.export', 'PurchaseIssue', null, undefined, { rows: items.length }, req.ip);
-    const head = ['Date', 'Employee', 'Supplier', 'Product', 'Variant', 'SKU', 'Requested', 'Available', 'Max unit price', 'Quoted unit price', 'Bought', 'Bought unit price (average)', 'Bought total', 'Purchase', 'Purchase status', 'Invoice date', 'Note'];
-    res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="purchase-issues.csv"', 'Cache-Control': 'no-store' })
-      .send(csv(head, items.map((x) => [dhakaDay(x.createdAt), x.createdByName, x.supplierName, x.productName, x.variantName, x.sku, x.requestedQuantity, x.availableQuantity, x.maxUnitPrice, x.quotedUnitPrice, x.boughtQuantity, x.boughtUnitPrice, x.boughtTotal, x.purchaseNumber, x.purchaseStatus, x.purchasedAt && dhakaDay(x.purchasedAt), x.note])));
-  }
 
   @RequirePermission(P.REPORT_VIEW) @Get('reports/purchases')
   report(@ZQuery(reportQuery) q: z.infer<typeof reportQuery>) { return this.purchases.report(q); }

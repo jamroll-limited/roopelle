@@ -8,6 +8,7 @@ import { trackViewItem } from '@/lib/tracking';
 import { Quantity } from './cart-drawer';
 import { Gallery } from './gallery';
 import { EditSlot, EditSlots } from './product-edit';
+import { PriceRequest } from './price-request';
 import { PaymentMarks, ShareRow } from './product-extras';
 import { Price } from './product-card';
 import { useStore } from './store-provider';
@@ -58,6 +59,7 @@ export function ProductView({ p, top, url, returns, social }: { p: ProductDetail
         {p.variationAttributes.map((a) => <fieldset key={a.slug} className="mt-5"><legend className="label">{a.name}</legend><div className="flex flex-wrap gap-2">{a.values.map((v) => { const possible = p.variants.some((x) => x.attributes[a.slug] === v.slug && x.inStock && Object.entries(sel).every(([k, y]) => k === a.slug || x.attributes[k] === undefined || x.attributes[k] === y)); return <label key={v.slug} className={`flex min-h-11 cursor-pointer items-center gap-2 border px-4 has-focus-visible:outline-2 has-focus-visible:outline-brand ${sel[a.slug] === v.slug ? 'border-brand bg-soft text-ink' : 'border-line'} ${possible ? '' : 'line-through opacity-60'}`}><input type="radio" className="sr-only" name={a.slug} checked={sel[a.slug] === v.slug} onChange={() => choose(a.slug, v.slug)} />{v.colorHex && <span className="size-4 rounded-full border border-line" style={{ background: v.colorHex }} />}{v.value}</label>; })}</div></fieldset>)}
         <p className={!variant || !variant.inStock || low ? 'mt-4 font-semibold text-brand' : 'sr-only'} data-testid="stock" role="status">{!variant ? 'This combination is not available' : !variant.inStock ? 'Out of stock' : low ? `Only ${variant.stockQuantity} left` : 'In stock'}</p>
         <div ref={buy} className="mt-4 flex flex-wrap gap-3"><Quantity value={qty} max={variant?.maxPurchasable ?? 1} onChange={setQty} label="Quantity" disabled={!variant?.inStock} /><button type="button" className="btn" disabled={!variant?.inStock || busy} onClick={addNow}>Add to cart</button></div>
+        {variant && !variant.inStock && <PriceRequest key={variant.id} productId={p.id} slug={p.slug} variantId={variant.id} price={variant.price} />}
         <button type="button" aria-pressed={wished} onClick={() => toggleWish(p.id, trackItem)} className="mt-3 flex min-h-11 items-center gap-2 px-2 hover:text-brand">{wishIcon}{wished ? 'Remove from wishlist' : 'Add to wishlist'}</button>
         {returns && <p className="mt-3 text-ink"><b>Product Returns:</b> {returns}</p>}
         <EditSlots className="mt-3"><EditSlot target="returns" label="Edit returns" /></EditSlots>

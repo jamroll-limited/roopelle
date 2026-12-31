@@ -6,8 +6,9 @@ import { ExternalLink, Phone, RefreshCw, Send, Trash2, Truck, UserCheck } from '
 import { useEffect, useState } from 'react';
 import { api, RequestError } from '@/lib/client';
 import { LockNote, useCutoffLock } from './cutoff';
+import { pathaoLabel, PathaoTimeline, type PathaoLog } from './pathao-timeline';
 import { useAdmin } from './shell';
-import { Badge, TONE, date, label, useData, type Tone } from './ui';
+import { Badge, TONE, useData, type Tone } from './ui';
 
 type OutcomeMode = 'DELIVERED' | 'PARTIAL_DELIVERY' | 'RETURNED';
 const MODES: [OutcomeMode, string][] = [
@@ -31,8 +32,6 @@ export const deliveryStatusTone = (s: CustomDeliveryStatus): Tone => {
   if (s === 'ON_HOLD' || s === 'PARTIAL_DELIVERY') return 'warn';
   return 'info';
 };
-/** Pathao names a status "order.in-transit" in its callbacks and "In_Transit" elsewhere; both read "In transit". */
-export const pathaoLabel = (s: string) => label(s.replace(/^order\./, '').replace(/-/g, '_'));
 /** Where a Pathao parcel is now, linking to its tracking page. Nothing until it is booked. */
 export function PathaoTag({ c, orderNumber }: { c: { state: string; pathaoStatus: string | null; trackingUrl: string | null } | null; /** Names the link where a page lists many orders. */ orderNumber?: string }) {
   if (c?.state !== 'BOOKED') return null;
@@ -66,6 +65,8 @@ export interface DeliveryManOrderView {
     collectedAmount: string | null;
     bookedAt: string | null;
   } | null;
+  /** The Order log; its Pathao lines make the timeline. */
+  logs: PathaoLog[];
   cashCollected: string | null;
   money: OrderMoneyDTO;
   shippingAddress: {
@@ -458,7 +459,37 @@ export function OrderDeliveryManSection({
   const pathaoUnavailable = (pathaoAvail.data?.missingConfig.length ?? 0) > 0;
   const ship = order.shippingAddress;
   const shipText = ship ? [ship.line1, ship.line2, ship.area, ship.city, ship.district, ship.postcode].filter(Boolean).join(', ') : '';
+  // A booked parcel is followed on its timeline, which then holds everything about the booking.
+  const tracking = tab === 'pathao' && c?.state === 'BOOKED';
   const mapped = !!(ship?.policeStation?.pathaoCityId && ship.policeStation.pathaoZoneId);
+
+  const staffCheck = c && (
+    <>
+      {c.needsStaffCheck && (
+        <p role="alert" className={`mt-3 rounded-xl p-3 text-sm ${TONE.warn}`}>
+          <b>Needs a check.</b> {c.staffCheckNote ? (/^order\./.test(c.staffCheckNote) ? pathaoLabel(c.staffCheckNote) : c.staffCheckNote) : 'Check this order in the Pathao merchant panel before retrying.'}
+        </p>
+      )}
+      {canPathao && (c.needsStaffCheck || c.state === 'TIMED_OUT') && (
+        <form className="mt-3 grid gap-2" onSubmit={clearPathaoCheck}>
+          <label className="label" htmlFor={`pathao-clear-${order.id}`}>Clear check note (optional)</label>
+          <div className="flex flex-wrap gap-2">
+            <input
+              id={`pathao-clear-${order.id}`}
+              className="field flex-1"
+              maxLength={500}
+              placeholder={c.state === 'BOOKED' ? 'What was found or done' : 'Checked Pathao panel: no booking found'}
+              value={clearNote}
+              onChange={(e) => setClearNote(e.target.value)}
+            />
+            <button type="submit" className="btn btn-outline btn-sm" disabled={pathaoBusy !== null}>
+              {pathaoBusy === 'clear' ? 'Clearing…' : 'Clear check'}
+            </button>
+          </div>
+        </form>
+      )}
+    </>
+  );
 
   return (
     <section className="panel">
@@ -473,35 +504,34 @@ export function OrderDeliveryManSection({
               {DELIVERY_STATUS_LABEL[cur.status]}
             </span>
           )}
-          <PathaoTag c={c} />
+          {!tracking && <PathaoTag c={c} />}
+          {showPathaoTab && (
+            <div role="tablist" aria-label="Delivery method" className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'custom'}
+                className={`btn btn-sm ${tab === 'custom' ? '' : 'btn-soft'}`}
+                onClick={() => setTab('custom')}
+              >
+                <UserCheck size={15} aria-hidden />
+                Custom delivery man
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'pathao'}
+                className={`btn btn-sm ${tab === 'pathao' ? '' : 'btn-soft'}`}
+                onClick={() => setTab('pathao')}
+              >
+                <Send size={15} aria-hidden />
+                Pathao courier
+              </button>
+            </div>
+          )}
         </div>
       </div>
       {order.status === 'PACKED' && <p className="mb-4">The order is packed. {showPathaoTab ? 'Give it to a delivery man or send it with Pathao.' : 'Give it to a delivery man.'}</p>}
-
-      {showPathaoTab && (
-        <div role="tablist" aria-label="Delivery method" className="mb-4 flex flex-wrap gap-2 border-b border-line pb-3">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'custom'}
-            className={`btn btn-sm ${tab === 'custom' ? '' : 'btn-soft'}`}
-            onClick={() => setTab('custom')}
-          >
-            <UserCheck size={15} aria-hidden />
-            Custom delivery man
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'pathao'}
-            className={`btn btn-sm ${tab === 'pathao' ? '' : 'btn-soft'}`}
-            onClick={() => setTab('pathao')}
-          >
-            <Send size={15} aria-hidden />
-            Pathao courier
-          </button>
-        </div>
-      )}
 
       {tab === 'custom' && (
         <>
@@ -537,7 +567,7 @@ export function OrderDeliveryManSection({
                 {(
                   [
                     ['custom', 'Custom delivery man'],
-                    ['partner', 'Existing delivery partner'],
+                    ['partner', 'Existing delivery man'],
                   ] as const
                 ).map(([val, text]) => (
                   <button
@@ -750,80 +780,32 @@ export function OrderDeliveryManSection({
             </p>
           )}
 
-          {c && (
+          {c && tracking && (
+            <PathaoTimeline
+              orderStatus={order.status}
+              pathaoStatus={c.pathaoStatus}
+              logs={order.logs}
+              action={canPathao && (
+                <button type="button" className="btn btn-outline btn-sm" disabled={pathaoBusy !== null || pathaoUnavailable} onClick={() => void resyncPathao()}>
+                  <RefreshCw size={15} aria-hidden />
+                  {pathaoBusy === 'resync' ? 'Refreshing…' : 'Refresh'}
+                  <span className="sr-only"> Pathao status</span>
+                </button>
+              )}
+              facts={[
+                ['Consignment', c.trackingUrl ? <a key="c" href={c.trackingUrl} target="_blank" rel="noopener noreferrer" className="text-brand underline underline-offset-2">{c.consignmentId}</a> : c.consignmentId],
+                ['Delivery fee', c.deliveryFee && formatBDT(c.deliveryFee)],
+                ['Cash collected', c.collectedAmount && formatBDT(c.collectedAmount)],
+              ]}
+            >
+              {staffCheck}
+            </PathaoTimeline>
+          )}
+          {c && !tracking && (
             <div className="rounded-2xl bg-tint p-4">
-              <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-                <div>
-                  <dt>Booking</dt>
-                  <dd className="mt-1"><Badge value={c.state} /></dd>
-                </div>
-                <div>
-                  <dt>Pathao status</dt>
-                  <dd className="mt-1 font-semibold text-ink">{c.pathaoStatus ? pathaoLabel(c.pathaoStatus) : '—'}</dd>
-                </div>
-                <div>
-                  <dt>Consignment</dt>
-                  <dd className="mt-1 break-words font-semibold text-ink">
-                    {c.consignmentId ? (
-                      c.trackingUrl ? (
-                        <a href={c.trackingUrl} target="_blank" rel="noopener noreferrer" className="text-brand underline underline-offset-2">
-                          {c.consignmentId}
-                        </a>
-                      ) : (
-                        c.consignmentId
-                      )
-                    ) : (
-                      '—'
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Delivery fee</dt>
-                  <dd className="mt-1 text-ink">{c.deliveryFee ? formatBDT(c.deliveryFee) : '—'}</dd>
-                </div>
-                <div>
-                  <dt>Cash collected</dt>
-                  <dd className="mt-1 text-ink">{c.collectedAmount ? formatBDT(c.collectedAmount) : '—'}</dd>
-                </div>
-                <div>
-                  <dt>Booked at</dt>
-                  <dd className="mt-1 text-ink">{c.bookedAt ? date(c.bookedAt) : '—'}</dd>
-                </div>
-              </dl>
+              <Badge value={c.state} />
               {c.failureReason && <p className="mt-3 text-sm text-brand-dark">{c.failureReason}</p>}
-              {c.needsStaffCheck && (
-                <p role="alert" className={`mt-3 rounded-xl p-3 text-sm ${TONE.warn}`}>
-                  <b>Needs a check.</b> {c.staffCheckNote ?? 'Check this order in the Pathao merchant panel before retrying.'}
-                </p>
-              )}
-
-              {canPathao && c.state === 'BOOKED' && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" className="btn btn-outline btn-sm" disabled={pathaoBusy !== null || pathaoUnavailable} onClick={() => void resyncPathao()}>
-                    <RefreshCw size={15} aria-hidden />
-                    {pathaoBusy === 'resync' ? 'Refreshing…' : 'Refresh Pathao status'}
-                  </button>
-                </div>
-              )}
-
-              {canPathao && (c.needsStaffCheck || c.state === 'TIMED_OUT') && (
-                <form className="mt-3 grid gap-2 border-t border-line pt-3" onSubmit={clearPathaoCheck}>
-                  <label className="label" htmlFor={`pathao-clear-${order.id}`}>Clear check note (optional)</label>
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      id={`pathao-clear-${order.id}`}
-                      className="field flex-1"
-                      maxLength={500}
-                      placeholder="Checked Pathao panel — no booking found"
-                      value={clearNote}
-                      onChange={(e) => setClearNote(e.target.value)}
-                    />
-                    <button type="submit" className="btn btn-outline btn-sm" disabled={pathaoBusy !== null}>
-                      {pathaoBusy === 'clear' ? 'Clearing…' : 'Clear check'}
-                    </button>
-                  </div>
-                </form>
-              )}
+              {staffCheck}
             </div>
           )}
 

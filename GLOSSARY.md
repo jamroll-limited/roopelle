@@ -93,11 +93,8 @@ A shop Roopelle buys stock from.
 _Avoid_: Merchant, vendor
 
 **Purchase**:
-One supplier invoice with a line per variant and Batch. It is received, passes a quality check and is approved by an Admin; only then does it enter stock and the Supplier ledger.
+One order from a Supplier with a line per variant and Batch. It starts as a quotation, is received and quality checked, and then its good units enter stock and the Supplier ledger and it gets its invoice. It is closed when the Supplier is paid in full.
 _Avoid_: Purchase request (PR)
-
-**On hold**:
-A Purchase whose quality check found at least one damaged unit; none of it enters stock until the Supplier replaces the damaged units and it is checked again.
 
 **Batch**:
 A quantity of one variant received together, carrying its own expiry date and unit cost.
@@ -110,22 +107,19 @@ _Avoid_: FIFO
 **Stock movement**:
 One signed change to a Batch's quantity caused by a Purchase, Order, Cancellation, Return, Adjustment or Supplier return; on-hand stock is the sum of movements.
 
-**Stock card**:
-The list of every Stock movement of one variant, oldest first, with the balance after each; the last balance is the on-hand stock.
+**Stock card** (the admin calls the page "Stock Details"):
+The variant's Batches, and the list of every Stock movement of one variant, oldest first, with the balance after each; the last balance is the on-hand stock.
 
 **Adjustment**:
 A manual stock change with a reason from the list; a Manager's or Admin's applies at once, Store's waits for their approval.
 _Avoid_: Stock edit, correction
 
 **Product request**:
-A Customer's ask for a product Roopelle does not stock or has run out of; the staff bell counts New ones, and they feed the Purchase plan.
+A Customer's ask for a product Roopelle does not stock or has run out of; the staff bell counts New ones.
 
-**Purchase issue**:
-A Supplier offer with insufficient quantity or a different unit price. It records a quote, not stock or debt. One saved Purchase closes the offer even if fewer units were bought.
-
-**Purchase plan**:
-The to-buy list Store works from, built from variants at or below their alert level and from open Product requests; items move into a Purchase when bought.
-_Avoid_: Purchase prediction, buy cart
+**Price request**:
+A signed-in Customer's offer for a variant that is out of stock: the price they would pay and how many they want. Together they are the Customer demand list.
+_Avoid_: Bid, Product request (that is for a product Roopelle does not list)
 
 **Unfit**:
 Returned stock that cannot be sold again (damaged, or a cosmetic opened by a customer); it waits on the Unfit list until written off or returned to its Supplier.
@@ -157,7 +151,7 @@ Pathao's booking for one Order, identified by Pathao's consignment ID.
 The running balance of cash a Delivery partner owes Roopelle: collected from Customers minus charges minus cash handed to the office.
 
 **Supplier ledger**:
-The running balance Roopelle owes a Supplier: approved Purchases minus payments minus Supplier returns.
+The running balance Roopelle owes a Supplier: Purchases in stock minus payments minus Supplier returns.
 
 **Payment**:
 Money received from a Delivery partner or paid to a Supplier; never deleted, only reversed with a note.

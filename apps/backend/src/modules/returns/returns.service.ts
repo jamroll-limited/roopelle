@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { fromMinor, PERMISSIONS as P, toMinor, type Paginated, type ReturnCheckInput, type ReturnDTO, type ReturnIntakeInput, type ReturnRoomDTO } from '@roopelle/shared';
+import { fromMinor, PERMISSIONS as P, toMinor, type Paginated, type ReturnCheckInput, type ReturnDTO, type PendingReturnDTO, type ReturnIntakeInput, type ReturnReceiveInput, type ReturnRoomDTO } from '@roopelle/shared';
 import { AuditService } from '../../common/audit.service.js';
 import { csv } from '../../common/csv.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -173,59 +173,138 @@ export class ReturnsService {
     if (!(await this.reasons()).includes(input.reason)) throw fieldError('reason', 'Choose one of the listed reasons');
     const late = await this.lateOn();
     try {
-      const id = await this.db.$transaction(async (tx) => {
-        // Same lock order as a Manager changing the outcome.
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR NO KEY UPDATE`);
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM "OrderItem" WHERE "orderId" = ${orderId} ORDER BY id FOR UPDATE`);
-        const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: { orderBy: { id: 'asc' } } } });
-        if (order.status === 'DELIVERED') { if (!late) throw new BadRequestException('Late returns are off, so a Delivered order takes no Return. Turn them on in App settings to receive one.'); }
-        else if (!['RETURNED', 'PARTIAL_DELIVERY'].includes(order.status)) throw new BadRequestException('A Return can only be received for an order that was returned or partly delivered');
-        const room = await rooms(tx, order);
-        const entered = new Map<string, number>();
-        input.lines.forEach((l, n) => {
-          const item = order.items.find((i) => i.id === l.orderItemId);
-          if (!item) throw fieldError(`lines.${n}.orderItemId`, 'A line does not belong to this order');
-          if (entered.has(item.id)) throw fieldError(`lines.${n}.orderItemId`, 'A line is listed twice');
-          entered.set(item.id, l.quantity);
-          const r = room.get(item.id)!;
-          if (r.waiting) throw fieldError(`lines.${n}.quantity`, `${item.productName} already has a Return waiting for the check`);
-          if (l.quantity === 0 && (order.status !== 'PARTIAL_DELIVERY' || item.keptQuantity !== null)) throw fieldError(`lines.${n}.quantity`, 'Only enter zero for a Partial delivery line with no kept quantity yet');
-          if (l.quantity > r.room) throw fieldError(`lines.${n}.quantity`, r.room > 0 ? `At most ${r.room} can still come back` : 'Nothing can still come back on this line');
-        });
-        const received = input.lines.filter((l) => l.quantity > 0);
-        const ret = await tx.return.create({ data: { orderId, late: order.status === 'DELIVERED', reason: input.reason, note: input.note ?? null, createdById: user.id, lines: { create: received } }, select: { id: true } });
-        for (const item of order.items) {
-          const n = entered.get(item.id);
-          let kept: number | null = null;
-          if (order.status === 'DELIVERED') { if (n) kept = (item.keptQuantity ?? item.quantity) - n; }
-          else if (item.keptQuantity === null) {
-            if (order.status === 'RETURNED') kept = 0;
-            else if (n !== undefined) kept = room.get(item.id)!.room - n;
-          }
-          if (kept === null || kept === item.keptQuantity) continue;
-          await tx.orderItem.update({ where: { id: item.id }, data: { keptQuantity: kept } });
-          const fromValue = order.status === 'PARTIAL_DELIVERY' ? null : String(item.keptQuantity ?? item.quantity);
-          item.keptQuantity = kept;
-          await tx.orderLog.create({ data: { orderId, actorId: user.id, field: 'keptQuantity', itemId: item.id, fromValue, toValue: String(kept), note: 'Return received' } });
-        }
-        // Pathao counts the full sale at delivery. Finalize it once, when even the last omitted line is known.
-        if (order.status === 'PARTIAL_DELIVERY' && order.outcomeTotal === null && order.items.every((i) => i.keptQuantity !== null)) {
-          const total = partialTotal(order, new Map(order.items.map((i) => [i.id, i.keptQuantity!])));
-          const outcomeTotal = fromMinor(total);
-          await tx.order.update({ where: { id: orderId }, data: { outcomeTotal } });
-          if (order.paymentMethod === 'cod') await tx.payment.updateMany({ where: { orderId, provider: 'cod' }, data: { amount: outcomeTotal } });
-          await this.customers.lowerSpent(tx, order.userId, fromMinor(toMinor(order.grandTotal.toFixed(2)) - total));
-        }
-        const what = received.map((l) => `${l.quantity} x ${order.items.find((i) => i.id === l.orderItemId)!.productName}`).join(', ');
-        await tx.orderLog.create({ data: { orderId, actorId: user.id, field: 'return', toValue: 'received', note: `${order.status === 'DELIVERED' ? 'Late return' : 'Return'} received: ${what}. Reason: ${input.reason}${input.note ? `. ${input.note}` : ''}` } });
-        return ret.id;
-      }, { timeout: 30_000 });
+      const id = await this.db.$transaction((tx) => this.intakeIn(tx, orderId, input, user.id, late), { timeout: 30_000 });
       await this.audit.log(user.id, 'return.receive', 'Return', id, undefined, { orderId, lines: input.lines, reason: input.reason, note: input.note }, ip);
       return await this.get(id);
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new ConflictException('A line of this order already has a Return waiting for the check');
       throw e;
     }
+  }
+
+  /** The intake itself, inside the caller's transaction. Returns the id of the new, unchecked Return. */
+  private async intakeIn(tx: Tx, orderId: string, input: ReturnIntakeInput, userId: string, late: boolean) {
+    // Same lock order as a Manager changing the outcome.
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM "Order" WHERE id = ${orderId} FOR NO KEY UPDATE`);
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM "OrderItem" WHERE "orderId" = ${orderId} ORDER BY id FOR UPDATE`);
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: { orderBy: { id: 'asc' } } } });
+    if (order.status === 'DELIVERED') { if (!late) throw new BadRequestException('Late returns are off, so a Delivered order takes no Return. Turn them on in App settings to receive one.'); }
+    else if (!['RETURNED', 'PARTIAL_DELIVERY'].includes(order.status)) throw new BadRequestException('A Return can only be received for an order that was returned or partly delivered');
+    const room = await rooms(tx, order);
+    const entered = new Map<string, number>();
+    input.lines.forEach((l, n) => {
+      const item = order.items.find((i) => i.id === l.orderItemId);
+      if (!item) throw fieldError(`lines.${n}.orderItemId`, 'A line does not belong to this order');
+      if (entered.has(item.id)) throw fieldError(`lines.${n}.orderItemId`, 'A line is listed twice');
+      entered.set(item.id, l.quantity);
+      const r = room.get(item.id)!;
+      if (r.waiting) throw fieldError(`lines.${n}.quantity`, `${item.productName} already has a Return waiting for the check`);
+      if (l.quantity === 0 && (order.status !== 'PARTIAL_DELIVERY' || item.keptQuantity !== null)) throw fieldError(`lines.${n}.quantity`, 'Only enter zero for a Partial delivery line with no kept quantity yet');
+      if (l.quantity > r.room) throw fieldError(`lines.${n}.quantity`, r.room > 0 ? `At most ${r.room} can still come back` : 'Nothing can still come back on this line');
+    });
+    const received = input.lines.filter((l) => l.quantity > 0);
+    const ret = await tx.return.create({ data: { orderId, late: order.status === 'DELIVERED', reason: input.reason, note: input.note ?? null, createdById: userId, lines: { create: received } }, select: { id: true } });
+    for (const item of order.items) {
+      const n = entered.get(item.id);
+      let kept: number | null = null;
+      if (order.status === 'DELIVERED') { if (n) kept = (item.keptQuantity ?? item.quantity) - n; }
+      else if (item.keptQuantity === null) {
+        if (order.status === 'RETURNED') kept = 0;
+        else if (n !== undefined) kept = room.get(item.id)!.room - n;
+      }
+      if (kept === null || kept === item.keptQuantity) continue;
+      await tx.orderItem.update({ where: { id: item.id }, data: { keptQuantity: kept } });
+      const fromValue = order.status === 'PARTIAL_DELIVERY' ? null : String(item.keptQuantity ?? item.quantity);
+      item.keptQuantity = kept;
+      await tx.orderLog.create({ data: { orderId, actorId: userId, field: 'keptQuantity', itemId: item.id, fromValue, toValue: String(kept), note: 'Return received' } });
+    }
+    // Pathao counts the full sale at delivery. Finalize it once, when even the last omitted line is known.
+    if (order.status === 'PARTIAL_DELIVERY' && order.outcomeTotal === null && order.items.every((i) => i.keptQuantity !== null)) {
+      const total = partialTotal(order, new Map(order.items.map((i) => [i.id, i.keptQuantity!])));
+      const outcomeTotal = fromMinor(total);
+      await tx.order.update({ where: { id: orderId }, data: { outcomeTotal } });
+      if (order.paymentMethod === 'cod') await tx.payment.updateMany({ where: { orderId, provider: 'cod' }, data: { amount: outcomeTotal } });
+      await this.customers.lowerSpent(tx, order.userId, fromMinor(toMinor(order.grandTotal.toFixed(2)) - total));
+    }
+    const what = received.map((l) => `${l.quantity} x ${order.items.find((i) => i.id === l.orderItemId)!.productName}`).join(', ');
+    await tx.orderLog.create({ data: { orderId, actorId: userId, field: 'return', toValue: 'received', note: `${order.status === 'DELIVERED' ? 'Late return' : 'Return'} received: ${what}. Reason: ${input.reason}${input.note ? `. ${input.note}` : ''}` } });
+    return ret.id;
+  }
+
+  /**
+   * Goods are at the store: received and checked in one transaction, so the fit units are in stock at once. Units that are not here are not charged to anybody;
+   * they stay expected back until they come or Store records them as Missing goods.
+   */
+  async receive(orderId: string, input: ReturnReceiveInput, user: Who, ip?: string) {
+    await this.access(orderId, user);
+    if (!(await this.reasons()).includes(input.reason)) throw fieldError('reason', 'Choose one of the listed reasons');
+    input.lines.forEach((l, n) => {
+      if (l.opened && l.fit > 0) throw fieldError(`lines.${n}.fit`, 'Opened goods are always Unfit');
+      if (l.unfit > 0 && !l.opened && !l.reason) throw fieldError(`lines.${n}.reason`, 'Give a reason for the Unfit units');
+    });
+    const late = await this.lateOn(); const products = new Set<string>(); let id: string;
+    try {
+      id = await this.db.$transaction(async (tx) => {
+        const made = await this.intakeIn(tx, orderId, { lines: input.lines.map((l) => ({ orderItemId: l.orderItemId, quantity: l.fit + l.unfit })), reason: input.reason, note: input.note }, user.id, late);
+        const lines = await tx.returnLine.findMany({ where: { returnId: made }, select: { id: true, orderItemId: true } });
+        await this.checkIn(tx, made, { lines: lines.map((x) => { const l = input.lines.find((y) => y.orderItemId === x.orderItemId)!; return { lineId: x.id, fit: l.fit, unfit: l.unfit, opened: l.opened, reason: l.reason }; }) }, user.id, products);
+        return made;
+      }, { timeout: 30_000 });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new ConflictException('A line of this order already has a Return waiting for the check');
+      throw e;
+    }
+    await this.audit.log(user.id, 'return.receive', 'Return', id, undefined, { orderId, lines: input.lines, reason: input.reason, note: input.note, checked: true }, ip);
+    await this.refresh(products);
+    return this.get(id);
+  }
+
+  /** Orders with returned goods not in stock yet: refused units no Return or Missing goods row accounts for, or a Return waiting for the check. The rule of `rooms`, in SQL. */
+  private pendingSql(q?: string) {
+    const number = Number(/^(?:rp-)?(\d+)$/i.exec(q ?? '')?.[1] ?? NaN); const like = `%${(q ?? '').replace(/[\\%_]/g, '\\$&')}%`;
+    const found = q ? Prisma.sql`AND (o.phone LIKE ${like} OR EXISTS (SELECT 1 FROM "OrderAddress" a WHERE a."orderId" = o.id AND a."fullName" ILIKE ${like}) ${number <= 2_147_483_647 ? Prisma.sql`OR o.number = ${number}` : Prisma.empty})` : Prisma.empty;
+    return Prisma.sql`FROM "Order" o WHERE (
+      EXISTS (SELECT 1 FROM "Return" r WHERE r."orderId" = o.id AND r.status = 'OPEN')
+      OR (o.status IN ('RETURNED', 'PARTIAL_DELIVERY') AND EXISTS (SELECT 1 FROM "OrderItem" i WHERE i."orderId" = o.id AND i.quantity - coalesce(i."keptQuantity", 0)
+        - coalesce((SELECT sum(m.quantity) FROM "MissingGoods" m WHERE m."orderItemId" = i.id), 0)
+        - coalesce((SELECT sum(coalesce(l."fitQuantity", 0) + coalesce(l."unfitQuantity", 0)) FROM "ReturnLine" l WHERE l."orderItemId" = i.id), 0) > 0))
+    ) ${found}`;
+  }
+
+  async pendingCount(q?: string) { return Number((await this.db.$queryRaw<{ n: bigint }[]>(Prisma.sql`SELECT count(*) AS n ${this.pendingSql(q)}`))[0].n); }
+
+  /** The Return pending list, the longest waiting first. */
+  async pending(q: { q?: string; page: number; perPage: number }): Promise<Paginated<PendingReturnDTO>> {
+    const [total, found] = await Promise.all([this.pendingCount(q.q), this.db.$queryRaw<{ id: string; at: Date }[]>(Prisma.sql`
+      SELECT o.id, coalesce((SELECT max(h."createdAt") FROM "OrderStatusHistory" h WHERE h."orderId" = o.id AND h."toStatus" IN ('RETURNED', 'PARTIAL_DELIVERY', 'DELIVERED')), o."placedAt") AS at
+      ${this.pendingSql(q.q)} ORDER BY at, o.id LIMIT ${q.perPage} OFFSET ${(q.page - 1) * q.perPage}`)]);
+    const ids = found.map((f) => f.id);
+    const [orders, partners] = await Promise.all([
+      this.db.order.findMany({ where: { id: { in: ids } }, select: {
+        id: true, number: true, status: true, phone: true, customDeliveryManName: true, customDeliveryManPhone: true, addresses: { where: { type: 'SHIPPING' }, take: 1, select: { fullName: true } },
+        items: { orderBy: { id: 'asc' }, select: { id: true, productName: true, variantName: true, sku: true, quantity: true, keptQuantity: true } },
+        returns: { where: { status: 'OPEN' }, include, orderBy: { createdAt: 'asc' } },
+      } }),
+      deliveryPartnersOf(this.db, ids),
+    ]);
+    const items: PendingReturnDTO[] = [];
+    for (const { id, at } of found) {
+      const o = orders.find((x) => x.id === id); if (!o) continue;
+      const room = await rooms(this.db, o); const partner = partners.get(id); const name = partner?.name ?? o.customDeliveryManName;
+      items.push({
+        orderId: id, orderNumber: orderNumber(o.number), status: o.status, customerName: o.addresses[0]?.fullName ?? '', phone: o.phone, returnedAt: at.toISOString(), carrier: name ? { name, phone: o.customDeliveryManPhone } : null,
+        // A Delivered order is here only for its late Return: nothing else of it is expected back.
+        lines: o.items.map((i) => ({ itemId: i.id, name: i.productName, variant: i.variantName, sku: i.sku, keptQuantity: i.keptQuantity, room: o.status === 'DELIVERED' ? 0 : room.get(i.id)!.room, waiting: room.get(i.id)!.waiting })),
+        open: o.returns.map(dto),
+      });
+    }
+    return { items, total, page: q.page, perPage: q.perPage, totalPages: Math.ceil(total / q.perPage) };
+  }
+
+  private async refresh(products: Set<string>) {
+    if (!products.size) return;
+    for (const p of products) await this.aggregates.refreshProduct(p);
+    await this.redis.invalidate('products');
   }
 
   /**
@@ -235,58 +314,58 @@ export class ReturnsService {
    */
   async check(id: string, input: ReturnCheckInput, actorId: string, ip?: string) {
     const products = new Set<string>();
-    const summary: string[] = [];
-    const orderId = await this.db.$transaction(async (tx) => {
-      await tx.$queryRaw(Prisma.sql`SELECT id FROM "OrderItem" WHERE "orderId" = (SELECT "orderId" FROM "Return" WHERE id = ${id}) ORDER BY id FOR UPDATE`);
-      const won = await tx.return.updateMany({ where: { id, status: 'OPEN' }, data: { status: 'CHECKED', checkedById: actorId, checkedAt: new Date() } });
-      if (!won.count) throw (await tx.return.count({ where: { id } })) ? new ConflictException('This Return was already checked') : new NotFoundException('Return not found');
-      const ret = await tx.return.findUniqueOrThrow({ where: { id }, include: { order: { select: { number: true } }, lines: { orderBy: { id: 'asc' }, include: { orderItem: true } } } });
-      const given = new Map(input.lines.map((l) => [l.lineId, l]));
-      if (given.size !== input.lines.length) throw fieldError('lines', 'A line is listed twice');
-      input.lines.forEach((l, n) => {
-        const line = ret.lines.find((x) => x.id === l.lineId);
-        if (!line) throw fieldError(`lines.${n}.lineId`, 'A line does not belong to this Return');
-        if (l.fit + l.unfit > line.quantity) throw fieldError(`lines.${n}.fit`, `Fit and Unfit together cannot be more than the ${line.quantity} received`);
-        if (l.opened && l.fit > 0) throw fieldError(`lines.${n}.fit`, 'Opened goods are always Unfit');
-        if (l.unfit > 0 && !l.opened && !l.reason) throw fieldError(`lines.${n}.reason`, 'Give a reason for the Unfit units');
-      });
-      if (given.size !== ret.lines.length) throw fieldError('lines', 'Check every line of the Return');
-      const tracked = new Map((await this.stock.lock(tx, ret.lines.flatMap((l) => (l.orderItem.variantId ? [l.orderItem.variantId] : [])))).map((r) => [r.variantId, r.trackInventory]));
-      const number = orderNumber(ret.order.number);
-      for (const line of ret.lines) {
-        const g = given.get(line.id)!;
-        const item = line.orderItem;
-        const missing = line.quantity - g.fit - g.unfit;
-        const reason = g.unfit > 0 ? (g.opened ? (g.reason ?? OPENED_REASON) : g.reason!) : null;
-        if (item.variantId && tracked.get(item.variantId) && g.fit + g.unfit > 0) {
-          const recorded = (await tx.missingGoods.aggregate({ where: { orderItemId: item.id }, _sum: { quantity: true } }))._sum.quantity ?? 0;
-          const skip = recorded + (await returnedUnits(tx, item.id)) - line.quantity;
-          const batches = await this.stock.soldFrom(tx, item.variantId, ret.orderId, item.batchId, item.quantity);
-          if (!batches.length) throw new ConflictException(`${item.productName} has no Batch to take the returned stock back into`);
-          if (g.fit) {
-            await this.stock.restock(tx, { variantId: item.variantId, parts: spread(batches, skip, g.fit), referenceId: id, note: `Return of ${number}: fit`, actorId });
-            if (item.productId) products.add(item.productId);
-          }
-          for (const p of spread(batches, skip + g.fit, g.unfit)) await tx.unfitItem.create({ data: { variantId: item.variantId, batchId: p.batchId, orderId: ret.orderId, returnLineId: line.id, quantity: p.quantity, remaining: p.quantity, reason: reason! } });
-        }
-        await tx.returnLine.update({ where: { id: line.id }, data: { open: false, fitQuantity: g.fit, unfitQuantity: g.unfit, missingQuantity: missing, opened: g.opened, unfitReason: reason } });
-        if (missing > 0 && ret.late) {
-          // A late return that came back short: the Customer still holds those units (nothing was refused at the door), so no Missing goods; the kept quantity goes back up.
-          await tx.orderItem.update({ where: { id: item.id }, data: { keptQuantity: { increment: missing } } });
-          await tx.orderLog.create({ data: { orderId: ret.orderId, actorId, field: 'keptQuantity', itemId: item.id, fromValue: String(item.keptQuantity ?? item.quantity), toValue: String((item.keptQuantity ?? item.quantity) + missing), note: `Late return of ${number} came back short` } });
-        } else if (missing > 0) await this.missing.recordIn(tx, ret.orderId, { orderItemId: item.id, quantity: missing, note: `Not brought back with the Return of ${number}` }, actorId);
-        summary.push(`${item.productName}: fit ${g.fit}, unfit ${g.unfit}, missing ${missing}`);
-      }
-      if (ret.late) await this.lateCounts(tx, id, ret.orderId);
-      await tx.orderLog.create({ data: { orderId: ret.orderId, actorId, field: 'return', fromValue: 'received', toValue: 'checked', note: `Return checked. ${summary.join('; ')}` } });
-      return ret.orderId;
-    }, { timeout: 30_000 });
+    const orderId = await this.db.$transaction((tx) => this.checkIn(tx, id, input, actorId, products), { timeout: 30_000 });
     await this.audit.log(actorId, 'return.check', 'Return', id, { status: 'OPEN' }, { status: 'CHECKED', orderId, lines: input.lines }, ip);
-    if (products.size) {
-      for (const p of products) await this.aggregates.refreshProduct(p);
-      await this.redis.invalidate('products');
-    }
+    await this.refresh(products);
     return this.get(id);
+  }
+
+  /** The check itself, inside the caller's transaction. Adds the products whose stock changed to `products` and returns the order's id. */
+  private async checkIn(tx: Tx, id: string, input: ReturnCheckInput, actorId: string, products: Set<string>) {
+    const summary: string[] = [];
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM "OrderItem" WHERE "orderId" = (SELECT "orderId" FROM "Return" WHERE id = ${id}) ORDER BY id FOR UPDATE`);
+    const won = await tx.return.updateMany({ where: { id, status: 'OPEN' }, data: { status: 'CHECKED', checkedById: actorId, checkedAt: new Date() } });
+    if (!won.count) throw (await tx.return.count({ where: { id } })) ? new ConflictException('This Return was already checked') : new NotFoundException('Return not found');
+    const ret = await tx.return.findUniqueOrThrow({ where: { id }, include: { order: { select: { number: true } }, lines: { orderBy: { id: 'asc' }, include: { orderItem: true } } } });
+    const given = new Map(input.lines.map((l) => [l.lineId, l]));
+    if (given.size !== input.lines.length) throw fieldError('lines', 'A line is listed twice');
+    input.lines.forEach((l, n) => {
+      const line = ret.lines.find((x) => x.id === l.lineId);
+      if (!line) throw fieldError(`lines.${n}.lineId`, 'A line does not belong to this Return');
+      if (l.fit + l.unfit > line.quantity) throw fieldError(`lines.${n}.fit`, `Fit and Unfit together cannot be more than the ${line.quantity} received`);
+      if (l.opened && l.fit > 0) throw fieldError(`lines.${n}.fit`, 'Opened goods are always Unfit');
+      if (l.unfit > 0 && !l.opened && !l.reason) throw fieldError(`lines.${n}.reason`, 'Give a reason for the Unfit units');
+    });
+    if (given.size !== ret.lines.length) throw fieldError('lines', 'Check every line of the Return');
+    const tracked = new Map((await this.stock.lock(tx, ret.lines.flatMap((l) => (l.orderItem.variantId ? [l.orderItem.variantId] : [])))).map((r) => [r.variantId, r.trackInventory]));
+    const number = orderNumber(ret.order.number);
+    for (const line of ret.lines) {
+      const g = given.get(line.id)!;
+      const item = line.orderItem;
+      const missing = line.quantity - g.fit - g.unfit;
+      const reason = g.unfit > 0 ? (g.opened ? (g.reason ?? OPENED_REASON) : g.reason!) : null;
+      if (item.variantId && tracked.get(item.variantId) && g.fit + g.unfit > 0) {
+        const recorded = (await tx.missingGoods.aggregate({ where: { orderItemId: item.id }, _sum: { quantity: true } }))._sum.quantity ?? 0;
+        const skip = recorded + (await returnedUnits(tx, item.id)) - line.quantity;
+        const batches = await this.stock.soldFrom(tx, item.variantId, ret.orderId, item.batchId, item.quantity);
+        if (!batches.length) throw new ConflictException(`${item.productName} has no Batch to take the returned stock back into`);
+        if (g.fit) {
+          await this.stock.restock(tx, { variantId: item.variantId, parts: spread(batches, skip, g.fit), referenceId: id, note: `Return of ${number}: fit`, actorId });
+          if (item.productId) products.add(item.productId);
+        }
+        for (const p of spread(batches, skip + g.fit, g.unfit)) await tx.unfitItem.create({ data: { variantId: item.variantId, batchId: p.batchId, orderId: ret.orderId, returnLineId: line.id, quantity: p.quantity, remaining: p.quantity, reason: reason! } });
+      }
+      await tx.returnLine.update({ where: { id: line.id }, data: { open: false, fitQuantity: g.fit, unfitQuantity: g.unfit, missingQuantity: missing, opened: g.opened, unfitReason: reason } });
+      if (missing > 0 && ret.late) {
+        // A late return that came back short: the Customer still holds those units (nothing was refused at the door), so no Missing goods; the kept quantity goes back up.
+        await tx.orderItem.update({ where: { id: item.id }, data: { keptQuantity: { increment: missing } } });
+        await tx.orderLog.create({ data: { orderId: ret.orderId, actorId, field: 'keptQuantity', itemId: item.id, fromValue: String(item.keptQuantity ?? item.quantity), toValue: String((item.keptQuantity ?? item.quantity) + missing), note: `Late return of ${number} came back short` } });
+      } else if (missing > 0) await this.missing.recordIn(tx, ret.orderId, { orderItemId: item.id, quantity: missing, note: `Not brought back with the Return of ${number}` }, actorId);
+      summary.push(`${item.productName}: fit ${g.fit}, unfit ${g.unfit}, missing ${missing}`);
+    }
+    if (ret.late) await this.lateCounts(tx, id, ret.orderId);
+    await tx.orderLog.create({ data: { orderId: ret.orderId, actorId, field: 'return', fromValue: 'received', toValue: 'checked', note: `Return checked. ${summary.join('; ')}` } });
+    return ret.orderId;
   }
 
   /**

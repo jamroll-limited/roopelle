@@ -1,10 +1,9 @@
 import { BadRequestException, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { attributeInputSchema, brandInputSchema, categoryInputSchema, PERMISSIONS as P, productInputSchema, productPatchSchema, slugify, type ProductInput, type ProductPatch } from '@roopelle/shared';
+import { attributeInputSchema, brandInputSchema, categoryInputSchema, dayText, PERMISSIONS as P, productInputSchema, productPatchSchema, slugify, type ProductInput, type ProductPatch, variantPriceSchema, type VariantPriceInput } from '@roopelle/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { RequirePermission, type AppRequest } from '../../common/auth.js';
 import { AuditService } from '../../common/audit.service.js';
-import { csv } from '../../common/csv.js';
 import { ZBody, ZQuery } from '../../common/zod.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
@@ -12,6 +11,7 @@ import { RedisService } from '../../infra/redis.service.js';
 import { StorageService } from '../../infra/storage.service.js';
 import { AggregateService } from '../catalog/aggregate.service.js';
 import { imageUpload } from '../content/content.controller.js';
+import { InventoryExportService } from '../demand/inventory-export.service.js';
 import { StockService } from '../stock/stock.service.js';
 import { adminProductInclude, ProductsService } from './products.service.js';
 
@@ -23,6 +23,8 @@ const inventoryQuery = pageQuery.extend({
   categoryId: z.string().max(64).optional(),
   stock: z.enum(['all', 'in', 'low', 'out']).default('all').catch('all'),
   batch: z.enum(['all', 'active', 'purchased', 'expiring']).default('all').catch('all'),
+  from: dayText.optional().catch(undefined),
+  to: dayText.optional().catch(undefined),
   sort: z.enum(['brand_asc', 'brand_desc', 'name_asc', 'name_desc', 'stock_desc', 'stock_asc', 'expiry_asc', 'recent_purchase']).default('brand_asc').catch('brand_asc'),
 });
 const lookupQuery = z.object({ q: z.string().trim().max(120).optional(), ids: z.string().max(4000).transform((v) => v.split(',').filter(Boolean)).pipe(z.array(z.string()).max(100)).optional() });
@@ -31,7 +33,7 @@ const productStatus = z.enum(['DRAFT', 'ACTIVE', 'ARCHIVED']);
 
 @Controller('admin')
 export class AdminCatalogController {
-  constructor(private readonly db: PrismaService, private readonly products: ProductsService, private readonly audit: AuditService, private readonly storage: StorageService, private readonly aggregates: AggregateService, private readonly stock: StockService, private readonly redis: RedisService) {}
+  constructor(private readonly db: PrismaService, private readonly products: ProductsService, private readonly audit: AuditService, private readonly storage: StorageService, private readonly aggregates: AggregateService, private readonly stock: StockService, private readonly redis: RedisService, private readonly exports: InventoryExportService) {}
 
   private hideCost<T extends { variants: { costPrice: unknown }[] }>(p: T, req: AppRequest): T {
     if (!req.user!.permissions.includes(P.PRODUCT_COST)) p.variants.forEach((v) => { v.costPrice = null; });
@@ -127,26 +129,20 @@ export class AdminCatalogController {
   }
   @RequirePermission(P.PRODUCT_VIEW) @Get('inventory/export.csv')
   async inventoryCsv(@ZQuery(inventoryQuery) q: z.infer<typeof inventoryQuery>, @Req() req: AppRequest, @Res() res: Response) {
-    const showCost = req.user!.permissions.includes(P.PRODUCT_COST);
-    const data = await this.stock.inventory(q, showCost, false);
-    const headers = ['Brand', 'Product', 'Variant', 'SKU', 'On hand', 'Status', 'Batch code', 'Source', 'Purchase', 'Invoice no.', 'Supplier', 'Purchased qty', 'Batch qty', 'Expiry date', 'Received (Dhaka)', ...(showCost ? ['Unit cost', 'Batch value'] : [])];
-    const rows: (string | number | null | undefined)[][] = [];
-    for (const item of data.items) {
-      if (!item.batches.length) {
-        rows.push([item.brand?.name ?? 'No brand', item.productName, item.variantName, item.sku, item.onHand, item.stockState, '', '', '', '', '', '', '', '', '', ...(showCost ? ['', ''] : [])]);
-      } else {
-        for (const b of item.batches) {
-          rows.push([
-            item.brand?.name ?? 'No brand', item.productName, item.variantName, item.sku, item.onHand, item.stockState,
-            b.code, b.source, b.purchase?.purchaseNumber ?? '', b.purchase?.invoiceNo ?? '', b.supplier?.name ?? '',
-            b.purchasedQty ?? '', b.quantity, b.expiresAt ?? '',
-            new Date(b.receivedAt).toLocaleString('sv-SE', { timeZone: 'Asia/Dhaka' }),
-            ...(showCost ? [b.unitCost ?? '', b.value ?? ''] : []),
-          ]);
-        }
-      }
-    }
-    res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="inventory.csv"', 'Cache-Control': 'no-store' }).send(csv(headers, rows));
+    const body = await this.exports.csv(q, req.user!.permissions.includes(P.PRODUCT_COST));
+    res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="inventory.csv"', 'Cache-Control': 'no-store' }).send(body);
+  }
+  @RequirePermission(P.PRODUCT_VIEW) @Get('inventory/export.xlsx')
+  async inventoryXlsx(@ZQuery(inventoryQuery) q: z.infer<typeof inventoryQuery>, @Req() req: AppRequest, @Res() res: Response) {
+    const may = req.user!.permissions;
+    const body = await this.exports.xlsx(q, { cost: may.includes(P.PRODUCT_COST), customers: may.includes(P.CUSTOMER_VIEW), requests: may.includes(P.REQUEST_MANAGE) });
+    res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename="inventory.xlsx"', 'Cache-Control': 'no-store' }).send(body);
+  }
+  @RequirePermission(P.PRODUCT_EDIT) @Put('inventory/:variantId/price')
+  async setPrice(@Param('variantId') variantId: string, @ZBody(variantPriceSchema) b: VariantPriceInput, @Req() req: AppRequest) {
+    const { before, after } = await this.products.setPrice(variantId, b);
+    await this.audit.log(req.user!.id, 'product.price', 'ProductVariant', variantId, before, after, req.ip);
+    return { variantId, regularPrice: after.regularPrice.toFixed(2), salePrice: after.salePrice?.toFixed(2) ?? null };
   }
   @RequirePermission(P.PRODUCT_VIEW) @Get('inventory/low-stock')
   lowStock() { return this.stock.lowStock(1000); }

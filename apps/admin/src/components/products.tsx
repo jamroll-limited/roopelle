@@ -1,5 +1,5 @@
 'use client';
-import { formatBDT } from '@roopelle/shared/money';
+import { formatBDT, fromMinor, toMinor } from '@roopelle/shared/money';
 import { PERMISSIONS as P } from '@roopelle/shared/enums';
 import type { Paginated } from '@roopelle/shared';
 import { Download, ImagePlus, Search } from 'lucide-react';
@@ -11,7 +11,7 @@ import { api, RequestError } from '@/lib/client';
 import { Field, Form } from './form';
 import { RichText } from './rich-text';
 import { useAdmin } from './shell';
-import { A, Badge, date, day, dhakaIso, Filters, Head, label, localDate, Pager, State, Table, useData, useListState, useUnsaved } from './ui';
+import { A, Badge, date, day, dhakaIso, Filters, Head, label, localDate, Pager, State, Table, TONE, useData, useListState, useUnsaved } from './ui';
 
 interface Inv { quantity: number; trackInventory: boolean; allowBackorder: boolean; lowStockThreshold: number | null }
 interface Variant { id: string; sku: string | null; barcode: string | null; name: string | null; regularPrice: string; salePrice: string | null; saleStartsAt: string | null; saleEndsAt: string | null; costPrice: string | null; mrp: string | null; weightGrams: number | null; imageId: string | null; isActive: boolean; inventory: Inv | null; attributes: { attribute: { slug: string }; value: { slug: string } }[] }
@@ -103,7 +103,7 @@ function Editor({ p, cats, brands, attrs, reload }: { p: Product | null; cats: C
           {(type === 'SIMPLE' ? vs.slice(0, 1) : vs).map((d, i) => <fieldset key={d.key} className={type === 'SIMPLE' ? '' : 'rounded-2xl bg-tint p-4'} data-testid="variant"><legend className="sr-only">{type === 'SIMPLE' ? 'Price and stock' : `Variation ${i + 1}`}</legend><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {type === 'VARIABLE' && varAttrs.map((a) => { const at = attrs.find((x) => x.slug === a)!; return <div key={a}><label className="label" htmlFor={`${d.key}-${a}`}>{at.name}</label><select id={`${d.key}-${a}`} className="field" value={d.attributes[a] ?? ''} onChange={(e) => patch(d.key, { attributes: { ...d.attributes, [a]: e.target.value } })}><option value="">Choose</option>{at.values.map((x) => <option key={x.id} value={x.slug}>{x.value}</option>)}</select></div>; })}
             {cell(d, 'sku', 'SKU', { opt: true })}{cell(d, 'barcode', 'Barcode', { opt: true })}{cell(d, 'regularPrice', 'Regular price', { mode: 'decimal' })}{cell(d, 'salePrice', 'Sale price', { opt: true, mode: 'decimal' })}{cell(d, 'mrp', 'MRP', { opt: true, mode: 'decimal' })}{d.mrp !== '' && d.salePrice !== '' && Number(d.salePrice) > Number(d.mrp) && <p role="status" className="text-sm font-semibold text-warn sm:col-span-2 lg:col-span-3">Sale price is above the MRP of {d.mrp}. You can still save it.</p>}{(['saleStartsAt', 'saleEndsAt'] as const).map((k) => <div key={k}><label className="label" htmlFor={`${d.key}-${k}`}>Sale {k === 'saleStartsAt' ? 'starts' : 'ends'} <span className="font-normal">(optional)</span></label><input id={`${d.key}-${k}`} type="datetime-local" className="field" value={d[k]} onChange={(e) => patch(d.key, { [k]: e.target.value })} /></div>)}{can(P.PRODUCT_COST) && cell(d, 'costPrice', 'Cost price', { opt: true, mode: 'decimal' })}
-            {d.quantity === null ? cell(d, 'stock', 'Opening stock', { mode: 'numeric' }) : <div><p className="label">Stock</p><p className="flex min-h-10 items-center gap-3"><b className="text-ink" data-testid="stock-on-hand">{d.quantity}</b><A href={`/stock/${d.id}`}>Stock card</A></p></div>}{cell(d, 'lowStockThreshold', 'Low stock alert at', { opt: true, mode: 'numeric' })}{cell(d, 'weightGrams', 'Weight in grams', { opt: true, mode: 'numeric' })}
+            {d.quantity === null ? cell(d, 'stock', 'Opening stock', { mode: 'numeric' }) : <div><p className="label">Stock</p><p className="flex min-h-10 items-center gap-3"><b className="text-ink" data-testid="stock-on-hand">{d.quantity}</b><A href={`/stock/${d.id}`}>Stock Details</A></p></div>}{cell(d, 'lowStockThreshold', 'Low stock alert at', { opt: true, mode: 'numeric' })}{cell(d, 'weightGrams', 'Weight in grams', { opt: true, mode: 'numeric' })}
             {type === 'VARIABLE' && varImage(d)}</div>
             <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">{([['allowBackorder', 'Allow backorders'], ['isActive', 'Available for sale']] as const).map(([k, l]) => <label key={k} className="flex min-h-10 items-center gap-2.5"><input type="checkbox" className="switch" checked={d[k]} onChange={(e) => patch(d.key, { [k]: e.target.checked })} />{l}</label>)}{type === 'VARIABLE' && !d.id && vs.length > 1 && <button type="button" className="min-h-10 font-semibold text-brand hover:underline" onClick={() => { setDirty(true); setVs((y) => y.filter((x) => x.key !== d.key)); }}>Remove variation</button>}</div></fieldset>)}
           {type === 'VARIABLE' && <button type="button" className="btn btn-outline w-fit" onClick={() => setVs((y) => [...y, blank()])}>Add variation</button>}</section>
@@ -122,28 +122,31 @@ export function LowStock() { const r = useData<{ variantId: string; sku: string;
 interface CardBatch { id: string; code: string; expiresAt: string | null; unitCost?: string; quantity: number; receivedAt: string; supplier: { id: string; name: string } | null; purchasedQty: number | null; purchase: { id: string; number: number; purchaseNumber: string; invoiceNo: string | null; purchasedAt: string } | null }
 interface Card { variantId: string; sku: string | null; variantName: string | null; productId: string; productName: string; brand: { id: string; name: string } | null; onHand: number; batches: CardBatch[]; movements: { id: string; at: string; kind: string; quantity: number; balance: number; batchCode: string; expiresAt: string | null; referenceType: string | null; referenceId: string | null; orderNumber: number | null; note: string | null; actorName: string | null }[] }
 const REFERENCES: Record<string, string> = { 'missing-goods': 'Missing goods', return: 'Customer return', 'supplier-return': 'Returned to Supplier' };
-/** Every movement of one variant, oldest first, with the running balance; the last balance is the stock on hand. */
+/** Colours an expiry day: past, within 90 days, or neither. */
+const expiryTone = (iso: string) => { const days = Math.floor((Date.parse(iso) - Date.now()) / 86_400_000); return days <= 0 ? TONE.bad : days <= 90 ? TONE.warn : 'bg-tint text-ink'; };
+/** The variant's Batches (those with units left first), then every movement, oldest first, with the running balance; the last balance is the stock on hand. */
 export function StockCard({ id }: { id: string }) {
   const r = useData<Card>(`/admin/inventory/${id}/stock-card`);
   const { can } = useAdmin();
   const c = r.data;
   const showCost = can(P.PRODUCT_COST);
   const canPurchase = can(P.PURCHASE_VIEW);
-  return <><Head title={c ? `Stock card: ${c.productName}${c.variantName ? `, ${c.variantName}` : ''}` : 'Stock card'}>{c && can(P.ADJUSTMENT_CREATE) && <Link className="btn" href={`/adjustments/new?variantId=${c.variantId}`}>Adjust stock</Link>}{c && <Link className="btn btn-outline" href={c.brand ? `/inventory?brandId=${c.brand.id}` : '/inventory'}>Inventory</Link>}{c && <Link className="btn btn-outline" href={`/products/${c.productId}`}>Back to product</Link>}</Head>
-    <State {...r}>{c && <div className="grid gap-4">
+  return <><Head title={c ? `Stock Details: ${c.productName}${c.variantName ? `, ${c.variantName}` : ''}` : 'Stock Details'}>{c && can(P.ADJUSTMENT_CREATE) && <Link className="btn" href={`/adjustments/new?variantId=${c.variantId}`}>Adjust stock</Link>}{c && <Link className="btn btn-outline" href={c.brand ? `/inventory?brandId=${c.brand.id}` : '/inventory'}>Inventory</Link>}{c && <Link className="btn btn-outline" href={`/products/${c.productId}`}>Back to product</Link>}</Head>
+    <State {...r}>{c && <div className="grid grid-cols-1 gap-4">
       <p className="panel">{c.brand ? <><A href={`/inventory?brandId=${c.brand.id}`}>{c.brand.name}</A> · </> : ''}{c.sku ? `${c.sku}: ` : ''}<b className="text-ink" data-testid="stock-on-hand">{c.onHand}</b> in stock across {c.batches.filter((b) => b.quantity > 0).length} active batch(es) ({c.batches.length} total)</p>
       <section>
         <h2 className="sec-h">Purchase &amp; stock batches</h2>
-        <Table heads={['Batch', 'Purchase', 'Supplier', 'Purchased qty', 'Remaining', 'Expiry', 'Received', ...(showCost ? ['Unit cost'] : [])]} empty="No batches recorded for this variant yet.">
-          {c.batches.map((b) => <tr key={b.id} className={b.quantity <= 0 ? 'opacity-65' : undefined}>
+        <Table heads={['Batch', 'Purchase', 'Supplier', 'Purchased qty', 'Remaining', 'Expiry', 'Received', ...(showCost ? ['Unit cost', 'Value'] : [])]} empty="No batches recorded for this variant yet.">
+          {[...c.batches].sort((a, b) => Number(b.quantity > 0) - Number(a.quantity > 0)).map((b) => <tr key={b.id} className={b.quantity <= 0 ? 'opacity-65' : undefined}>
             <td className="font-semibold text-ink">{b.code}</td>
             <td className="whitespace-nowrap">{b.purchase ? <>{canPurchase ? <A href={`/purchases/${b.purchase.id}`}>{b.purchase.purchaseNumber}</A> : <b className="text-ink">{b.purchase.purchaseNumber}</b>}<span className="block text-xs">{[b.purchase.invoiceNo ? `Inv ${b.purchase.invoiceNo}` : null, day(b.purchase.purchasedAt)].filter(Boolean).join(' · ')}</span></> : <Badge value="Opening / Stock" tone="muted" />}</td>
-            <td>{b.supplier?.name ?? '—'}</td>
+            <td>{b.supplier ? (b.purchase && can(P.LEDGER_VIEW) ? <A href={`/suppliers/${b.supplier.id}`}>{b.supplier.name}</A> : b.supplier.name) : '—'}</td>
             <td className="tabular-nums">{b.purchasedQty ?? '—'}</td>
             <td className="font-semibold text-ink tabular-nums">{b.quantity}</td>
-            <td className="whitespace-nowrap">{day(b.expiresAt)}</td>
+            <td className="whitespace-nowrap">{b.expiresAt && b.quantity > 0 ? <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${expiryTone(b.expiresAt)}`}>{day(b.expiresAt)}</span> : day(b.expiresAt)}</td>
             <td className="whitespace-nowrap">{day(b.receivedAt)}</td>
             {showCost && <td className="whitespace-nowrap tabular-nums">{b.unitCost !== undefined ? formatBDT(b.unitCost) : '—'}</td>}
+            {showCost && <td className="font-semibold whitespace-nowrap text-ink tabular-nums">{b.unitCost !== undefined ? formatBDT(fromMinor(b.quantity * toMinor(Number(b.unitCost).toFixed(2)))) : '—'}</td>}
           </tr>)}
         </Table>
       </section>

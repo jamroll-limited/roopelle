@@ -512,12 +512,32 @@ describe('Resync', () => {
   it('counts the work waiting for the menu, and only for pages the Employee may open', async () => {
     const counts = async () => (await admin.get('/admin/orders/menu-counts').expect(200)).body as Record<'orders' | 'packing' | 'handovers' | 'pathao', number>;
     const before = await counts();
-    expect(before).toEqual({ orders: expect.any(Number), packing: await t.db.order.count({ where: { status: 'CONFIRMED' } }), handovers: await t.db.handover.count({ where: { status: 'OPEN' } }), pathao: expect.any(Number) });
+    expect(before).toEqual({ orders: expect.any(Number), packing: await t.db.order.count({ where: { status: 'CONFIRMED' } }), handovers: await t.db.handover.count({ where: { status: 'OPEN' } }), pathao: expect.any(Number), returns: expect.any(Number) });
     const q = await queue(); const ready = q.ready.map((o) => o.id);
     expect(before.pathao).toBe(ready.length + (await t.db.consignment.count({ where: { needsStaffCheck: true, orderId: { notIn: ready } } })));
     const { cid } = await booked(); expect((await counts()).pathao).toBe(before.pathao);
     await hook(evt(cid, 'order.on-hold', '2026-12-15 15:00:00', { reason: 'Hold' })).expect(202);
     expect((await counts()).pathao).toBe(before.pathao + 1);
+  });
+
+  it('puts returns from Pathao and from a delivery man chosen on the order page on the same Return pending list, and each into stock once verified', async () => {
+    const pending = async (id: string) => ((await admin.get('/admin/returns/pending?perPage=100').expect(200)).body.items as { orderId: string; status: string; carrier: { name: string } | null; lines: { itemId: string; room: number }[] }[]).find((x) => x.orderId === id);
+    const byMan = async (man: Record<string, unknown>) => {
+      const id = await packed({ qty: 2 }); await admin.put(`/admin/orders/${id}/delivery-man`).send(man).expect(200);
+      await admin.post(`/admin/orders/${id}/hand-over`).send({}).expect(200); expect(await pending(id)).toBeUndefined();
+      await admin.post(`/admin/orders/${id}/outcome`).send({ outcome: 'RETURNED', cashCollected: '0' }).expect(200); return id;
+    };
+    const employee = (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Existing Man', email: `${uniq('man')}@test.local`, password: 'Password123', roles: ['DELIVERY_MAN'] }).expect(201)).body as { id: string };
+    const partner = (await admin.post('/admin/delivery-partners').send({ kind: 'IN_HOUSE', name: uniq('Existing man '), phone: '01811111111', employeeId: employee.id }).expect(201)).body as { id: string; name: string };
+    const { id: viaPathao, cid } = await booked({ qty: 2 }); expect(await pending(viaPathao)).toBeUndefined();
+    await hook(evt(cid, 'order.returned', '2026-12-15 13:00:00', { reason: 'Customer refused' })).expect(202);
+    const cases: [string, string][] = [[viaPathao, 'Pathao'], [await byMan({ partnerId: partner.id }), partner.name], [await byMan({ name: 'Rahim Rider', phone: '01799887766' }), 'Rahim Rider']];
+    for (const [id, carrier] of cases) {
+      const row = await pending(id); expect(row).toMatchObject({ status: 'RETURNED', carrier: { name: expect.stringContaining(carrier) }, lines: [{ room: 2 }] });
+      const onHand = async () => (await t.db.inventory.findUniqueOrThrow({ where: { variantId } })).quantity; const before = await onHand();
+      await admin.post(`/admin/orders/${id}/returns/receive`).send({ lines: [{ orderItemId: row!.lines[0].itemId, fit: 2, unfit: 0 }], reason: 'Other' }).expect(200);
+      expect(await onHand()).toBe(before + 2); expect(await pending(id)).toBeUndefined();
+    }
   });
 
   it('a flagged Consignment stays on the queue until staff clear it', async () => {

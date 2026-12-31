@@ -63,6 +63,7 @@ model User {
   auditLogs             AuditLog[]
   loginHistory          LoginHistory[]
   productRequestChanges ProductRequestStatusChange[]
+  priceRequests         PriceRequest[]
   importJobs            ImportJob[]
   stockMovements        StockMovement[]
   adjustmentsMade       Adjustment[]                 @relation("AdjustmentCreatedBy")
@@ -467,6 +468,7 @@ model ProductVariant {
   purchaseLines  PurchaseLine[]
   purchaseIssues PurchaseIssue[]
   planLines      PurchasePlanLine[]
+  priceRequests  PriceRequest[]
   cartItems      CartItem[]
   orderItems     OrderItem[]
 

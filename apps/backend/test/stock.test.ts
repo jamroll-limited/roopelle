@@ -206,16 +206,55 @@ describe('stock ledger', () => {
     const byPurchase = (await admin.get(`/admin/inventory?q=PU-${pu.number}`).expect(200)).body;
     expect(byPurchase.items.map((x: { variantId: string }) => x.variantId)).toEqual([vAlpha]);
 
+    // By the day stock came in: the purchase date for Alpha, today for Zeta's other batch; a date that cannot be read is ignored.
+    const on = async (brandId: string, range: string) => (await admin.get(`/admin/inventory?brandId=${brandId}&${range}`).expect(200)).body.items.length as number;
+    expect([await on(alpha.id, 'from=2026-12-20&to=2026-12-20'), await on(alpha.id, 'from=2026-12-21'), await on(alpha.id, 'to=2026-12-19'), await on(alpha.id, 'from=2026-12-01'), await on(alpha.id, 'from=nonsense')]).toEqual([1, 0, 0, 1, 1]);
+    const now = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' }); expect([await on(zeta.id, `from=${now}&to=${now}`), await on(zeta.id, 'to=2020-01-01')]).toEqual([1, 0]);
+    expect((await admin.get(`/admin/inventory/export.csv?brandId=${alpha.id}&from=2026-12-21`).expect(200)).text).not.toContain(vAlpha);
+
+    // Average price: one Purchase gives its own price; then every Purchase counts once, whatever its quantity. Never purchased: none.
+    const avg = async (brandId: string) => (await admin.get(`/admin/inventory?brandId=${brandId}`).expect(200)).body.items[0].averagePrice as string | null;
+    expect([await avg(alpha.id), await avg(zeta.id)]).toEqual(['150.00', null]);
+    for (const [i, costs] of [['153.00', '153.00'], ['155.00']].entries()) {
+      const more = (await admin.post('/admin/purchases').send({ supplierId: sup.id, invoiceNo: `INV-AVG-${i}`, purchasedAt: '2026-12-01', lines: costs.map((unitCost, n) => ({ variantId: vAlpha, quantity: 1 + i, unitCost, batchCode: `AVG-${i}-${n}`, expiresAt: '2027-08-01' })) }).expect(201)).body;
+      await admin.post(`/admin/purchases/${more.id}/receive`).send({}).expect(200);
+      if (i === 0) expect(await avg(alpha.id)).toBe('150.00'); // not in stock yet
+      await admin.post(`/admin/purchases/${more.id}/qa`).send({ lines: more.lines.map((l: { id: string }) => ({ lineId: l.id, status: 'PASSED', damagedQuantity: 0 })) }).expect(200);
+      await admin.post(`/admin/purchases/${more.id}/approve`).send({}).expect(200);
+    }
+    expect(await avg(alpha.id)).toBe('152.67');
+
+    // The price form: the selling price, its margin over the average price, and the storefront's price range follow at once.
+    const price = `/admin/inventory/${vAlpha}/price`; const shown = async () => (await admin.get(`/admin/inventory?brandId=${alpha.id}`).expect(200)).body.items[0];
+    expect((await admin.put(price).send({ regularPrice: '300', salePrice: '300' }).expect(400)).body.errors[0].path).toBe('salePrice');
+    await admin.put('/admin/inventory/nope/price').send({ regularPrice: '300' }).expect(404);
+    await admin.put(price).send({ regularPrice: '300', salePrice: '200' }).expect(200);
+    expect(await shown()).toMatchObject({ regularPrice: '300.00', salePrice: '200.00', sellingPrice: '200.00', marginRatio: '23.7' });
+    expect((await t.db.product.findUniqueOrThrow({ where: { id: pAlpha.id } })).priceMin.toFixed(2)).toBe('200.00');
+    // A finished sale period does not hold back a new sale price; one still to come does.
+    await t.db.productVariant.update({ where: { id: vAlpha }, data: { saleEndsAt: new Date(Date.now() - 1000) } });
+    expect((await shown()).sellingPrice).toBe('300.00');
+    await admin.put(price).send({ regularPrice: '300', salePrice: '100' }).expect(200);
+    expect(await shown()).toMatchObject({ sellingPrice: '100.00', marginRatio: '-52.7', saleEndsAt: null });
+    await t.db.productVariant.update({ where: { id: vAlpha }, data: { saleStartsAt: new Date(Date.now() + 3_600_000) } });
+    await admin.put(price).send({ regularPrice: '300', salePrice: '150' }).expect(200);
+    expect((await shown()).sellingPrice).toBe('300.00');
+    await admin.put(price).send({ regularPrice: '250' }).expect(200);
+    expect(await shown()).toMatchObject({ salePrice: null, sellingPrice: '250.00' });
+
     const viewer = await staff([P.PRODUCT_VIEW]);
     const hidden = (await viewer.get(`/admin/inventory?brandId=${alpha.id}`).expect(200)).body;
     expect(hidden.summary.totalValue).toBeNull();
     expect(hidden.items[0].stockValue).toBeNull();
+    expect(hidden.items[0]).toMatchObject({ averagePrice: null, marginRatio: null, sellingPrice: '250.00' });
+    await viewer.put(price).send({ regularPrice: '1' }).expect(403);
     expect(hidden.items[0].batches[0].unitCost).toBeNull();
 
-    const csvOut = (await admin.get(`/admin/inventory/export.csv?brandId=${alpha.id}`).expect(200)).text;
-    expect(csvOut).toContain('LOT-ALPHA-1');
-    expect(csvOut).toContain(`PU-${pu.number}`);
-    expect(csvOut).toContain(alpha.name);
+    // One row per variant; with days, only what came in then counts as purchased, while the average price stays over every Purchase.
+    const csvOut = async (range = '') => (await admin.get(`/admin/inventory/export.csv?brandId=${alpha.id}${range}`).expect(200)).text.replace('\ufeff', '').trim().split('\r\n');
+    expect(await csvOut()).toEqual(['Unique ID,Brand,Product name,Variant,SKU,On hand,Status,Purchased qty,Average price,Selling price,Margin ratio %,Ordered qty,Customers asking,Asked qty', [vAlpha, alpha.name, pAlpha.name, '', pAlpha.variants[0].sku, 14, 'In stock', 14, 152.67, 250, 38.9, 0, 0, 0].join(',')]);
+    expect((await csvOut('&from=2026-12-20&to=2026-12-20'))[1]).toContain(',In stock,10,152.67,');
+    expect((await viewer.get(`/admin/inventory/export.csv?brandId=${alpha.id}`).expect(200)).text).not.toMatch(/Average|Margin/);
   });
 });
 

@@ -74,10 +74,13 @@ export const BULK_PURCHASE_MAX_LINES = 200;
  * Where a Purchase stands: invoice entered, goods here and waiting for the quality check, held for damaged units, checked, approved, or called off.
  * Stock, cost prices and what is owed to the Supplier change only on the step to APPROVED.
  */
-export const PURCHASE_STATUSES = ['INVOICED', 'RECEIVED', 'ON_HOLD', 'QA_PASSED', 'APPROVED', 'CANCELLED'] as const;
+export const PURCHASE_STATUSES = ['INVOICED', 'RECEIVED', 'QA_PASSED', 'APPROVED', 'CANCELLED'] as const;
 export type PurchaseStatus = (typeof PURCHASE_STATUSES)[number];
+/** What staff see: the status, with APPROVED (in stock and owed) split by whether the Supplier is paid. The split is worked out from the payments, never stored, so a reversed payment opens it again. */
+export const PURCHASE_STAGES = ['INVOICED', 'RECEIVED', 'QA_PASSED', 'PAYMENT_PENDING', 'CLOSED', 'CANCELLED'] as const;
+export type PurchaseStage = (typeof PURCHASE_STAGES)[number];
 /** Entered but not in stock yet: these can still be cancelled. */
-export const PURCHASE_OPEN_STATUSES = ['INVOICED', 'RECEIVED', 'ON_HOLD', 'QA_PASSED'] as const satisfies readonly PurchaseStatus[];
+export const PURCHASE_OPEN_STATUSES = ['INVOICED', 'RECEIVED', 'QA_PASSED'] as const satisfies readonly PurchaseStatus[];
 export const PURCHASE_LINE_QA_STATUSES = ['PENDING', 'PASSED', 'DAMAGED'] as const;
 export type PurchaseLineQaStatus = (typeof PURCHASE_LINE_QA_STATUSES)[number];
 /** The steps on a Purchase's timeline. */
@@ -173,8 +176,8 @@ export const PERMISSIONS = {
   DELIVERY_OWN: 'delivery.own', // Delivery man: own orders and outcomes
   ORDER_OUTCOME_CHANGE: 'order.outcome.change', // Manager: change a delivery outcome after it was set (note required)
   PURCHASE_VIEW: 'purchase.view',
-  PURCHASE_MANAGE: 'purchase.manage', // invoices, receiving, quality check, replacements, opening stock, Purchase plan
-  PURCHASE_APPROVE: 'purchase.approve', // approve a checked Purchase into stock and the Supplier ledger, or cancel one; Admin only by default
+  PURCHASE_MANAGE: 'purchase.manage', // invoices, receiving, quality check, putting checked goods in stock, opening stock
+  PURCHASE_APPROVE: 'purchase.approve', // cancel a Purchase that is not in stock yet; Admin only by default
   RETURN_CREATE: 'return.create',
   RETURN_CHECK: 'return.check', // fit / Unfit check, Unfit list
   ADJUSTMENT_CREATE: 'adjustment.create',

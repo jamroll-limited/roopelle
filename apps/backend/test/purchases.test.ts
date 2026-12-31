@@ -19,7 +19,6 @@ const line = (variantId: string, o: Record<string, unknown> = {}) => ({ variantI
 const buy = (supplierId: string, lines: unknown[], o: Record<string, unknown> = {}) => admin.post('/admin/purchases').send({ supplierId, purchasedAt: today, lines, ...o });
 /** The same invoice, received, checked and approved: its stock is in. */
 const bought = (supplierId: string, lines: unknown[], o: Record<string, unknown> = {}) => buyStock(admin, { supplierId, purchasedAt: today, lines, ...o });
-const offer = (supplierId: string, variantId: string, o: Record<string, unknown> = {}) => ({ supplierId, variantId, requestedQuantity: 8, availableQuantity: 5, maxUnitPrice: '25', quotedUnitPrice: '25.00', ...o });
 const openingId = async () => (await admin.get('/admin/suppliers').expect(200)).body.find((s: { isSystem: boolean }) => s.isSystem).id as string;
 
 describe('Purchase save', () => {
@@ -63,6 +62,19 @@ describe('Purchase save', () => {
     expect(await t.db.stockBatch.count({ where: { variantId: good.variants[0].id, supplierId: s.id } })).toBe(0);
     expect(await t.db.stockMovement.count({ where: { variantId: good.variants[0].id, kind: 'PURCHASE' } })).toBe(0);
     expect((await admin.get(`/admin/suppliers/${s.id}/ledger`).expect(200)).body.lines).toHaveLength(1);
+  });
+
+  it('names the batches itself when none is given, and keeps that name in stock', async () => {
+    const s = await supplier(); const p = await make(2); const [a, b] = p.variants.map((v: { id: string }) => v.id);
+    const r = await bought(s.id, [line(a, { batchCode: undefined }), line(b ?? a, { batchCode: 'OWN' }), line(a, { batchCode: undefined })]);
+    expect(r.lines.map((l: { batchCode: string }) => l.batchCode)).toEqual([`PU-${r.number}-1`, 'OWN', `PU-${r.number}-3`]);
+    expect((await t.db.stockBatch.findUniqueOrThrow({ where: { id: r.lines[0].batchId } })).code).toBe(`PU-${r.number}-1`);
+  });
+
+  it('gives the supplier contact details its printed invoice shows', async () => {
+    const s = await supplier(); const p = await make(); await t.db.supplier.update({ where: { id: s.id }, data: { ownerName: 'Karim', phone: '01700000000', address: 'Chawkbazar' } });
+    const r = (await buy(s.id, [line(p.variants[0].id)]).expect(201)).body;
+    expect((await admin.get(`/admin/purchases/${r.id}`).expect(200)).body.supplier).toEqual({ id: s.id, name: s.name, isSystem: false, ownerName: 'Karim', phone: '01700000000', address: 'Chawkbazar' });
   });
 
   it('rejects bad input with field errors and saves nothing', async () => {
@@ -286,118 +298,11 @@ describe('Saved Purchases are read-only', () => {
   });
 });
 
-describe('Purchase issues', () => {
-  const issues = '/admin/purchase-issues';
-  const stockCard = async (variantId: string) => {
-    const card = (await admin.get(`/admin/inventory/${variantId}/stock-card`).expect(200)).body;
-    expect(card.movements.reduce((sum: number, m: { quantity: number }) => sum + m.quantity, 0)).toBe(card.onHand);
-    return card;
-  };
-  const received = (referenceId: string, quantity: number) => ({ kind: 'PURCHASE', referenceType: 'purchase', referenceId, quantity });
-  const employeeAudit = async (actorId: string) => (await admin.get(`/admin/staff/${actorId}/audit`).expect(200)).body.items;
-  const expectNoPurchase = async (supplierId: string, variantId: string) => {
-    expect(await stockCard(variantId)).toMatchObject({ onHand: 0, movements: [], batches: [] });
-    expect((await admin.get('/admin/purchases').query({ supplierId }).expect(200)).body.total).toBe(0);
-    expect((await admin.get(`/admin/suppliers/${supplierId}/ledger`).expect(200)).body).toMatchObject({ totalPurchased: '0.00', totalPaid: '0.00', balanceToPay: '0.00', lines: [{ kind: 'OPENING' }] });
-  };
-  const expectOnePurchase = async (supplierId: string, purchase: { id: string; total: string; paid: string; balance: string }) => {
-    const { id, total, paid, balance } = purchase;
-    expect((await admin.get('/admin/purchases').query({ supplierId }).expect(200)).body).toMatchObject({ total: 1, items: [{ id, total, paid }] });
-    expect((await admin.get(`/admin/suppliers/${supplierId}/ledger`).expect(200)).body).toMatchObject({
-      totalPurchased: total, totalPaid: paid, balanceToPay: balance,
-      lines: [{ kind: 'OPENING', amount: '0.00' }, { kind: 'PURCHASE', purchaseId: id, amount: total, balance: total }, { kind: 'PAYMENT', purchaseId: id, amount: paid, balance }],
-    });
-  };
-
-  it('records only genuine shortages or different prices, with a server actor and no stock, purchases, debt or payments', async () => {
-    const s = await supplier(); const p = await make(); const v = p.variants[0].id;
-    const record = (changes: Record<string, unknown>) => admin.post(issues).send(offer(s.id, v, changes));
-    for (const bad of [
-      { availableQuantity: 8 }, { availableQuantity: 10 }, { availableQuantity: -1 }, { availableQuantity: 1.5 }, { requestedQuantity: 0 },
-      { quotedUnitPrice: '-1' }, { maxUnitPrice: '2.123' }, { supplierId: await openingId() }, { supplierId: 'missing' },
-      { supplierId: (await supplier({ isActive: false })).id }, { variantId: 'missing' }, { note: 'x'.repeat(501) },
-    ]) await record(bad).expect(400);
-    const zero = (await record({ availableQuantity: 0, createdById: 'fake', createdAt: '2000-01-01', purchaseId: 'fake' }).expect(201)).body;
-    expect(zero).toMatchObject({ supplierId: s.id, variantId: v, availableQuantity: 0, purchaseId: null, createdById: expect.any(String) });
-    expect(zero.createdById).not.toBe('fake'); expect(zero.createdAt).not.toContain('2000-01-01');
-    await buy(s.id, [line(v, { quantity: 1 })], { issueId: zero.id }).expect(400);
-    for (const quotedUnitPrice of ['25.01', '24.99']) await record({ availableQuantity: 8, quotedUnitPrice }).expect(201);
-    expect((await admin.get(issues).query({ supplierId: s.id }).expect(200)).body.total).toBe(3);
-    await expectNoPurchase(s.id, v);
-    expect((await employeeAudit(zero.createdById)).filter((e: { entityId: string }) => e.entityId === zero.id)).toMatchObject([{ action: 'purchase-issue.create' }]);
-    await admin.delete(`/admin/suppliers/${s.id}`).expect(409);
-  });
-
-  it('uses inclusive Dhaka recording days and exports every matching offer, not just the current page', async () => {
-    const s = await supplier(); const v = (await make()).variants[0].id;
-    for (const [note, time] of [['before', '2026-01-31T17:59:59.999Z'], ['start', '2026-01-31T18:00:00Z'], ['end', '2026-02-01T17:59:59.999Z'], ['after', '2026-02-01T18:00:00Z']]) {
-      const { id } = (await admin.post(issues).send(offer(s.id, v, { note })).expect(201)).body;
-      await t.db.purchaseIssue.update({ where: { id }, data: { createdAt: new Date(time) } });
-    }
-    const query = { supplierId: s.id, from: '2026-02-01', to: '2026-02-01', page: 2, perPage: 1 };
-    expect((await admin.get(issues).query(query).expect(200)).body).toMatchObject({ total: 2, totalPages: 2, items: [{ note: 'start' }] });
-    const rows = (await admin.get(`${issues}/export.csv`).query(query).expect(200)).text.trim().split('\r\n');
-    expect(rows).toHaveLength(3);
-    expect(rows[1]).toMatch(/^2026-02-01,.*?,end$/); expect(rows[2]).toMatch(/^2026-02-01,.*?,start$/);
-  });
-
-  it('checks the supplier, exact variant and combined batch quantity; a late failure keeps the offer open for one partial buy', async () => {
-    const s = await supplier(); const p = await make(); const v = p.variants[0].id; const other = (await make()).variants[0].id;
-    const x = (await admin.post(issues).send(offer(s.id, v, { quotedUnitPrice: '27.25', note: '=limited' })).expect(201)).body;
-    const link = { issueId: x.id };
-    await buy(s.id, [line(v, { quantity: 1 })], { issueId: 'missing' }).expect(400);
-    await buy((await supplier()).id, [line(v, { quantity: 1 })], link).expect(400);
-    await buy(s.id, [line(other)], link).expect(400);
-    await buy(s.id, [line(v, { quantity: 3 }), line(v, { quantity: 3 })], link).expect(400);
-    const broken = (await make()).variants[0].id;
-    await t.db.inventory.delete({ where: { variantId: broken } });
-    await buy(s.id, [line(v, { quantity: 2 }), line(broken)], link).expect(400);
-    expect((await admin.get(issues).query({ supplierId: s.id }).expect(200)).body.items).toMatchObject([{ id: x.id, purchaseId: null, boughtQuantity: 0, canBuy: true }]);
-    await expectNoPurchase(s.id, v);
-    const purchase = await bought(s.id, [line(v, { quantity: 2, unitCost: '24.01', expiresAt: '2035-04-01' }), line(v, { quantity: 1, unitCost: '25.00' }), line(other)], { ...link, paidNow: '10.50', paymentMethod: 'BANK', paymentReference: 'B-123' });
-    expect(purchase).toMatchObject({ issueId: x.id, total: '323.02', paid: '10.50', balance: '312.52', payments: [{ method: 'BANK', reference: 'B-123' }] });
-    expect(purchase.lines[0].expiresAt).toContain('2035-04-01');
-    await buy(s.id, [line(v, { quantity: 2 })], link).expect(409);
-    expect(await stockCard(v)).toMatchObject({ onHand: 3, movements: [received(purchase.id, 2), received(purchase.id, 1)] });
-    expect(await stockCard(other)).toMatchObject({ onHand: 10, movements: [received(purchase.id, 10)] });
-    await expectOnePurchase(s.id, purchase);
-    const query = { supplierId: s.id, productId: p.id, employeeId: x.createdById, purchaseId: purchase.id, from: today, to: today };
-    const list = (await admin.get(issues).query(query).expect(200)).body;
-    expect(list.items).toMatchObject([{ id: x.id, requestedQuantity: 8, availableQuantity: 5, maxUnitPrice: '25.00', quotedUnitPrice: '27.25', boughtQuantity: 3, boughtUnitPrice: '24.34', boughtTotal: '73.02', purchaseId: purchase.id, purchaseNumber: purchase.purchaseNumber, canBuy: false }]);
-    for (const change of [{ supplierId: 'missing' }, { productId: 'missing' }, { employeeId: 'missing' }, { purchaseId: 'missing' }, { from: '2999-01-01' }, { to: '2000-01-01' }]) {
-      expect((await admin.get(issues).query({ ...query, ...change }).expect(200)).body.total).toBe(0);
-    }
-    const options = (await admin.get(`${issues}/options`).expect(200)).body;
-    expect(options.products).toContainEqual({ id: p.id, name: p.name });
-    expect(options.employees).toContainEqual(expect.objectContaining({ id: x.createdById }));
-    expect(options.purchases).toContainEqual({ id: purchase.id, name: purchase.purchaseNumber });
-    const res = await admin.get(`${issues}/export.csv`).query({ ...query, page: 2, perPage: 1 }).expect(200);
-    expect(res.headers['content-type']).toMatch(/text\/csv/);
-    expect(res.text.trim().split('\r\n')).toHaveLength(2);
-    expect(res.text).toContain('8,5,25.00,27.25,3,24.34,73.02'); expect(res.text).toContain(purchase.purchaseNumber); expect(res.text).toContain("'=limited");
-    expect((await admin.get(`${issues}/export.csv`).query({ ...query, purchaseId: 'missing' }).expect(200)).text.trim().split('\r\n')).toHaveLength(1);
-    expect(await employeeAudit(x.createdById)).toEqual(expect.arrayContaining([0, 1].map((rows) => expect.objectContaining({ action: 'purchase-issue.export', after: expect.objectContaining({ rows }) }))));
-  });
-
-  it('lets only one concurrent purchase take the offer, including at the exact quantity cap', async () => {
-    const s = await supplier(); const v = (await make()).variants[0].id;
-    const { id } = (await admin.post(issues).send(offer(s.id, v)).expect(201)).body;
-    const results = await Promise.all([1, 2].map(() => buy(s.id, [line(v, { quantity: 5 })], { issueId: id })));
-    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
-    const purchase = await approvePurchase(admin, results.find((r) => r.status === 201)!.body.id, { paidNow: '100' });
-    expect(purchase).toMatchObject({ issueId: id, total: '125.00', paid: '100.00', balance: '25.00' });
-    expect(await stockCard(v)).toMatchObject({ onHand: 5, movements: [received(purchase.id, 5)] });
-    await expectOnePurchase(s.id, purchase);
-    expect((await admin.get(issues).query({ supplierId: s.id }).expect(200)).body.items).toMatchObject([{ id, purchaseId: purchase.id, boughtQuantity: 5, canBuy: false }]);
-  });
-});
-
 describe('Purchase permissions', () => {
-  it('keeps invoice totals but not line costs or the bought price on linked issues without product.cost', async () => {
+  it('keeps invoice totals but not line costs without product.cost', async () => {
     const buyer = await as([P.PURCHASE_VIEW, P.PURCHASE_MANAGE, P.REPORT_VIEW]);
     const s = await supplier(); const v = (await make()).variants[0].id;
-    const issue = (await buyer.post('/admin/purchase-issues').send(offer(s.id, v)).expect(201)).body;
-    const created = (await buyer.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: today, issueId: issue.id, lines: [line(v, { quantity: 2, unitCost: '24.12' })] }).expect(201)).body;
+    const created = (await buyer.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: today, lines: [line(v, { quantity: 2, unitCost: '24.12' })] }).expect(201)).body;
     const path = `/admin/purchases/${created.id}`;
     for (const purchase of [created, (await buyer.get(path).expect(200)).body]) {
       expect(purchase).toMatchObject({ total: '48.24', lines: [{ variantId: v, quantity: 2 }] });
@@ -405,14 +310,6 @@ describe('Purchase permissions', () => {
       expect(purchase.lines[0]).not.toHaveProperty('lineTotal');
     }
     expect((await admin.get(path).expect(200)).body.lines[0]).toMatchObject({ unitCost: '24.12', lineTotal: '48.24' });
-    const query = { purchaseId: created.id };
-    const [row] = (await buyer.get('/admin/purchase-issues').query(query).expect(200)).body.items;
-    expect(row.boughtQuantity).toBe(2);
-    expect(row).not.toHaveProperty('boughtUnitPrice');
-    expect(row).not.toHaveProperty('boughtTotal');
-    const csv = (await buyer.get('/admin/purchase-issues/export.csv').query(query).expect(200)).text;
-    expect(csv).toContain(created.purchaseNumber);
-    expect(csv).not.toMatch(/24\.12|48\.24/);
   });
 
   it('uses purchase.manage to save, purchase.view to read, ledger.view for the ledger and report.view for reports', async () => {
@@ -424,10 +321,6 @@ describe('Purchase permissions', () => {
     await viewer.get('/admin/purchases').expect(200);
     await viewer.get(`/admin/purchases/${r.id}`).expect(200);
     await viewer.get('/admin/purchases/variants').expect(200);
-    await viewer.get('/admin/purchase-issues').expect(200);
-    await viewer.get('/admin/purchase-issues/options').expect(200);
-    await viewer.post('/admin/purchase-issues').send(offer(s.id, v)).expect(403);
-    await viewer.get('/admin/purchase-issues/export.csv').expect(403);
     await send(viewer).expect(403);
     await viewer.get('/admin/reports/purchases').expect(403);
     await viewer.get('/admin/reports/purchases/export.csv').expect(403);
@@ -435,16 +328,12 @@ describe('Purchase permissions', () => {
 
     const manager = await as([P.PURCHASE_MANAGE]);
     await send(manager).expect(201);
-    await manager.post('/admin/purchase-issues').send(offer(s.id, v)).expect(201);
-    await manager.get('/admin/purchase-issues').expect(403);
     await manager.get('/admin/purchases').expect(403);
     await manager.get(`/admin/purchases/${r.id}`).expect(403);
     await manager.get('/admin/purchases/variants').expect(403);
 
     const reporter = await as([P.REPORT_VIEW]);
     await reporter.get('/admin/reports/purchases').expect(200);
-    await reporter.get('/admin/purchase-issues/export.csv').expect(403);
-    await reporter.get('/admin/purchase-issues/options').expect(403);
     await reporter.get('/admin/reports/purchases/export.csv').expect(200);
     await reporter.get('/admin/purchases').expect(403);
     await send(reporter).expect(403);
@@ -453,9 +342,6 @@ describe('Purchase permissions', () => {
     await as([P.ORDER_VIEW]).then(async (c) => { await c.get('/admin/purchases').expect(403); await c.get('/admin/reports/purchases').expect(403); });
 
     const anon = t.client();
-    await anon.get('/admin/purchase-issues').expect(401);
-    await anon.post('/admin/purchase-issues').send({}).expect(401);
-    await anon.get('/admin/purchase-issues/export.csv').expect(401);
     await anon.get('/admin/purchases').expect(401);
     await anon.post('/admin/purchases').send({}).expect(401);
     await anon.get('/admin/reports/purchases').expect(401);

@@ -49,7 +49,8 @@ export class SuppliersController {
     // A Supplier's ledger starts with its opening balance, so one that carries a balance is deactivated, never deleted.
     if (toMinor(before.openingBalance) !== 0) throw new ConflictException('This supplier has an opening balance, so it cannot be deleted. Deactivate it instead.');
     if ((await this.db.purchase.count({ where: { supplierId: id } })) + (await this.db.supplierPayment.count({ where: { supplierId: id } }))) throw new ConflictException('This supplier has purchases or payments, so it cannot be deleted. Deactivate it instead.');
-    if (await this.db.purchaseIssue.count({ where: { supplierId: id } })) throw new ConflictException('This supplier has purchase issues. Deactivate it instead.');
+    // Rows kept from the removed Purchase issues page; the database refuses the delete while they exist.
+    if (await this.db.purchaseIssue.count({ where: { supplierId: id } })) throw new ConflictException('This supplier has old purchase records, so it cannot be deleted. Deactivate it instead.');
     await this.db.supplier.delete({ where: { id } });
     await this.audit.log(req.user!.id, 'supplier.delete', 'Supplier', id, before, undefined, req.ip);
   }

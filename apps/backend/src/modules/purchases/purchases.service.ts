@@ -1,13 +1,12 @@
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
-import { fromMinor, PURCHASE_MAX_TOTAL, PURCHASE_OPEN_STATUSES, PURCHASE_STATUSES, toMinor, type PurchaseActivityLineDTO, type PurchaseApproveInput, type PurchaseInput, type PurchaseIssueInput, type PurchaseQaInput, type PurchaseReplaceInput, type PurchaseStatus } from '@roopelle/shared';
+import { fromMinor, PURCHASE_MAX_TOTAL, PURCHASE_OPEN_STATUSES, toMinor, type PurchaseActivityLineDTO, type PurchaseApproveInput, type PurchaseInput, type PurchaseQaInput, type PurchaseReceiveInput, type PurchaseReceiverDTO, type PurchaseStage, type PurchaseStatus } from '@roopelle/shared';
 import { Prisma, type PurchaseActivityKind, type PurchaseLine, type Supplier } from '../../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
 import { postAccountTx } from '../accounts/post.js';
 import { RedisService } from '../../infra/redis.service.js';
 import { AggregateService } from '../catalog/aggregate.service.js';
-import { dhakaStart } from '../dashboard/order-filters.js';
 import { StockService } from '../stock/stock.service.js';
-import { PurchasePlanService } from './purchase-plan.service.js';
+import { unpaidPurchases } from './payables.js';
 
 export const purchaseNumber = (n: number) => `PU-${n}`;
 const calendar = (day: string) => new Date(`${day}T00:00:00Z`);
@@ -25,25 +24,28 @@ async function inPurchase<T>(i: number, job: () => Promise<T>): Promise<T> {
 
 /** What a Purchase is waiting for or why it is closed, for a step that came too late or too early. */
 const STANDS: Record<PurchaseStatus, string> = {
-  INVOICED: 'is waiting for its products to arrive', RECEIVED: 'is waiting for its quality check', ON_HOLD: 'is on hold for damaged products',
-  QA_PASSED: 'has passed its quality check and waits for approval', APPROVED: 'is already approved', CANCELLED: 'is cancelled',
+  INVOICED: 'is waiting for its products to arrive', RECEIVED: 'is waiting for its quality check',
+  QA_PASSED: 'has passed its quality check and waits to go into stock', APPROVED: 'is already in stock', CANCELLED: 'is cancelled',
 };
 const lineName = (v: { name: string | null; product: { name: string } }) => (v.name ? `${v.product.name} – ${v.name}` : v.product.name);
 const withNames = { orderBy: { id: 'asc' }, include: { variant: { select: { name: true, product: { select: { name: true } } } } } } satisfies Prisma.Purchase$linesArgs;
 
-export interface PurchaseFilter { status?: PurchaseStatus; q?: string; supplierId?: string; from?: string; to?: string }
+/** The units of a line that passed the check: these go into stock and are paid for. */
+const good = (l: { quantity: number; damagedQuantity: number }) => l.quantity - l.damagedQuantity;
+const worth = (lines: { quantity: number; damagedQuantity: number; unitCost: Prisma.Decimal }[]) => lines.reduce((n, l) => n + good(l) * toMinor(l.unitCost), 0);
+
+export interface PurchaseFilter { /** APPROVED is both paid and unpaid. */ status?: PurchaseStage | 'APPROVED'; q?: string; supplierId?: string; from?: string; to?: string }
 export type ReportBy = 'supplier' | 'product';
 export interface ReportFilter { by: ReportBy; from?: string; to?: string; supplierId?: string; productId?: string }
-interface IssueFilter { supplierId?: string; productId?: string; employeeId?: string; purchaseId?: string; from?: string; to?: string }
 
 type Ready = Awaited<ReturnType<PurchasesService['prepare']>>;
 
 /**
- * A Supplier's Purchase is an invoice first, then received, checked line by line and approved; only `approve` changes stock, cost prices and what is owed.
+ * A Supplier's Purchase is an invoice first, then received, checked line by line and put in stock; only `approve` changes stock, cost prices and what is owed. Paying it closes it.
  */
 @Injectable()
 export class PurchasesService {
-  constructor(private readonly db: PrismaService, private readonly stock: StockService, private readonly plan: PurchasePlanService, private readonly aggregates: AggregateService, private readonly redis: RedisService) {}
+  constructor(private readonly db: PrismaService, private readonly stock: StockService, private readonly aggregates: AggregateService, private readonly redis: RedisService) {}
 
   /**
    * Saves a whole Supplier invoice in one transaction. It is only an invoice: no stock, cost price or debt until `approve`. An invoice of the built-in
@@ -101,30 +103,13 @@ export class PurchasesService {
       // Found now rather than at approval, when the goods are already here.
       if (!have.get(l.variantId)!.inventory) throw fieldError(`lines.${i}.variantId`, `Line ${i + 1}: This variant has no stock record`);
     });
-    return { b, supplier, lines, total, variantIds: [...have.keys()], productIds: known.map((v) => v.productId) };
+    return { b, supplier, lines, total, productIds: known.map((v) => v.productId) };
   }
 
   /** Writes one prepared invoice. For Opening stock the caller has already locked its variants in this transaction. */
-  private async write(tx: Tx, { b, supplier, lines, total, variantIds }: Ready, actorId: string) {
+  private async write(tx: Tx, { b, supplier, lines, total }: Ready, actorId: string) {
     const p = await tx.purchase.create({ data: { supplierId: supplier.id, invoiceNo: b.invoiceNo || null, purchasedAt: calendar(b.purchasedAt), note: b.note || null, total: fromMinor(total), createdById: actorId } });
-    if (b.issueId) {
-      const offer = await tx.purchaseIssue.findUnique({ where: { id: b.issueId }, select: {
-        supplierId: true, variantId: true, availableQuantity: true,
-        variant: { select: { isActive: true, product: { select: { deletedAt: true } } } },
-      } });
-      if (!offer) throw fieldError('issueId', 'Purchase issue not found');
-      if (!offer.availableQuantity) throw fieldError('issueId', 'There was no stock on this offer');
-      if (offer.supplierId !== supplier.id || !supplier.isActive || supplier.isSystem) throw fieldError('supplierId', 'Choose the active supplier from the offer');
-      if (!offer.variant.isActive || offer.variant.product.deletedAt) throw fieldError('issueId', 'The offered product is no longer active');
-      const units = lines.reduce((n, l) => l.variantId === offer.variantId ? n + l.quantity : n, 0);
-      if (!units) throw fieldError('lines', 'Include the exact product variant from the offer');
-      if (units > offer.availableQuantity) throw fieldError('lines', `Only ${offer.availableQuantity} units were offered, across all batches`);
-      // Claim once, even on a partial buy. A later stock or plan failure rolls this back too; cancelling the Purchase opens the offer again.
-      const claim = await tx.purchaseIssue.updateMany({ where: { id: b.issueId, purchaseId: null }, data: { purchaseId: p.id } });
-      if (!claim.count) throw new ConflictException('This offer has already been used for a purchase');
-    }
-    for (const l of lines) await tx.purchaseLine.create({ data: { purchaseId: p.id, variantId: l.variantId, quantity: l.quantity, unitCost: fromMinor(l.cost), batchCode: l.batchCode, expiresAt: l.expiresAt ? calendar(l.expiresAt) : null } });
-    if (b.planLineIds?.length) await this.plan.claim(tx, b.planLineIds, { id: p.id, variantIds });
+    for (const [i, l] of lines.entries()) await tx.purchaseLine.create({ data: { purchaseId: p.id, variantId: l.variantId, quantity: l.quantity, unitCost: fromMinor(l.cost), batchCode: l.batchCode ?? `${purchaseNumber(p.number)}-${i + 1}`, expiresAt: l.expiresAt ? calendar(l.expiresAt) : null } });
     await this.record(tx, p.id, 'INVOICED', actorId, b.note);
     if (supplier.isSystem) {
       const at = new Date();
@@ -136,26 +121,26 @@ export class PurchasesService {
     return p.id;
   }
 
-  /** Puts an approved Purchase in stock: one Batch and PURCHASE movement per line, the cost prices, and the Product requests it was bought for. Its variants are already locked. */
+  /** Puts an approved Purchase in stock: one Batch and PURCHASE movement per line for its good units, and the cost prices. Its variants are already locked. */
   private async stockUp(tx: Tx, p: { id: string; number: number; supplier: Supplier; lines: PurchaseLine[] }, actorId: string) {
     for (const [i, l] of p.lines.entries()) {
+      if (!good(l)) continue;
       try {
         // Bought stock is always counted: an untracked row becomes tracked here, and receive() then sets its status from the new on-hand.
         await tx.inventory.updateMany({ where: { variantId: l.variantId, trackInventory: false }, data: { trackInventory: true } });
         // The latest bought price becomes the cost price. A free (0.00) Opening stock line never wipes a cost price that is already set.
         if (l.unitCost.gt(0) || !p.supplier.isSystem) await tx.productVariant.update({ where: { id: l.variantId }, data: { costPrice: l.unitCost } });
         else await tx.productVariant.updateMany({ where: { id: l.variantId, costPrice: null }, data: { costPrice: l.unitCost } });
-        const batch = await this.stock.receive(tx, { variantId: l.variantId, quantity: l.quantity, kind: 'PURCHASE', code: l.batchCode, expiresAt: l.expiresAt, unitCost: l.unitCost, supplierId: p.supplier.id, referenceType: 'purchase', referenceId: p.id, note: purchaseNumber(p.number), actorId });
+        const batch = await this.stock.receive(tx, { variantId: l.variantId, quantity: good(l), kind: 'PURCHASE', code: l.batchCode, expiresAt: l.expiresAt, unitCost: l.unitCost, supplierId: p.supplier.id, referenceType: 'purchase', referenceId: p.id, note: purchaseNumber(p.number), actorId });
         await tx.purchaseLine.update({ where: { id: l.id }, data: { batchId: batch.id } });
       } catch (e) {
         if (e instanceof HttpException) throw fieldError(`lines.${i}.variantId`, `Line ${i + 1}: ${e.message}`);
         throw e;
       }
     }
-    await this.plan.settle(tx, { id: p.id, label: purchaseNumber(p.number) }, actorId);
   }
 
-  private record(tx: Tx, purchaseId: string, kind: PurchaseActivityKind, actorId: string, note?: string | null, meta?: { lines?: PurchaseActivityLineDTO[]; recheck?: boolean; paid?: string }) {
+  private record(tx: Tx, purchaseId: string, kind: PurchaseActivityKind, actorId: string, note?: string | null, meta?: { lines?: PurchaseActivityLineDTO[]; recheck?: boolean; paid?: string; receivedBy?: string; verifiedBy?: string }) {
     return tx.purchaseActivity.create({ data: { purchaseId, kind, actorId, note: note || null, meta: meta as Prisma.InputJsonObject | undefined } });
   }
 
@@ -170,19 +155,34 @@ export class PurchasesService {
     throw new ConflictException(`${purchaseNumber(p.number)} ${STANDS[p.status]}. Reload the page to see where it stands`);
   }
 
-  async receive(id: string, note: string | null | undefined, actorId: string, showCost: boolean) {
+  /** Every active employee: whoever takes the goods in need not be able to work with Purchases in the Admin. */
+  async receivers(): Promise<PurchaseReceiverDTO[]> {
+    const rows = await this.db.user.findMany({ where: { isStaff: true, status: 'ACTIVE' }, orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true, roles: { select: { role: { select: { name: true } } } } } });
+    return rows.map((u) => ({ id: u.id, name: u.name, roles: u.roles.map((x) => x.role.name) }));
+  }
+
+  /** The employee chosen in `field`, when it is not the one doing the step. */
+  private async colleague(field: string, id: string | undefined, actorId: string) {
+    if (!id || id === actorId) return undefined;
+    const u = await this.db.user.findFirst({ where: { id, isStaff: true, status: 'ACTIVE' }, select: { id: true, name: true } });
+    if (!u) throw fieldError(field, 'Choose an active employee');
+    return u;
+  }
+
+  async receive(id: string, b: PurchaseReceiveInput, actorId: string, showCost: boolean) {
+    const other = await this.colleague('receivedById', b.receivedById, actorId);
     await this.db.$transaction(async (tx) => {
-      await this.step(tx, id, ['INVOICED'], { status: 'RECEIVED', receivedAt: new Date(), receivedById: actorId });
-      await this.record(tx, id, 'RECEIVED', actorId, note);
+      await this.step(tx, id, ['INVOICED'], { status: 'RECEIVED', receivedAt: new Date(), receivedById: other?.id ?? actorId });
+      await this.record(tx, id, 'RECEIVED', actorId, b.note, other && { receivedBy: other.name });
     });
     return this.detail(id, showCost);
   }
 
-  /** The quality check of every line. All good passes the Purchase; a single damaged unit holds all of it. No stock moves either way. */
+  /** The quality check of every line. Damaged units are left out: the total becomes that of the good ones, which wait to go into stock. No stock moves yet. */
   async qa(id: string, b: PurchaseQaInput, actorId: string, showCost: boolean) {
-    const failed = b.lines.some((l) => l.damagedQuantity > 0); const at = new Date();
+    const other = await this.colleague('verifiedById', b.verifiedById, actorId);
     await this.db.$transaction(async (tx) => {
-      await this.step(tx, id, ['RECEIVED'], failed ? { status: 'ON_HOLD', heldAt: at, heldById: actorId } : { status: 'QA_PASSED', qaVerifiedAt: at, qaVerifiedById: actorId });
+      await this.step(tx, id, ['RECEIVED'], { status: 'QA_PASSED', qaVerifiedAt: new Date(), qaVerifiedById: other?.id ?? actorId });
       const lines = new Map((await tx.purchaseLine.findMany({ where: { purchaseId: id }, ...withNames })).map((l) => [l.id, l]));
       const damaged: PurchaseActivityLineDTO[] = [];
       for (const [i, x] of b.lines.entries()) {
@@ -195,39 +195,14 @@ export class PurchasesService {
         if (x.damagedQuantity) damaged.push({ lineId: l.id, name: lineName(l.variant), quantity: x.damagedQuantity, of: l.quantity, note: x.note || null });
       }
       if (lines.size) throw fieldError('lines', `Check every line: ${[...lines.values()].map((l) => lineName(l.variant)).join(', ')} is missing`);
-      if (failed) await tx.purchase.update({ where: { id }, data: { holdReason: damaged.map((d) => `${d.name}: ${d.quantity} of ${d.of} damaged${d.note ? ` (${d.note})` : ''}`).join('; ') } });
-      const recheck = !!(await tx.purchaseActivity.count({ where: { purchaseId: id, kind: 'REPLACED' } }));
-      await this.record(tx, id, failed ? 'QA_FAILED' : 'QA_PASSED', actorId, b.note, { ...(recheck && { recheck }), ...(failed && { lines: damaged }) });
-    }, { timeout: 60_000 });
-    return this.detail(id, showCost);
-  }
-
-  /** The Supplier replaced every damaged unit. The Purchase goes back to the quality check, which looks at all its lines again. */
-  async replace(id: string, b: PurchaseReplaceInput, actorId: string, showCost: boolean) {
-    await this.db.$transaction(async (tx) => {
-      await this.step(tx, id, ['ON_HOLD'], { status: 'RECEIVED' });
-      const { purchasedAt } = await tx.purchase.findUniqueOrThrow({ where: { id }, select: { purchasedAt: true } });
-      const damaged = await tx.purchaseLine.findMany({ where: { purchaseId: id, qaStatus: 'DAMAGED' }, ...withNames });
-      const given = new Map<string, PurchaseReplaceInput['lines'][number]>();
-      b.lines.forEach((x, i) => {
-        if (given.has(x.lineId) || !damaged.some((l) => l.id === x.lineId)) throw fieldError(`lines.${i}.lineId`, 'This is not a damaged line of the purchase, or is listed twice');
-        if (x.expiresAt && calendar(x.expiresAt) < purchasedAt) throw fieldError(`lines.${i}.expiresAt`, 'Expiry is before the invoice date');
-        given.set(x.lineId, x);
-      });
-      const replaced: PurchaseActivityLineDTO[] = [];
-      for (const l of damaged) {
-        const x = given.get(l.id);
-        const batchCode = x?.batchCode ?? l.batchCode; const expiresAt = x?.expiresAt === undefined ? l.expiresAt : x.expiresAt === null ? null : calendar(x.expiresAt);
-        await tx.purchaseLine.update({ where: { id: l.id }, data: { batchCode, expiresAt, qaStatus: 'PENDING', damagedQuantity: 0, qaNote: null } });
-        replaced.push({ lineId: l.id, name: lineName(l.variant), quantity: l.damagedQuantity, of: l.quantity, note: x?.note || null, batchCode, expiresAt: expiresAt?.toISOString() ?? null });
-      }
-      await this.record(tx, id, 'REPLACED', actorId, b.note, { lines: replaced });
+      await tx.purchase.update({ where: { id }, data: { total: fromMinor(worth(await tx.purchaseLine.findMany({ where: { purchaseId: id } }))) } });
+      await this.record(tx, id, 'QA_PASSED', actorId, b.note, { ...(other && { verifiedBy: other.name }), ...(damaged.length && { lines: damaged }) });
     }, { timeout: 60_000 });
     return this.detail(id, showCost);
   }
 
   /**
-   * The only way a Supplier's goods enter stock. In one transaction: the Purchase becomes APPROVED, each line its Batch, the cost prices are set, and what is paid
+   * The only way a Supplier's goods enter stock. In one transaction: the Purchase becomes APPROVED, the good units of each line its Batch, the cost prices are set, and what is paid
    * now is posted. From here the total is on the Supplier's ledger.
    */
   async approve(id: string, b: PurchaseApproveInput, actorId: string, showCost: boolean) {
@@ -240,6 +215,7 @@ export class PurchasesService {
       const at = new Date();
       await this.step(tx, id, ['QA_PASSED'], { status: 'APPROVED', approvedAt: at, approvedById: actorId });
       const p = await tx.purchase.findUniqueOrThrow({ where: { id }, include: { supplier: true, lines: { orderBy: { id: 'asc' } } } });
+      if (!p.lines.some(good)) throw new ConflictException('Every unit was damaged, so nothing can go into stock. Cancel this purchase instead');
       if (paid > toMinor(p.total)) throw fieldError('paidNow', 'Paid now cannot be more than the purchase total');
       await this.stockUp(tx, p, actorId);
       if (paid > 0) {
@@ -253,12 +229,10 @@ export class PurchasesService {
     return this.detail(id, showCost);
   }
 
-  /** Calls off a Purchase that is not approved yet. Its offer and Purchase plan lines are open again; it never touched stock or money, so nothing else changes. */
+  /** Calls off a Purchase that is not in stock yet. It never touched stock or money, so nothing else changes. */
   async cancel(id: string, reason: string, actorId: string, showCost: boolean) {
     await this.db.$transaction(async (tx) => {
       await this.step(tx, id, PURCHASE_OPEN_STATUSES, { status: 'CANCELLED', cancelledAt: new Date(), cancelledById: actorId, cancelReason: reason });
-      await tx.purchaseIssue.updateMany({ where: { purchaseId: id }, data: { purchaseId: null } });
-      await this.plan.release(tx, id);
       await this.record(tx, id, 'CANCELLED', actorId, reason);
     });
     return this.detail(id, showCost);
@@ -274,36 +248,42 @@ export class PurchasesService {
   }
 
   async list(f: PurchaseFilter, page: number, perPage: number) {
-    const any = this.where(f); const where = { ...any, status: f.status };
-    const [groups, rows] = await Promise.all([
+    const any = this.where(f); const unpaid = await unpaidPurchases(this.db, f.supplierId); const ids = [...unpaid.keys()];
+    const pending: Prisma.PurchaseWhereInput = { status: 'APPROVED', id: { in: ids } };
+    const where = { AND: [any, f.status === 'PAYMENT_PENDING' ? pending : f.status === 'CLOSED' ? { status: 'APPROVED' as const, id: { notIn: ids } } : { status: f.status }] };
+    const [groups, open, rows] = await Promise.all([
       this.db.purchase.groupBy({ by: ['status'], where: any, _count: true }),
-      this.db.purchase.findMany({ where, orderBy: [{ purchasedAt: 'desc' }, { number: 'desc' }], skip: (page - 1) * perPage, take: perPage, include: { supplier: { select: { id: true, name: true, isSystem: true } }, lines: { select: { quantity: true } }, payments: { select: { amount: true } } } }),
+      this.db.purchase.count({ where: { AND: [any, pending] } }),
+      this.db.purchase.findMany({ where, orderBy: [{ purchasedAt: 'desc' }, { number: 'desc' }], skip: (page - 1) * perPage, take: perPage, include: { supplier: { select: { id: true, name: true, isSystem: true } }, lines: { select: { quantity: true, damagedQuantity: true } } } }),
     ]);
-    const items = rows.map(({ lines, payments, ...p }) => ({ ...p, total: p.total.toFixed(2), purchaseNumber: purchaseNumber(p.number), units: lines.reduce((n, l) => n + l.quantity, 0), lineCount: lines.length, paid: fromMinor(payments.reduce((n, x) => n + toMinor(x.amount), 0)) }));
-    const by = new Map(groups.map((g) => [g.status, g._count])); const all = groups.reduce((n, g) => n + g._count, 0);
-    const counts = Object.fromEntries([['ALL', all], ...PURCHASE_STATUSES.map((x) => [x, by.get(x) ?? 0])]) as Record<PurchaseStatus | 'ALL', number>;
-    const total = f.status ? counts[f.status] : all;
+    const items = rows.map(({ lines, ...p }) => ({ ...p, ...this.standing(p, unpaid), total: p.total.toFixed(2), purchaseNumber: purchaseNumber(p.number), units: lines.reduce((n, l) => n + good(l), 0), lineCount: lines.length }));
+    const by = (x: PurchaseStatus) => groups.find((g) => g.status === x)?._count ?? 0;
+    const counts: Record<PurchaseStage | 'ALL', number> = { ALL: groups.reduce((n, g) => n + g._count, 0), INVOICED: by('INVOICED'), RECEIVED: by('RECEIVED'), QA_PASSED: by('QA_PASSED'), PAYMENT_PENDING: open, CLOSED: by('APPROVED') - open, CANCELLED: by('CANCELLED') };
+    const total = f.status === 'APPROVED' ? by('APPROVED') : counts[f.status ?? 'ALL'];
     return { items, total, page, perPage, totalPages: Math.ceil(total / perPage), counts };
+  }
+
+  /** Whether a Purchase in stock is paid, and how much. Opening stock is never owed, and nothing else is before it is in stock. */
+  private standing(p: { id: string; status: PurchaseStatus; total: Prisma.Decimal; supplier: { isSystem: boolean } }, unpaid: Map<string, number>): { stage: PurchaseStage; paid: string; balance: string } {
+    if (p.status !== 'APPROVED') return { stage: p.status, paid: '0.00', balance: '0.00' };
+    const left = unpaid.get(p.id) ?? 0;
+    return { stage: left > 0 ? 'PAYMENT_PENDING' : 'CLOSED', paid: p.supplier.isSystem ? '0.00' : fromMinor(toMinor(p.total) - left), balance: fromMinor(left) };
   }
 
   async detail(id: string, showCost: boolean) {
     const named = { select: { name: true } } as const;
-    const p = await this.db.purchase.findUnique({ where: { id }, include: { issue: { select: { id: true } }, supplier: { select: { id: true, name: true, isSystem: true } }, createdBy: named, receivedBy: named, qaVerifiedBy: named, heldBy: named, approvedBy: named, cancelledBy: named, payments: { orderBy: { createdAt: 'asc' } }, activities: { orderBy: { seq: 'asc' }, include: { actor: named } }, lines: { orderBy: { id: 'asc' }, include: { variant: { select: { sku: true, name: true, product: { select: { id: true, name: true } } } } } } } });
+    const p = await this.db.purchase.findUnique({ where: { id }, include: { supplier: { select: { id: true, name: true, isSystem: true, ownerName: true, phone: true, address: true } }, createdBy: named, receivedBy: named, qaVerifiedBy: named, approvedBy: named, cancelledBy: named, payments: { orderBy: { createdAt: 'asc' } }, activities: { orderBy: { seq: 'asc' }, include: { actor: named } }, lines: { orderBy: { id: 'asc' }, include: { variant: { select: { sku: true, name: true, product: { select: { id: true, name: true } } } } } } } });
     if (!p) throw new NotFoundException();
-    const paid = p.payments.reduce((n, x) => n + toMinor(x.amount), 0);
-    const { lines, createdBy, receivedBy, qaVerifiedBy, heldBy, approvedBy, cancelledBy, payments, activities, issue, ...rest } = p;
+    const { lines, createdBy, receivedBy, qaVerifiedBy, approvedBy, cancelledBy, payments, activities, holdReason: _reason, heldAt: _at, heldById: _by, ...rest } = p;
     return {
       ...rest,
-      issueId: issue?.id ?? null,
-      total: p.total.toFixed(2),
+      ...this.standing(p, p.status === 'APPROVED' ? await unpaidPurchases(this.db, p.supplierId) : new Map()),
+      total: p.total.toFixed(2), orderedTotal: fromMinor(lines.reduce((n, l) => n + l.quantity * toMinor(l.unitCost), 0)),
       payments: payments.map((x) => ({ ...x, amount: x.amount.toFixed(2) })),
       purchaseNumber: purchaseNumber(p.number),
-      createdByName: createdBy?.name ?? null, receivedByName: receivedBy?.name ?? null, qaVerifiedByName: qaVerifiedBy?.name ?? null, heldByName: heldBy?.name ?? null, approvedByName: approvedBy?.name ?? null, cancelledByName: cancelledBy?.name ?? null,
+      createdByName: createdBy?.name ?? null, receivedByName: receivedBy?.name ?? null, qaVerifiedByName: qaVerifiedBy?.name ?? null, approvedByName: approvedBy?.name ?? null, cancelledByName: cancelledBy?.name ?? null,
       activities: activities.map((a) => ({ id: a.id, kind: a.kind, note: a.note, meta: a.meta, actorName: a.actor?.name ?? null, createdAt: a.createdAt })),
-      paid: fromMinor(paid),
-      // Opening stock is never owed, and nothing else is owed before approval, so nothing is left to pay.
-      balance: fromMinor(p.supplier.isSystem || p.status !== 'APPROVED' ? 0 : toMinor(p.total) - paid),
-      lines: lines.map((l) => ({ id: l.id, variantId: l.variantId, sku: l.variant.sku, productId: l.variant.product.id, productName: l.variant.product.name, variantName: l.variant.name, quantity: l.quantity, ...(showCost && { unitCost: l.unitCost.toFixed(2), lineTotal: fromMinor(toMinor(l.unitCost) * l.quantity) }), batchId: l.batchId, batchCode: l.batchCode, expiresAt: l.expiresAt, qaStatus: l.qaStatus, damagedQuantity: l.damagedQuantity, qaNote: l.qaNote })),
+      lines: lines.map((l) => ({ id: l.id, variantId: l.variantId, sku: l.variant.sku, productId: l.variant.product.id, productName: l.variant.product.name, variantName: l.variant.name, quantity: l.quantity, ...(showCost && { unitCost: l.unitCost.toFixed(2), lineTotal: fromMinor(toMinor(l.unitCost) * good(l)) }), batchId: l.batchId, batchCode: l.batchCode, expiresAt: l.expiresAt, qaStatus: l.qaStatus, damagedQuantity: l.damagedQuantity, qaNote: l.qaNote })),
     };
   }
 
@@ -317,66 +297,6 @@ export class PurchasesService {
     return rows.map((v) => ({ id: v.id, sku: v.sku, productId: v.product.id, productName: v.product.name, variantName: v.name, label: v.name ? `${v.product.name} – ${v.name}` : v.product.name, onHand: v.inventory?.quantity ?? 0 }));
   }
 
-  async recordIssue(b: PurchaseIssueInput, actorId: string) {
-    const max = toMinor(b.maxUnitPrice); const quoted = toMinor(b.quotedUnitPrice);
-    if (b.availableQuantity >= b.requestedQuantity && max === quoted) throw fieldError('quotedUnitPrice', 'Record an issue only for a shortage or a different unit price');
-    const [supplier, variant] = await Promise.all([
-      this.db.supplier.findFirst({ where: { id: b.supplierId, isActive: true, isSystem: false }, select: { id: true } }),
-      this.db.productVariant.findFirst({ where: { id: b.variantId, isActive: true, product: { deletedAt: null } }, select: { id: true } }),
-    ]);
-    if (!supplier) throw fieldError('supplierId', 'Choose an active supplier');
-    if (!variant) throw fieldError('variantId', 'Choose an active product variant');
-    const issue = await this.db.purchaseIssue.create({ data: { ...b, note: b.note || null, createdById: actorId } });
-    return { ...issue, maxUnitPrice: fromMinor(max), quotedUnitPrice: fromMinor(quoted) };
-  }
-
-  /** Purchase viewers need labels, not access to the staff or supplier directories. */
-  async issueOptions() {
-    const [suppliers, products, employees, purchases] = await Promise.all([
-      this.db.supplier.findMany({ where: { isSystem: false }, select: { id: true, name: true, isActive: true }, orderBy: { name: 'asc' } }),
-      this.db.product.findMany({ where: { variants: { some: { purchaseIssues: { some: {} } } } }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
-      this.db.user.findMany({ where: { purchaseIssues: { some: {} } }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
-      this.db.purchase.findMany({ where: { issue: { isNot: null } }, select: { id: true, number: true }, orderBy: { number: 'desc' } }),
-    ]);
-    return { suppliers, products, employees, purchases: purchases.map((p) => ({ id: p.id, name: purchaseNumber(p.number) })) };
-  }
-
-  async issues(f: IssueFilter, showCost: boolean, paging?: { page: number; perPage: number }) {
-    const where: Prisma.PurchaseIssueWhereInput = {
-      supplierId: f.supplierId, createdById: f.employeeId, purchaseId: f.purchaseId, variant: f.productId ? { productId: f.productId } : undefined,
-      createdAt: f.from || f.to ? { gte: f.from ? dhakaStart(f.from) : undefined, lt: f.to ? dhakaStart(f.to, 86_400_000) : undefined } : undefined,
-    };
-    const [rows, count] = await Promise.all([
-      this.db.purchaseIssue.findMany({
-        where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: paging ? (paging.page - 1) * paging.perPage : undefined, take: paging?.perPage,
-        include: {
-          supplier: { select: { name: true, isActive: true } }, createdBy: { select: { name: true } },
-          variant: { select: { name: true, sku: true, isActive: true, product: { select: { id: true, name: true, deletedAt: true } }, inventory: { select: { quantity: true } } } },
-          purchase: { select: { number: true, status: true, purchasedAt: true, lines: { select: { variantId: true, quantity: true, unitCost: showCost } } } },
-        },
-      }),
-      paging ? this.db.purchaseIssue.count({ where }) : null,
-    ]);
-    const items = rows.map(({ supplier, createdBy, variant, purchase, ...issue }) => {
-      // An invoice can include unrelated products or split the offered variant across differently priced batches.
-      let boughtQuantity = 0; let cost = 0;
-      for (const l of purchase?.lines ?? []) if (l.variantId === issue.variantId) {
-        boughtQuantity += l.quantity;
-        if (showCost) cost += l.quantity * toMinor(l.unitCost);
-      }
-      return {
-        ...issue, supplierName: supplier.name, createdByName: createdBy?.name ?? null,
-        productId: variant.product.id, productName: variant.product.name, variantName: variant.name, sku: variant.sku, onHand: variant.inventory?.quantity ?? 0,
-        maxUnitPrice: issue.maxUnitPrice.toFixed(2), quotedUnitPrice: issue.quotedUnitPrice.toFixed(2),
-        canBuy: !purchase && issue.availableQuantity > 0 && supplier.isActive && variant.isActive && !variant.product.deletedAt,
-        purchaseNumber: purchase ? purchaseNumber(purchase.number) : null, purchaseStatus: purchase?.status ?? null, purchasedAt: purchase?.purchasedAt ?? null,
-        boughtQuantity, ...(showCost && { boughtUnitPrice: boughtQuantity ? fromMinor(cost / boughtQuantity) : null, boughtTotal: fromMinor(cost) }),
-      };
-    });
-    const total = count ?? items.length;
-    return { items, total, page: paging?.page ?? 1, perPage: paging?.perPage ?? total, totalPages: paging ? Math.ceil(total / paging.perPage) : 1 };
-  }
-
   /** Approved Purchases summed by Supplier or by product over a range of invoice dates. Every row is a sum of their lines. */
   async report(f: ReportFilter) {
     const when = [f.from ? Prisma.sql`AND p."purchasedAt" >= ${f.from}::date` : Prisma.empty, f.to ? Prisma.sql`AND p."purchasedAt" <= ${f.to}::date` : Prisma.empty, f.supplierId ? Prisma.sql`AND p."supplierId" = ${f.supplierId}` : Prisma.empty, f.productId ? Prisma.sql`AND v."productId" = ${f.productId}` : Prisma.empty];
@@ -385,7 +305,7 @@ export class PurchasesService {
       ? { join: Prisma.sql`JOIN "Supplier" g ON g.id = p."supplierId"` }
       : { join: Prisma.sql`JOIN "Product" g ON g.id = v."productId"` };
     type Row = { id: string; name: string; purchases: number; units: number; total: Prisma.Decimal };
-    const rows = await this.db.$queryRaw<Row[]>(Prisma.sql`SELECT g.id, g.name, count(DISTINCT p.id)::int AS purchases, sum(l.quantity)::int AS units, sum(l.quantity * l."unitCost") AS total ${from} ${group.join} WHERE true ${Prisma.join(when, ' ')} GROUP BY g.id, g.name ORDER BY total DESC, g.name`);
+    const rows = await this.db.$queryRaw<Row[]>(Prisma.sql`SELECT g.id, g.name, count(DISTINCT p.id)::int AS purchases, sum(l.quantity - l."damagedQuantity")::int AS units, sum((l.quantity - l."damagedQuantity") * l."unitCost") AS total ${from} ${group.join} WHERE true ${Prisma.join(when, ' ')} GROUP BY g.id, g.name ORDER BY total DESC, g.name`);
     const out = rows.map((r) => ({ id: r.id, name: r.name, purchases: r.purchases, units: r.units, total: new Prisma.Decimal(r.total).toFixed(2) }));
     const sum = out.reduce((n, r) => n + toMinor(r.total), 0);
     // A Purchase is counted once however many of its lines match, so the headline count is not the sum of the rows.

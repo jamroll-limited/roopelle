@@ -184,6 +184,14 @@ export const productRequestSchema = z.object({
   contact: trimmed(254).min(5), // email or phone
   referenceUrl: z.string().url().max(500).optional().or(z.literal('').transform(() => undefined)),
 });
+/** A signed-in Customer's offer for a variant that is out of stock. */
+export const priceRequestSchema = z.object({
+  variantId: idSchema,
+  offeredPrice: moneySchema.refine((v) => Number(v) > 0, 'Enter the price you would pay'),
+  quantity: z.coerce.number().int('Enter a whole number').min(1, 'At least 1').max(100, 'At most 100'),
+  note: trimmed(500).optional().nullable(),
+});
+export type PriceRequestInput = z.infer<typeof priceRequestSchema>;
 export const newsletterSchema = z.object({ email: emailSchema });
 export const reviewSchema = z.object({
   rating: z.number().int().min(1).max(5),
@@ -221,6 +229,12 @@ export const variantInputSchema = z.object({
   message: 'Sale price must be lower than the regular price',
 });
 export type VariantInput = z.infer<typeof variantInputSchema>;
+/** The Inventory page's price form. No `salePrice`: the variant sells at its regular price. */
+export const variantPriceSchema = z.object({ regularPrice: moneySchema, salePrice: moneySchema.nullish() }).refine((v) => v.salePrice == null || Number(v.salePrice) < Number(v.regularPrice), {
+  path: ['salePrice'],
+  message: 'Sale price must be lower than the regular price',
+});
+export type VariantPriceInput = z.infer<typeof variantPriceSchema>;
 
 export const productInputSchema = z
   .object({
@@ -338,17 +352,6 @@ export const targetSaveSchema = z.object({
 }).refine((d) => new Set(d.splits.map((s) => s.employeeId)).size === d.splits.length, { path: ['splits'], message: 'An Employee is listed twice' });
 export type TargetSaveInput = z.infer<typeof targetSaveSchema>;
 export const targetProgressQuerySchema = z.object({ month: monthSchema.optional() });
-/** A Supplier's offer, not a Purchase. Zero available means the shortage is for reporting only. */
-export const purchaseIssueInputSchema = z.object({
-  supplierId: idSchema,
-  variantId: idSchema,
-  requestedQuantity: z.number().int().min(1).max(1_000_000),
-  availableQuantity: z.number().int().min(0).max(1_000_000),
-  maxUnitPrice: moneySchema,
-  quotedUnitPrice: moneySchema,
-  note: trimmed(500).nullish(),
-});
-export type PurchaseIssueInput = z.infer<typeof purchaseIssueInputSchema>;
 /** One Supplier invoice. Its lines each become a Batch once the Purchase is approved. */
 export const purchaseInputSchema = z.object({
   supplierId: idSchema,
@@ -361,39 +364,28 @@ export const purchaseInputSchema = z.object({
     variantId: idSchema,
     quantity: z.number().int().min(1).max(1_000_000),
     unitCost: moneySchema,
-    batchCode: trimmed(60).min(1, 'Enter the batch number'),
+    /** Left out, the Purchase names the Batch itself: its own number and the line's, such as PU-15-1. */
+    batchCode: trimmed(60).min(1, 'Enter the batch number').optional(),
     expiresAt: dayText.optional().nullable(),
   })).min(1, 'Add at least one line').max(200),
-  /** Purchase plan lines this invoice buys; saving the Purchase marks them done. */
-  planLineIds: z.array(idSchema).max(200).optional(),
-  /** The offer closed by this Purchase, even when buying fewer than the available units. */
-  issueId: idSchema.optional(),
 });
 export type PurchaseInput = z.infer<typeof purchaseInputSchema>;
-/** Several Supplier invoices saved together, all or none. An offer or plan line is bought through a single Purchase instead. */
+/** Several Supplier invoices saved together, all or none. */
 export const bulkPurchaseInputSchema = z.object({
-  purchases: z.array(purchaseInputSchema.omit({ planLineIds: true, issueId: true })).min(1, 'Add at least one purchase').max(BULK_PURCHASE_MAX, `Save at most ${BULK_PURCHASE_MAX} purchases at once`),
+  purchases: z.array(purchaseInputSchema).min(1, 'Add at least one purchase').max(BULK_PURCHASE_MAX, `Save at most ${BULK_PURCHASE_MAX} purchases at once`),
 }).refine((b) => b.purchases.reduce((n, p) => n + p.lines.length, 0) <= BULK_PURCHASE_MAX_LINES, { path: ['purchases'], message: `Save at most ${BULK_PURCHASE_MAX_LINES} lines at once` });
 export type BulkPurchaseInput = z.infer<typeof bulkPurchaseInputSchema>;
-/** The Supplier's goods arrived; they wait for the quality check. */
-export const purchaseReceiveSchema = z.object({ note: trimmed(500).nullish() });
+/** The Supplier's goods arrived; they wait for the quality check. `receivedById` is the employee who took them in; left out, it is whoever records it. */
+export const purchaseReceiveSchema = z.object({ receivedById: idSchema.optional(), note: trimmed(500).nullish() });
 export type PurchaseReceiveInput = z.infer<typeof purchaseReceiveSchema>;
-/** The quality check, with every line of the Purchase in it. One damaged unit holds the whole Purchase. */
+/** The quality check, with every line of the Purchase in it. Damaged units are left out of stock and of what is owed. `verifiedById` is the employee who checked; left out, it is whoever records it. */
 export const purchaseQaSchema = z.object({
+  verifiedById: idSchema.optional(),
   lines: z.array(z.object({ lineId: idSchema, damagedQuantity: z.number().int('Use a whole number').min(0, 'Enter 0 or more'), note: trimmed(300).nullish() })).min(1).max(200),
   note: trimmed(500).nullish(),
 });
 export type PurchaseQaInput = z.infer<typeof purchaseQaSchema>;
-/**
- * The Supplier replaced every damaged unit. `lines` changes a damaged line's Batch number or expiry; a field left out stays as it is, and a null `expiresAt` clears it.
- * A line becomes one Batch, so the new values count for all its units.
- */
-export const purchaseReplaceSchema = z.object({
-  lines: z.array(z.object({ lineId: idSchema, batchCode: trimmed(60).min(1).optional(), expiresAt: dayText.nullish(), note: trimmed(300).nullish() })).max(200).default([]),
-  note: trimmed(500).nullish(),
-});
-export type PurchaseReplaceInput = z.infer<typeof purchaseReplaceSchema>;
-/** Approval puts the stock in and the total on the Supplier's ledger. `paidNow` pays part or all of it in the same step; the rest stays owed. */
+/** Puts the good units in stock and their total on the Supplier's ledger. `paidNow` (needs ledger.pay) pays part or all of it in the same step; the rest stays owed. */
 export const purchaseApproveSchema = z.object({
   note: trimmed(500).nullish(),
   paidNow: moneySchema.default('0'),
@@ -449,6 +441,8 @@ export const supplierPaymentInputSchema = z.object({
   /** The calendar day it was paid (Bangladesh time); today when left out. */
   paidAt: dayText.optional().nullable(),
   confirmAdvance: z.boolean().default(false),
+  /** Pays this Purchase, up to what is left to pay on it. Without it the oldest debt is paid first. */
+  purchaseId: idSchema.optional(),
 }).refine((v) => v.method === 'CASH' || !!v.reference, { path: ['reference'], message: 'Enter the bank or mobile banking reference' });
 export type SupplierPaymentInput = z.infer<typeof supplierPaymentInputSchema>;
 /** A wrong payment is cancelled by a second row, never edited or deleted, so the reason is required. */
@@ -496,22 +490,6 @@ export const refundInputSchema = z.object({
 export const refundPaySchema = z.object({ method: z.enum(MONEY_METHODS), reference: trimmed(120).min(1, 'Enter the transfer or voucher reference'), accountId: walletId });
 export type RefundPayInput = z.infer<typeof refundPaySchema>;
 export type RefundInput = z.infer<typeof refundInputSchema>;
-/** A hand-added Purchase plan line: a variant, or free text for something not in the catalog. Lines for Product requests come from the requests themselves. */
-export const purchasePlanLineInputSchema = z.object({
-  variantId: idSchema.optional().nullable(),
-  label: trimmed(200).optional().nullable(),
-  quantity: z.number().int().min(1).max(1_000_000),
-  note: trimmed(500).optional().nullable(),
-}).refine((v) => v.variantId || v.label, { message: 'Choose a product or type a name', path: ['label'] });
-export type PurchasePlanLineInput = z.infer<typeof purchasePlanLineInputSchema>;
-/** Editing a line changes its quantity and note; a request or free-text line also gets the variant it will be bought as, so it can move into a Purchase. */
-export const purchasePlanLinePatchSchema = z.object({
-  quantity: z.number().int().min(1).max(1_000_000).optional(),
-  note: trimmed(500).optional().nullable(),
-  label: trimmed(200).optional().nullable(),
-  variantId: idSchema.optional(),
-});
-export type PurchasePlanLinePatch = z.infer<typeof purchasePlanLinePatchSchema>;
 export const attributeInputSchema = z.object({
   name: trimmed(80).min(1),
   slug: slugSchema.optional(),
@@ -579,6 +557,22 @@ export const returnCheckSchema = z.object({
   })).min(1).max(200),
 });
 export type ReturnCheckInput = z.infer<typeof returnCheckSchema>;
+/**
+ * Receives and checks a Return in one step: what is at the store now, fit or Unfit. Units not entered are still expected back. On a Partial delivery line with an
+ * unknown split, the units not entered were kept by the Customer (0 and 0: the whole line).
+ */
+export const returnReceiveSchema = z.object({
+  lines: z.array(z.object({
+    orderItemId: idSchema,
+    fit: z.number().int().min(0).max(100_000),
+    unfit: z.number().int().min(0).max(100_000),
+    opened: z.boolean().default(false),
+    reason: trimmed(120).optional(),
+  })).min(1, 'Add at least one line').max(200).refine((lines) => lines.some((l) => l.fit + l.unfit > 0), 'At least one unit must have come back'),
+  reason: trimmed(80).min(1, 'Choose a reason'),
+  note: trimmed(500).optional(),
+});
+export type ReturnReceiveInput = z.infer<typeof returnReceiveSchema>;
 /** Write off Unfit stock: the reason is one of the Adjustment reasons in App settings. */
 export const unfitWriteOffSchema = z.object({ quantity: z.number().int().min(1).max(100_000), reason: trimmed(80).min(1, 'Choose a reason'), note: trimmed(500).min(1, 'Write a note') });
 export type UnfitWriteOffInput = z.infer<typeof unfitWriteOffSchema>;

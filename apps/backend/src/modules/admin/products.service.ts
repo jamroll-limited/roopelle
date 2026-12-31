@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { productInputSchema, slugify, type ProductInput, type ProductPatch } from '@roopelle/shared';
+import { productInputSchema, slugify, type ProductInput, type ProductPatch, type VariantPriceInput } from '@roopelle/shared';
 import sanitizeHtml from 'sanitize-html';
 import type { z } from 'zod';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -156,6 +156,23 @@ export class ProductsService {
       if (!p) throw new NotFoundException('Product not found');
       return this.save(await this.merge(p, patch, tx), id, actorId, tx);
     });
+  }
+
+  /** Changes one variant's prices and nothing else. A sale period that is over is dropped, or the new sale price would never show; a running or coming one stays. */
+  async setPrice(variantId: string, b: VariantPriceInput) {
+    const select = { regularPrice: true, salePrice: true, saleStartsAt: true, saleEndsAt: true } satisfies Prisma.ProductVariantSelect;
+    const out = await this.db.$transaction(async (tx) => {
+      const v = await tx.productVariant.findFirst({ where: { id: variantId, isActive: true, product: { deletedAt: null } }, select: { productId: true } });
+      if (!v) throw new NotFoundException('Variant not found');
+      await tx.$queryRaw(Prisma.sql`SELECT 1 FROM "Product" WHERE id = ${v.productId} FOR UPDATE`);
+      const before = await tx.productVariant.findUniqueOrThrow({ where: { id: variantId }, select });
+      const over = !!before.saleEndsAt && before.saleEndsAt <= new Date();
+      const after = await tx.productVariant.update({ where: { id: variantId }, data: { regularPrice: b.regularPrice, salePrice: b.salePrice ?? null, ...(over ? { saleStartsAt: null, saleEndsAt: null } : {}) }, select });
+      await this.aggregates.refreshProduct(v.productId, tx);
+      return { before, after };
+    });
+    await this.changed();
+    return out;
   }
 
   saveAndPublish(input: ProductInput, id: string | null, actorId: string) {

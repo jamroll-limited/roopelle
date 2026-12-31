@@ -4,7 +4,7 @@
 
 **Blocked by:** 07, 12
 
-**Status:** done
+**Status:** done, then removed on 2026-12-31 (database table kept)
 
 - [x] The plan lists every variant at or below its alert level and every open Product request
 - [x] Lines can be edited, removed and added by hand

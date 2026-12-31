@@ -18,7 +18,7 @@ const variant = async (stockQuantity = 0) => (await admin.post('/admin/products'
 const openingId = async () => (await admin.get('/admin/suppliers').expect(200)).body.find((s: { isSystem: boolean }) => s.isSystem).id as string;
 const line = (variantId: string, quantity = 10, unitCost = '25', o: Record<string, unknown> = {}) => ({ variantId, quantity, unitCost, batchCode: uniq('B'), ...o });
 const invoice = async (supplierId: string, lines: unknown[], o: Record<string, unknown> = {}, c: TestClient = admin) => (await c.post('/admin/purchases').send({ supplierId, purchasedAt: today, lines, ...o }).expect(201)).body as PurchaseDetailDTO;
-const step = (id: string, name: 'receive' | 'qa' | 'replace' | 'approve' | 'cancel', body: object = {}, c: TestClient = admin) => c.post(`/admin/purchases/${id}/${name}`).send(body);
+const step = (id: string, name: 'receive' | 'qa' | 'approve' | 'cancel', body: object = {}, c: TestClient = admin) => c.post(`/admin/purchases/${id}/${name}`).send(body);
 /** A quality check of every line; `damaged` is the damaged units by line index. */
 const check = (p: PurchaseDetailDTO, damaged: Record<number, number> = {}) => ({ lines: p.lines.map((l, i) => ({ lineId: l.id, damagedQuantity: damaged[i] ?? 0, ...(damaged[i] ? { note: 'Broken cap' } : {}) })) });
 const detail = async (id: string) => (await admin.get(`/admin/purchases/${id}`).expect(200)).body as PurchaseDetailDTO;
@@ -68,6 +68,20 @@ describe('Invoice, received, checked, approved', () => {
     expect(audit.map((x) => x.action).sort()).toEqual(['purchase.approve', 'purchase.create', 'purchase.qa', 'purchase.receive']);
   });
 
+  it('records the chosen employee as the receiver, and who entered it', async () => {
+    const s = await supplier(); const v = await variant(); const make = async (name: string, status = 'ACTIVE') => (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name, email: `${uniq('rc')}@test.local`, password, status, roles: ['STORE'] }).expect(201)).body.id as string;
+    const karim = await make('Karim Receiver'); const gone = await make('Gone Receiver', 'DISABLED'); const customer = await t.db.user.create({ data: { name: 'Shopper' } });
+    const list = (await admin.get('/admin/purchases/receivers').expect(200)).body as { id: string }[];
+    expect(list).toContainEqual({ id: karim, name: 'Karim Receiver', roles: ['STORE'] }); expect(list.some((x) => x.id === gone || x.id === customer.id)).toBe(false);
+    const p = await invoice(s.id, [line(v)]);
+    for (const receivedById of [gone, customer.id, 'nope']) expect((await step(p.id, 'receive', { receivedById }).expect(400)).body.errors[0].path).toBe('receivedById');
+    expect((await detail(p.id)).status).toBe('INVOICED');
+    const r = (await step(p.id, 'receive', { receivedById: karim }).expect(200)).body as PurchaseDetailDTO;
+    expect(r).toMatchObject({ status: 'RECEIVED', receivedByName: 'Karim Receiver' });
+    expect(r.activities.at(-1)).toMatchObject({ kind: 'RECEIVED', meta: { receivedBy: 'Karim Receiver' } }); expect(r.activities.at(-1)!.actorName).not.toBe('Karim Receiver');
+    await (await as([P.PURCHASE_VIEW])).get('/admin/purchases/receivers').expect(403);
+  });
+
   it('makes a sold-out product available on the store at approval, not before', async () => {
     const s = await supplier(); const v = await variant(); const { productId } = await t.db.productVariant.findUniqueOrThrow({ where: { id: v } });
     const inStock = async () => (await t.client().get('/products').query({ ids: productId, inStock: 'true' }).expect(200)).body.items.length;
@@ -115,41 +129,42 @@ describe('Invoice, received, checked, approved', () => {
   });
 });
 
-describe('Damaged products hold the whole Purchase', () => {
-  it('keeps every line out of stock until the replacement is checked and approved', async () => {
+describe('Damaged products', () => {
+  it('leaves the damaged units out: only the good ones enter stock and are owed', async () => {
     const s = await supplier(); const [a, b] = [await variant(), await variant()];
-    const p = await invoice(s.id, [line(a, 10, '25', { batchCode: 'OLD', expiresAt: '2030-01-01' }), line(b, 5, '40')]);
+    const p = await invoice(s.id, [line(a, 10, '20'), line(b, 5, '40')]); expect(p).toMatchObject({ total: '400.00', orderedTotal: '400.00', stage: 'INVOICED' });
     await step(p.id, 'receive').expect(200);
-    const nothing = async () => { expect(await stockOf(a)).toEqual(EMPTY); expect(await stockOf(b)).toEqual(EMPTY); await expectNoDebt(s.id); };
-
-    const held = (await step(p.id, 'qa', check(p, { 0: 1 })).expect(200)).body as PurchaseDetailDTO;
-    expect(held).toMatchObject({ status: 'ON_HOLD', heldAt: expect.any(String), heldByName: expect.any(String), qaVerifiedAt: null, lines: [{ qaStatus: 'DAMAGED', damagedQuantity: 1, qaNote: 'Broken cap' }, { qaStatus: 'PASSED', damagedQuantity: 0 }] });
-    expect(held.holdReason).toMatch(/: 1 of 10 damaged \(Broken cap\)$/);
-    expect(held.activities.at(-1)).toMatchObject({ kind: 'QA_FAILED', meta: { lines: [{ lineId: p.lines[0].id, quantity: 1, of: 10, note: 'Broken cap' }] } });
-    await nothing();
-    await step(p.id, 'approve').expect(409); await step(p.id, 'qa', check(p)).expect(409); await nothing();
-
-    // Only the damaged line can be replaced, and with a sensible expiry.
-    await step(p.id, 'replace', { lines: [{ lineId: p.lines[1].id }] }).expect(400);
-    expect((await step(p.id, 'replace', { lines: [{ lineId: p.lines[0].id, expiresAt: '2001-01-01' }] }).expect(400)).body.errors[0].path).toBe('lines.0.expiresAt');
-    expect((await detail(p.id)).status).toBe('ON_HOLD');
-    const back = (await step(p.id, 'replace', { note: 'New bottle came', lines: [{ lineId: p.lines[0].id, batchCode: 'NEW', expiresAt: '2032-05-01' }] }).expect(200)).body as PurchaseDetailDTO;
-    expect(back).toMatchObject({ status: 'RECEIVED', lines: [{ qaStatus: 'PENDING', damagedQuantity: 0, qaNote: null, batchCode: 'NEW' }, {}] });
-    expect(back.activities.at(-1)).toMatchObject({ kind: 'REPLACED', note: 'New bottle came', meta: { lines: [{ quantity: 1, batchCode: 'NEW' }] } });
-    await nothing(); await step(p.id, 'approve').expect(409);
-
-    // The replacement can fail as well; without changes the line keeps its batch number and expiry.
-    await step(p.id, 'qa', check(p, { 0: 2 })).expect(200); await step(p.id, 'replace').expect(200); await nothing();
-    const passed = (await step(p.id, 'qa', check(p)).expect(200)).body as PurchaseDetailDTO;
-    expect(passed).toMatchObject({ status: 'QA_PASSED' }); expect(passed.activities.at(-1)).toMatchObject({ kind: 'QA_PASSED', meta: { recheck: true } });
-    await nothing();
+    const checked = (await step(p.id, 'qa', check(p, { 0: 2 })).expect(200)).body as PurchaseDetailDTO;
+    expect(checked).toMatchObject({ status: 'QA_PASSED', stage: 'QA_PASSED', total: '360.00', orderedTotal: '400.00', qaVerifiedAt: expect.any(String), qaVerifiedByName: expect.any(String), lines: [{ quantity: 10, qaStatus: 'DAMAGED', damagedQuantity: 2, qaNote: 'Broken cap', lineTotal: '160.00' }, { quantity: 5, qaStatus: 'PASSED', damagedQuantity: 0, lineTotal: '200.00' }] });
+    expect(checked.activities.at(-1)).toMatchObject({ kind: 'QA_PASSED', meta: { lines: [{ lineId: p.lines[0].id, quantity: 2, of: 10, note: 'Broken cap' }] } });
+    expect(await stockOf(a)).toEqual(EMPTY); expect(await stockOf(b)).toEqual(EMPTY); await expectNoDebt(s.id);
 
     const done = (await step(p.id, 'approve').expect(200)).body as PurchaseDetailDTO;
-    expect(await stockOf(a)).toEqual({ onHand: 10, cost: '25.00', batches: 1, movements: 1 }); expect(await stockOf(b)).toEqual({ onHand: 5, cost: '40.00', batches: 1, movements: 1 });
-    const batch = await t.db.stockBatch.findUniqueOrThrow({ where: { id: done.lines[0].batchId! } });
-    expect(batch.code).toBe('NEW'); expect(batch.expiresAt?.toISOString().slice(0, 10)).toBe('2032-05-01');
-    expect((await ledger(s.id)).balanceToPay).toBe('450.00');
-    expect(kinds(done)).toEqual(['INVOICED', 'RECEIVED', 'QA_FAILED', 'REPLACED', 'QA_FAILED', 'REPLACED', 'QA_PASSED', 'APPROVED']);
+    expect(done).toMatchObject({ status: 'APPROVED', stage: 'PAYMENT_PENDING', total: '360.00', paid: '0.00', balance: '360.00' });
+    expect(await stockOf(a)).toEqual({ onHand: 8, cost: '20.00', batches: 1, movements: 1 }); expect(await stockOf(b)).toEqual({ onHand: 5, cost: '40.00', batches: 1, movements: 1 });
+    expect((await ledger(s.id)).balanceToPay).toBe('360.00');
+    expect((await admin.get('/admin/reports/purchases').query({ supplierId: s.id }).expect(200)).body.totals).toEqual({ purchases: 1, units: 13, total: '360.00' });
+    expect((await admin.get('/admin/purchases').query({ supplierId: s.id }).expect(200)).body.items).toMatchObject([{ units: 13, total: '360.00', balance: '360.00', stage: 'PAYMENT_PENDING' }]);
+    expect((await admin.get(`/admin/inventory/${a}/stock-card`).expect(200)).body.batches).toMatchObject([{ quantity: 8, purchasedQty: 8 }]);
+    expect(kinds(done)).toEqual(['INVOICED', 'RECEIVED', 'QA_PASSED', 'APPROVED']);
+  });
+
+  it('makes no Batch for a line that is damaged altogether, and puts nothing in stock when every line is', async () => {
+    const s = await supplier(); const [a, b] = [await variant(), await variant()];
+    const p = await invoice(s.id, [line(a, 3), line(b, 4)]); await step(p.id, 'receive').expect(200); await step(p.id, 'qa', check(p, { 0: 3 })).expect(200);
+    const done = (await step(p.id, 'approve').expect(200)).body as PurchaseDetailDTO;
+    expect(done).toMatchObject({ total: '100.00', lines: [{ batchId: null }, { batchId: expect.any(String) }] }); expect(await stockOf(a)).toEqual(EMPTY); expect((await stockOf(b)).onHand).toBe(4);
+    const none = await invoice(s.id, [line(a, 3)]); await step(none.id, 'receive').expect(200); await step(none.id, 'qa', check(none, { 0: 3 })).expect(200);
+    expect((await step(none.id, 'approve').expect(409)).body.message).toMatch(/Every unit was damaged/);
+    await step(none.id, 'cancel', { reason: 'All broken' }).expect(200); expect(await stockOf(a)).toEqual(EMPTY);
+  });
+
+  it('records the chosen employee as the checker', async () => {
+    const id = (await admin.post('/admin/staff').send({ phone: '01700000000', joiningDate: '2024-01-01', name: 'Nibir Checker', email: `${uniq('qc')}@test.local`, password, roles: ['STORE'] }).expect(201)).body.id as string;
+    const p = await invoice((await supplier()).id, [line(await variant())]); await step(p.id, 'receive').expect(200);
+    expect((await step(p.id, 'qa', { ...check(p), verifiedById: 'nope' }).expect(400)).body.errors[0].path).toBe('verifiedById');
+    const r = (await step(p.id, 'qa', { ...check(p), verifiedById: id }).expect(200)).body as PurchaseDetailDTO;
+    expect(r.qaVerifiedByName).toBe('Nibir Checker'); expect(r.activities.at(-1)).toMatchObject({ meta: { verifiedBy: 'Nibir Checker' } });
   });
 
   it('refuses a check that misses a line, repeats one, names another or counts more damaged than bought', async () => {
@@ -165,13 +180,42 @@ describe('Damaged products hold the whole Purchase', () => {
   });
 });
 
+describe('Paying a Purchase', () => {
+  const bought = async (supplierId: string, purchasedAt = today) => { const p = await invoice(supplierId, [line(await variant())], { purchasedAt }); return (await approvePurchase(admin, p.id)) as PurchaseDetailDTO; };
+  const pay = (supplierId: string, body: object) => admin.post(`/admin/suppliers/${supplierId}/payments`).send({ method: 'CASH', ...body });
+
+  it('closes when it is paid in full, and opens again when a payment is reversed', async () => {
+    const s = await supplier(); const old = await bought(s.id, day(-5)); const p = await bought(s.id);
+    // Paid for this Purchase, not the older debt.
+    await pay(s.id, { purchaseId: p.id, amount: '100' }).expect(201);
+    expect(await detail(p.id)).toMatchObject({ stage: 'PAYMENT_PENDING', paid: '100.00', balance: '150.00' });
+    expect((await pay(s.id, { purchaseId: p.id, amount: '150.01' }).expect(400)).body.errors[0].path).toBe('amount');
+    const last = (await pay(s.id, { purchaseId: p.id, amount: '150' }).expect(201)).body; expect(last.purchase).toMatchObject({ id: p.id });
+    expect(await detail(p.id)).toMatchObject({ status: 'APPROVED', stage: 'CLOSED', paid: '250.00', balance: '0.00' }); expect(await detail(old.id)).toMatchObject({ stage: 'PAYMENT_PENDING', balance: '250.00' });
+    await pay(s.id, { purchaseId: p.id, amount: '1' }).expect(409);
+    await admin.post(`/admin/supplier-payments/${last.id}/reverse`).send({ note: 'Bounced' }).expect(201);
+    expect(await detail(p.id)).toMatchObject({ stage: 'PAYMENT_PENDING', balance: '150.00' });
+  });
+
+  it('counts a payment to the Supplier on the oldest Purchase first, like the payable report', async () => {
+    const s = await supplier(); const old = await bought(s.id, day(-5)); const p = await bought(s.id);
+    await pay(s.id, { amount: '300' }).expect(201);
+    expect(await detail(old.id)).toMatchObject({ stage: 'CLOSED', balance: '0.00' }); expect(await detail(p.id)).toMatchObject({ stage: 'PAYMENT_PENDING', paid: '50.00', balance: '200.00' });
+  });
+
+  it('refuses another Supplier’s Purchase and one that is not in stock', async () => {
+    const s = await supplier(); const p = await bought((await supplier()).id); await pay(s.id, { purchaseId: p.id, amount: '10' }).expect(404);
+    const waiting = await invoice(s.id, [line(await variant())]); await pay(s.id, { purchaseId: waiting.id, amount: '10' }).expect(409);
+  });
+});
+
 describe('Steps in order, once', () => {
   it('approves once: a second or simultaneous approval gets 409 and adds no stock, payment or debt', async () => {
     const s = await supplier(); const v = await variant(); const p = await invoice(s.id, [line(v)]);
     await step(p.id, 'receive').expect(200); await step(p.id, 'qa', check(p)).expect(200);
     const results = await Promise.all([1, 2, 3].map(() => step(p.id, 'approve', { paidNow: '50' })));
     expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
-    expect((await step(p.id, 'approve').expect(409)).body.message).toMatch(/already approved/);
+    expect((await step(p.id, 'approve').expect(409)).body.message).toMatch(/already in stock/);
     expect(await stockOf(v)).toEqual({ onHand: 10, cost: '25.00', batches: 1, movements: 1 });
     expect(await ledger(s.id)).toMatchObject({ totalPurchased: '250.00', totalPaid: '50.00', balanceToPay: '200.00' });
     expect(kinds(await detail(p.id)).filter((k) => k === 'APPROVED')).toHaveLength(1);
@@ -187,9 +231,9 @@ describe('Steps in order, once', () => {
 
   it('refuses a step that is not the next one, and an unknown Purchase', async () => {
     const p = await invoice((await supplier()).id, [line(await variant())]);
-    for (const x of ['qa', 'replace', 'approve'] as const) await step(p.id, x, x === 'qa' ? check(p) : {}).expect(409);
+    for (const x of ['qa', 'approve'] as const) await step(p.id, x, x === 'qa' ? check(p) : {}).expect(409);
     await step(p.id, 'receive').expect(200);
-    for (const x of ['receive', 'replace', 'approve'] as const) await step(p.id, x).expect(409);
+    for (const x of ['receive', 'approve'] as const) await step(p.id, x).expect(409);
     await step('missing-id', 'approve').expect(404); await step('missing-id', 'receive').expect(404); await step('missing-id', 'cancel', { reason: 'x' }).expect(404);
     expect(kinds(await detail(p.id))).toEqual(['INVOICED', 'RECEIVED']);
   });
@@ -207,67 +251,32 @@ describe('Cancelling before approval', () => {
     for (const n of [0, 1, 2, 3]) {
       const p = await reach(n); await step(p.id, 'cancel').expect(400);
       expect((await step(p.id, 'cancel', { reason: 'Supplier took it back' }).expect(200)).body).toMatchObject({ status: 'CANCELLED', cancelReason: 'Supplier took it back', cancelledByName: expect.any(String), balance: '0.00' });
-      for (const x of ['receive', 'replace', 'approve'] as const) await step(p.id, x).expect(409);
+      for (const x of ['receive', 'approve'] as const) await step(p.id, x).expect(409);
       await step(p.id, 'cancel', { reason: 'again' }).expect(409);
     }
     expect(await stockOf(v)).toEqual(EMPTY); await expectNoDebt(s.id);
     const p = await reach(3); await step(p.id, 'approve').expect(200); await step(p.id, 'cancel', { reason: 'Too late' }).expect(409);
   });
-
-  it('opens its offer and plan lines again, and leaves the Product request open until a Purchase is approved', async () => {
-    const s = await supplier(); const v = await variant(); const asked = await variant();
-    const request = await t.db.productRequest.create({ data: { productName: uniq('Serum '), brandName: 'Cosrx', contact: '01712345678', status: 'NEW' } });
-    const plan = async () => (await admin.get('/admin/purchase-plan').expect(200)).body.lines as { id: string; quantity: number; variant: { id: string; incoming: number; suggested: number } | null; request: { id: string } | null }[];
-    const low = async () => (await plan()).filter((l) => l.variant?.id === v && !l.request); const wanted = async () => (await plan()).filter((l) => l.request?.id === request.id);
-    const [a] = await low(); const [b] = await wanted();
-    await admin.patch(`/admin/purchase-plan/lines/${b.id}`).send({ variantId: asked, quantity: 2 }).expect(200);
-    const offer = (await admin.post('/admin/purchase-issues').send({ supplierId: s.id, variantId: v, requestedQuantity: 20, availableQuantity: 12, maxUnitPrice: '25', quotedUnitPrice: '25' }).expect(201)).body.id as string;
-    const buy = () => invoice(s.id, [line(v, 12), line(asked, 2)], { planLineIds: [a.id, b.id], issueId: offer });
-    const status = async () => (await t.db.productRequest.findUniqueOrThrow({ where: { id: request.id } })).status;
-
-    const first = await buy();
-    // On the way counts as bought: the plan does not ask for the same things again while they are not in stock.
-    expect(await low()).toEqual([]); expect(await wanted()).toEqual([]); expect(await status()).toBe('NEW');
-    await admin.post('/admin/purchases').send({ supplierId: s.id, purchasedAt: today, lines: [line(v, 1)], issueId: offer }).expect(409);
-    await step(first.id, 'cancel', { reason: 'Never came' }).expect(200);
-    expect(await low()).toMatchObject([{ id: a.id }]); expect(await wanted()).toMatchObject([{ id: b.id }]); expect(await status()).toBe('NEW');
-    expect((await admin.get('/admin/purchase-issues').query({ supplierId: s.id }).expect(200)).body.items).toMatchObject([{ id: offer, purchaseId: null, canBuy: true }]);
-
-    const second = await buy(); await approvePurchase(admin, second.id);
-    expect(await status()).toBe('RESOLVED'); expect(await low()).toEqual([]); expect(await wanted()).toEqual([]);
-    expect(await t.db.productRequestStatusChange.findMany({ where: { requestId: request.id } })).toMatchObject([{ toStatus: 'RESOLVED', note: `Bought in ${second.purchaseNumber}` }]);
-  });
-
-  it('counts units on the way: a short delivery is still low, and a line listed anew is not doubled by a cancellation', async () => {
-    const s = await supplier(); const v = await variant(); // alert level 5
-    const mine = async () => ((await admin.get('/admin/purchase-plan').expect(200)).body.lines as { id: string; quantity: number; variant: { id: string } | null }[]).filter((l) => l.variant?.id === v);
-    const [a] = await mine(); expect(a.quantity).toBe(10);
-    const p = await invoice(s.id, [line(v, 3)], { planLineIds: [a.id] });
-    const [fresh] = await mine(); expect(fresh).toMatchObject({ quantity: 7, variant: { onHand: 0, incoming: 3, suggested: 7 } }); expect(fresh.id).not.toBe(a.id);
-    await step(p.id, 'cancel', { reason: 'Never came' }).expect(200);
-    expect(await mine()).toMatchObject([{ id: fresh.id, variant: { incoming: 0, suggested: 10 } }]);
-  });
 });
 
 describe('Who may do what', () => {
-  it('lets Store run every step but approve and cancel, which only an Admin may by default', async () => {
+  it('lets Store run every step up to stock, but not cancel or pay', async () => {
     for (const [name, role] of Object.entries(DEFAULT_ROLES)) expect(role.permissions.includes(P.PURCHASE_APPROVE), name).toBe(name === 'ADMIN');
-    const store = await signIn(['STORE']); const s = await supplier(); const v = await variant();
-    const p = await invoice(s.id, [line(v)], {}, store);
+    const store = await signIn(['STORE']); const s = await supplier(); const v = await variant(); const p = await invoice(s.id, [line(v)], {}, store);
     await step(p.id, 'receive', {}, store).expect(200); await step(p.id, 'qa', check(p, { 0: 1 }), store).expect(200);
-    await step(p.id, 'replace', {}, store).expect(200); await step(p.id, 'qa', check(p), store).expect(200);
-    for (const c of [store, await signIn(['MANAGER']), await as([P.PURCHASE_VIEW, P.PURCHASE_MANAGE])]) { await step(p.id, 'approve', {}, c).expect(403); await step(p.id, 'cancel', { reason: 'x' }, c).expect(403); }
+    await step(p.id, 'cancel', { reason: 'x' }, store).expect(403); await step(p.id, 'approve', { paidNow: '10' }, store).expect(403);
     expect((await detail(p.id)).status).toBe('QA_PASSED'); expect(await stockOf(v)).toEqual(EMPTY);
-    await step(p.id, 'approve').expect(200); expect((await stockOf(v)).onHand).toBe(10);
+    await step(p.id, 'approve', {}, store).expect(200); expect((await stockOf(v)).onHand).toBe(9);
+    await store.post(`/admin/suppliers/${s.id}/payments`).send({ amount: '10', method: 'CASH', purchaseId: p.id }).expect(403);
   });
 
-  it('needs purchase.manage for the steps before approval, purchase.approve for approval, and a sign-in for all', async () => {
+  it('needs purchase.manage for the steps, purchase.approve to cancel, and a sign-in for all', async () => {
     const p = await invoice((await supplier()).id, [line(await variant(), 2, '24.12')]); const viewer = await as([P.PURCHASE_VIEW]);
-    for (const x of ['receive', 'qa', 'replace', 'approve', 'cancel'] as const) { await step(p.id, x, {}, viewer).expect(403); await step(p.id, x, {}, t.client()).expect(401); }
+    for (const x of ['receive', 'qa', 'approve', 'cancel'] as const) { await step(p.id, x, {}, viewer).expect(403); await step(p.id, x, {}, t.client()).expect(401); }
     await step(p.id, 'receive').expect(200); await step(p.id, 'qa', check(p)).expect(200);
-    // A Role an Admin gave the permission to; without product.cost it does not see line costs.
-    const approver = await as([P.PURCHASE_APPROVE]); await step(p.id, 'qa', check(p), approver).expect(403);
-    const done = (await step(p.id, 'approve', {}, approver).expect(200)).body; expect(done.status).toBe('APPROVED'); expect(done.lines[0]).not.toHaveProperty('unitCost');
+    await step(p.id, 'approve', {}, await as([P.PURCHASE_APPROVE])).expect(403);
+    // Without product.cost line costs stay hidden.
+    const done = (await step(p.id, 'approve', {}, await as([P.PURCHASE_MANAGE])).expect(200)).body; expect(done.status).toBe('APPROVED'); expect(done.lines[0]).not.toHaveProperty('unitCost');
   });
 });
 
@@ -275,7 +284,7 @@ describe('Opening stock', () => {
   it('is approved in the same save, straight into stock and never owed', async () => {
     const store = await signIn(['STORE']); const v = await variant();
     const p = await invoice(await openingId(), [line(v, 12, '30', { batchCode: 'GO-LIVE' })], {}, store);
-    expect(p).toMatchObject({ status: 'APPROVED', balance: '0.00', receivedAt: expect.any(String), qaVerifiedAt: expect.any(String), approvedAt: expect.any(String), lines: [{ qaStatus: 'PASSED', batchId: expect.any(String) }] });
+    expect(p).toMatchObject({ status: 'APPROVED', stage: 'CLOSED', balance: '0.00', receivedAt: expect.any(String), qaVerifiedAt: expect.any(String), approvedAt: expect.any(String), lines: [{ qaStatus: 'PASSED', batchId: expect.any(String) }] });
     expect(kinds(p)).toEqual(['INVOICED', 'APPROVED']);
     expect(await stockOf(v)).toEqual({ onHand: 12, cost: '30.00', batches: 1, movements: 1 });
     for (const x of ['receive', 'approve'] as const) await step(p.id, x).expect(409);
@@ -290,15 +299,18 @@ describe('Opening stock', () => {
   });
 });
 
-it('lists Purchases by status, with a count for every status under the other filters', async () => {
+it('lists Purchases by stage, with a count for every stage under the other filters', async () => {
   const s = await supplier(); const v = await variant(); const make = () => invoice(s.id, [line(v)]);
   const [a, b, c] = [await make(), await make(), await make()];
   await step(b.id, 'receive').expect(200); await approvePurchase(admin, c.id);
   const list = async (q: object) => (await admin.get('/admin/purchases').query({ supplierId: s.id, ...q }).expect(200)).body as PurchaseListDTO;
-  const counts = { ALL: 3, INVOICED: 1, RECEIVED: 1, ON_HOLD: 0, QA_PASSED: 0, APPROVED: 1, CANCELLED: 0 };
+  const counts = { ALL: 3, INVOICED: 1, RECEIVED: 1, QA_PASSED: 0, PAYMENT_PENDING: 1, CLOSED: 0, CANCELLED: 0 };
   expect(await list({})).toMatchObject({ total: 3, counts });
-  for (const [status, id] of [['INVOICED', a.id], ['RECEIVED', b.id], ['APPROVED', c.id]]) expect(await list({ status })).toMatchObject({ total: 1, totalPages: 1, items: [{ id, status }], counts });
-  expect(await list({ status: 'ON_HOLD' })).toMatchObject({ total: 0, items: [], counts });
+  for (const [stage, id] of [['INVOICED', a.id], ['RECEIVED', b.id], ['PAYMENT_PENDING', c.id]]) expect(await list({ status: stage })).toMatchObject({ total: 1, totalPages: 1, items: [{ id, stage }], counts });
+  expect(await list({ status: 'APPROVED' })).toMatchObject({ total: 1, items: [{ id: c.id }] });
+  expect(await list({ status: 'CLOSED' })).toMatchObject({ total: 0, items: [], counts });
+  await admin.post(`/admin/suppliers/${s.id}/payments`).send({ amount: '250', method: 'CASH', purchaseId: c.id }).expect(201);
+  expect(await list({ status: 'CLOSED' })).toMatchObject({ total: 1, items: [{ id: c.id, paid: '250.00', balance: '0.00' }], counts: { PAYMENT_PENDING: 0, CLOSED: 1 } });
   // An unknown status is ignored like any malformed filter.
   expect((await list({ status: 'nonsense' })).total).toBe(3);
 });

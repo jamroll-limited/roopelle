@@ -1,4 +1,4 @@
-import { PERMISSIONS as P, fromMinor, toMinor, type DeliveryPartnerDTO, type MerchandiseReportDTO, type ReturnDTO, type ReturnRoomDTO, type ShipmentReportDTO, type UnfitItemDTO } from '@roopelle/shared';
+import { PERMISSIONS as P, fromMinor, toMinor, type DeliveryPartnerDTO, type MerchandiseReportDTO, type PendingReturnDTO, type ReturnDTO, type ReturnRoomDTO, type ShipmentReportDTO, type UnfitItemDTO } from '@roopelle/shared';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Order } from '../src/generated/prisma/client.js';
 import { OPENING_SUPPLIER_ID } from '../src/modules/stock/stock.service.js';
@@ -269,6 +269,51 @@ describe('Limits and missing goods', () => {
     await intake(admin, o, [{ orderItemId: line.id, quantity: 4 }]).expect(400);
     await intake(admin, o, [{ orderItemId: line.id, quantity: 2 }]).expect(200);
     expect((await t.db.orderItem.findUniqueOrThrow({ where: { id: line.id } })).keptQuantity).toBe(0);
+  });
+});
+
+describe('Return pending: verify and receive in one step', () => {
+  const pending = async (o: Order, c: TestClient = admin) => ((await c.get('/admin/returns/pending').query({ q: `RP-${o.number}` }).expect(200)).body.items as PendingReturnDTO[]).find((x) => x.orderId === o.id);
+  const receive = (c: TestClient, o: Order, lines: { orderItemId: string; fit: number; unfit: number; opened?: boolean; reason?: string }[], why = 'Other') => c.post(`/admin/orders/${o.id}/returns/receive`).send({ lines, reason: why });
+  const waiting = async () => (await admin.get('/admin/orders/menu-counts').expect(200)).body.returns as number;
+
+  it('lists an order as soon as it is Returned, and puts only what was verified in stock', async () => {
+    const m = await man(); const v = await stocked(await supplier()); const o = await handedOver(m, [[v.variantId, 4]]);
+    expect(await pending(o)).toBeUndefined(); const before = await waiting();
+    await returned(m, o); const [line] = await items(o); expect(await waiting()).toBe(before + 1);
+    expect(await pending(o)).toMatchObject({ orderNumber: `RP-${o.number}`, status: 'RETURNED', phone: '01712345678', carrier: { name: expect.stringMatching(/^OC /) }, lines: [{ itemId: line.id, room: 4 }], open: [] });
+    expect(await onHand(v.variantId)).toBe(16);
+
+    const first = (await receive(admin, o, [{ orderItemId: line.id, fit: 2, unfit: 1, reason: 'Broken cap' }]).expect(200)).body as ReturnDTO;
+    expect(first).toMatchObject({ status: 'CHECKED', lines: [{ quantity: 3, fit: 2, unfit: 1, missing: 0 }] });
+    expect(await onHand(v.variantId)).toBe(18); expect(await unfitOf(admin, o.id)).toMatchObject([{ remaining: 1, reason: 'Broken cap' }]);
+    expect(await pending(o)).toMatchObject({ lines: [{ room: 1 }] }); // the fourth unit is still expected, and charged to nobody
+    expect(await t.db.missingGoods.count({ where: { orderId: o.id } })).toBe(0);
+
+    await receive(admin, o, [{ orderItemId: line.id, fit: 2, unfit: 0 }]).expect(400); expect(await onHand(v.variantId)).toBe(18);
+    await receive(admin, o, [{ orderItemId: line.id, fit: 1, unfit: 0 }]).expect(200);
+    expect(await onHand(v.variantId)).toBe(19); expect(await pending(o)).toBeUndefined(); expect(await waiting()).toBe(before);
+    expect((await t.db.orderLog.findMany({ where: { orderId: o.id, field: 'return' }, orderBy: { createdAt: 'asc' } })).map((l) => l.toValue)).toEqual(['received', 'checked', 'received', 'checked']);
+  });
+
+  it('leaves the list when the rest is recorded as Missing goods, and keeps a Return taken in by the Delivery man on it until it is verified', async () => {
+    const m = await man(); const v = await stocked(await supplier()); const o = await handedOver(m, [[v.variantId, 3]]); await returned(m, o); const [line] = await items(o);
+    const ret = (await intake(m.c, o, [{ orderItemId: line.id, quantity: 2 }]).expect(200)).body as ReturnDTO;
+    expect(await pending(o)).toMatchObject({ lines: [{ room: 0, waiting: true }], open: [{ id: ret.id, status: 'OPEN' }] });
+    await receive(admin, o, [{ orderItemId: line.id, fit: 1, unfit: 0 }]).expect(400); // its line waits for the check
+    await check(admin, ret, [{ fit: 2, unfit: 0 }]).expect(200); expect(await pending(o)).toMatchObject({ lines: [{ room: 1 }], open: [] });
+    await admin.post(`/admin/orders/${o.id}/missing-goods`).send({ orderItemId: line.id, quantity: 1 }).expect((r) => { if (r.status >= 300) throw new Error(r.text); });
+    expect(await pending(o)).toBeUndefined(); expect(await onHand(v.variantId)).toBe(19);
+  });
+
+  it('changes nothing when a line is refused, and needs a reason for Unfit units and the permission to check', async () => {
+    const m = await man(); const v = await stocked(await supplier()); const o = await handedOver(m, [[v.variantId, 2]]); await returned(m, o); const [line] = await items(o); const l = { orderItemId: line.id };
+    expect((await receive(admin, o, [{ ...l, fit: 1, unfit: 1 }]).expect(400)).body.errors[0].path).toBe('lines.0.reason');
+    expect((await receive(admin, o, [{ ...l, fit: 1, unfit: 1, opened: true }]).expect(400)).body.errors[0].path).toBe('lines.0.fit');
+    expect((await receive(admin, o, [{ ...l, fit: 2, unfit: 0 }], 'Not a listed reason').expect(400)).body.errors[0].path).toBe('reason');
+    await receive(admin, o, [{ ...l, fit: 0, unfit: 0 }]).expect(400); await receive(m.c, o, [{ ...l, fit: 2, unfit: 0 }]).expect(403); await m.c.get('/admin/returns/pending').expect(403);
+    expect(await t.db.return.count({ where: { orderId: o.id } })).toBe(0); expect(await onHand(v.variantId)).toBe(18);
+    const store = await staff(['STORE']); expect(await pending(o, store.c)).toBeDefined(); await receive(store.c, o, [{ ...l, fit: 2, unfit: 0 }]).expect(200); expect(await onHand(v.variantId)).toBe(20);
   });
 });
 

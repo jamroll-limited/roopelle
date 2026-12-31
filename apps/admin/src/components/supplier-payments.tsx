@@ -29,13 +29,13 @@ export const owed = (balance: string) => (balance.startsWith('-') ? `${formatBDT
 export const Denied = ({ title, what }: { title: string; what: string }) => <><Head title={title} /><p role="alert" className="panel">You do not have permission to {what}.</p></>;
 const today = () => new Date(Date.now() + 6 * 3_600_000).toISOString().slice(0, 10);
 
-/** Pays a Supplier outside a Purchase. Paying more than the balance asks first, then records an advance. */
-export function PayDialog({ supplier, balance, open, onClose }: { supplier: { id: string; name: string }; balance: string; open: boolean; onClose: () => void }) {
+/** Pays a Supplier. Paying more than the balance asks first, then records an advance. With `purchase` it pays that Purchase, never more than is left on it, and `onPaid` replaces the receipt. */
+export function PayDialog({ supplier, balance, open, onClose, purchase, onPaid }: { supplier: { id: string; name: string }; balance: string; open: boolean; onClose: () => void; purchase?: { id: string; purchaseNumber: string }; onPaid?: () => Promise<void> }) {
   const { notify } = useAdmin(); const router = useRouter(); const [method, setMethod] = useState('CASH'); const [ask, setAsk] = useState<{ v: Record<string, string>; liveBalance: string } | null>(null);
   const send = async (v: Record<string, string>, confirmAdvance: boolean) => {
     try {
-      const r = await api<Receipt>(`/admin/suppliers/${supplier.id}/payments`, 'POST', { amount: v.amount, method: v.method, accountId: v.accountId, reference: v.reference, note: v.note, paidAt: v.paidAt, confirmAdvance });
-      onClose(); notify('Payment recorded'); router.push(`/supplier-payments/${r.id}/receipt`);
+      const r = await api<Receipt>(`/admin/suppliers/${supplier.id}/payments`, 'POST', { amount: v.amount, method: v.method, accountId: v.accountId, reference: v.reference, note: v.note, paidAt: v.paidAt, confirmAdvance, purchaseId: purchase?.id });
+      onClose(); notify('Payment recorded'); if (onPaid) await onPaid(); else router.push(`/supplier-payments/${r.id}/receipt`);
     } catch (e) {
       if (!confirmAdvance && e instanceof RequestError && e.status === 409 && e.body?.requiresConfirmation) {
         setAsk({ v, liveBalance: typeof e.body.balance === 'string' ? e.body.balance : balance });
@@ -46,13 +46,13 @@ export function PayDialog({ supplier, balance, open, onClose }: { supplier: { id
   };
   const currentBalance = ask?.liveBalance ?? balance;
   const owing = toMinor(currentBalance); let extra = 0; if (ask) { try { extra = toMinor(ask.v.amount) - Math.max(owing, 0); } catch { /* the server explains a bad amount */ } }
-  return <Dialog open={open} onClose={() => { onClose(); setAsk(null); setMethod('CASH'); }} title={`Pay ${supplier.name}`}>
+  return <Dialog open={open} onClose={() => { onClose(); setAsk(null); setMethod('CASH'); }} title={purchase ? `Pay ${supplier.name} for ${purchase.purchaseNumber}` : `Pay ${supplier.name}`}>
     <div hidden={!!ask}><Form submit="Record payment" onSubmit={async (v) => {
       let minor = 0; try { minor = toMinor(v.amount ?? '0'); } catch { /* the server explains a bad amount */ }
-      if (minor > 0 && minor > toMinor(balance)) { setAsk({ v, liveBalance: balance }); return; }
+      if (!purchase && minor > 0 && minor > toMinor(balance)) { setAsk({ v, liveBalance: balance }); return; }
       await send(v, false);
     }}>
-      <p>Balance to pay: <b className="text-ink">{owed(balance)}</b></p>
+      <p>{purchase ? 'Left to pay' : 'Balance to pay'}: <b className="text-ink">{owed(balance)}</b></p>
       <Field name="amount" label="Amount" inputMode="decimal" placeholder="0.00" defaultValue={toMinor(balance) > 0 ? balance : ''} />
       <MethodField value={method} onChange={setMethod} methods={SUPPLIER_PAYMENT_METHODS} />
       <WalletField method={method} label="Paid from" />

@@ -1,36 +1,16 @@
 'use client';
 import { PERMISSIONS as P } from '@roopelle/shared/enums';
-import { formatBDT } from '@roopelle/shared/money';
+import { formatBDT, fromMinor, toMinor } from '@roopelle/shared/money';
 import type { Paginated } from '@roopelle/shared';
-import { ChevronDown, ChevronRight, Download, Layers, Package } from 'lucide-react';
+import { Download, Layers, Package, Pencil } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Fragment, useMemo, useState } from 'react';
-import { RequestError } from '@/lib/client';
+import { api, RequestError } from '@/lib/client';
+import { DateRangePick, RangePanel, SearchPick } from './filter-popovers';
+import { Field, Form } from './form';
 import { useAdmin } from './shell';
-import { A, Badge, day, Find, Head, Pager, Pick, State, TONE, useData, useListState } from './ui';
-
-interface BatchPurchase {
-  id: string;
-  number: number;
-  purchaseNumber: string;
-  invoiceNo: string | null;
-  purchasedAt: string;
-}
-
-interface InventoryBatch {
-  id: string;
-  code: string;
-  quantity: number;
-  purchasedQty: number | null;
-  expiresAt: string | null;
-  receivedAt: string;
-  unitCost: string | null;
-  value: string | null;
-  source: 'PURCHASE' | 'OPENING' | 'OTHER';
-  supplier: { id: string; name: string } | null;
-  purchase: BatchPurchase | null;
-}
+import { A, Badge, date, Dialog, Find, Head, Pager, Pick, State, useData, useListState } from './ui';
 
 interface InventoryItem {
   variantId: string;
@@ -43,15 +23,19 @@ interface InventoryItem {
   brand: { id: string; name: string } | null;
   categoryName: string | null;
   regularPrice: string;
+  salePrice: string | null;
+  saleStartsAt: string | null;
+  saleEndsAt: string | null;
+  /** What a Customer pays now. */
+  sellingPrice: string;
   onHand: number;
   lowStockThreshold: number;
   trackInventory: boolean;
+  /** The average unit price over its Purchases; null when never purchased, or without the cost permission. */
+  averagePrice: string | null;
+  /** Percent of the selling price left after the average price; below zero is a loss. */
+  marginRatio: string | null;
   stockState: 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK' | 'UNTRACKED';
-  stockValue: string | null;
-  nextExpiry: string | null;
-  activeBatchCount: number;
-  totalBatchCount: number;
-  batches: InventoryBatch[];
 }
 
 interface BrandSummary {
@@ -98,15 +82,7 @@ const BATCH_OPTS: [string, string][] = [
   ['expiring', 'Expiring within 90 days'],
 ];
 
-const FILTER_KEYS = ['q', 'brandId', 'categoryId', 'stock', 'batch'] as const;
-
-function expiryTone(expiresAt: string | null): 'bad' | 'warn' | 'muted' {
-  if (!expiresAt) return 'muted';
-  const days = Math.floor((Date.parse(`${expiresAt}T00:00:00Z`) - Date.now()) / 86_400_000);
-  if (days <= 0) return 'bad';
-  if (days <= 90) return 'warn';
-  return 'muted';
-}
+const FILTER_KEYS = ['q', 'brandId', 'categoryId', 'stock', 'batch', 'from', 'to'] as const;
 
 function stockBadge(state: InventoryItem['stockState']) {
   if (state === 'IN_STOCK') return <Badge value="In stock" tone="ok" />;
@@ -115,26 +91,15 @@ function stockBadge(state: InventoryItem['stockState']) {
   return <Badge value="Untracked" tone="muted" />;
 }
 
-function BatchPill({ b, canPurchase, showCost }: { b: InventoryBatch; canPurchase: boolean; showCost: boolean }) {
-  const empty = b.quantity <= 0;
-  const expTone = !empty ? expiryTone(b.expiresAt) : 'muted';
-  return <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border px-2.5 py-1.5 text-xs ${empty ? 'border-line/70 bg-page/60 text-body' : 'border-line bg-tint/70 text-ink'}`}>
-    <span className="font-semibold text-ink">{b.code}</span>
-    {b.purchase ? (
-      canPurchase ? <Link href={`/purchases/${b.purchase.id}`} className="rounded-md bg-soft px-1.5 py-0.5 font-semibold text-brand-dark hover:underline">{b.purchase.purchaseNumber}</Link>
-        : <span className="rounded-md bg-soft px-1.5 py-0.5 font-semibold text-brand-dark">{b.purchase.purchaseNumber}</span>
-    ) : (
-      <span className="rounded-md bg-page px-1.5 py-0.5 text-body">{b.source === 'OPENING' ? 'Opening' : 'Stock'}</span>
-    )}
-    {b.supplier && b.source === 'PURCHASE' && <span className="text-body">{b.supplier.name}</span>}
-    {b.purchase?.invoiceNo && <span className="text-body">Inv: {b.purchase.invoiceNo}</span>}
-    <span className={`font-semibold tabular-nums ${empty ? 'text-body' : 'text-ink'}`}>
-      {b.purchasedQty !== null ? `${b.quantity} / ${b.purchasedQty}` : `${b.quantity}`} left
-    </span>
-    {b.expiresAt && <span className={`rounded-full px-1.5 py-0.5 font-medium ${expTone === 'bad' ? TONE.bad : expTone === 'warn' ? TONE.warn : 'bg-white text-body'}`}>Exp {day(b.expiresAt)}</span>}
-    {b.purchase && <span className="text-body">{day(b.purchase.purchasedAt)}</span>}
-    {showCost && b.unitCost !== null && <span className="text-body tabular-nums">@{formatBDT(b.unitCost)}</span>}
-  </div>;
+function PriceForm({ item, onDone }: { item: InventoryItem; onDone: () => void }) {
+  const [now] = useState(() => new Date().toISOString());
+  const over = !!item.saleEndsAt && item.saleEndsAt <= now;
+  const period = !over && (item.saleStartsAt || item.saleEndsAt) ? [item.saleStartsAt && `from ${date(item.saleStartsAt)}`, item.saleEndsAt && `until ${date(item.saleEndsAt)}`].filter(Boolean).join(' ') : '';
+  return <Form submit="Save price" onSubmit={async (v) => { await api(`/admin/inventory/${item.variantId}/price`, 'PUT', { regularPrice: v.regularPrice, salePrice: v.salePrice ?? null }); onDone(); }}>
+    <p className="text-sm">{[item.productName, item.variantName].filter(Boolean).join(', ')}{item.averagePrice ? <> · Average price <b className="text-ink">{formatBDT(item.averagePrice)}</b></> : null}</p>
+    <Field name="regularPrice" label="Regular price" inputMode="decimal" defaultValue={item.regularPrice} />
+    <Field name="salePrice" label="Sale price" optional inputMode="decimal" defaultValue={over ? '' : (item.salePrice ?? '')} hint={`${period ? `The sale runs ${period}; change the dates on the product page. ` : ''}Lower than the regular price. Leave it empty to sell at the regular price.`} />
+  </Form>;
 }
 
 export function Inventory() {
@@ -143,18 +108,18 @@ export function Inventory() {
   const canCost = can(P.PRODUCT_COST);
   const canPurchase = can(P.PURCHASE_VIEW);
   const canAdjust = can(P.ADJUSTMENT_CREATE);
+  const canPrice = can(P.PRODUCT_EDIT);
+  const [pricing, setPricing] = useState<InventoryItem | null>(null);
   const s = useListState();
 
   const sort = s.get('sort') || 'brand_asc';
   const brandSort = sort === 'brand_asc' || sort === 'brand_desc';
   const groupParam = s.get('group');
   const grouped = groupParam ? groupParam === '1' : brandSort;
-  const showSoldOut = s.get('soldOut') === '1';
 
   const apiQuery = useMemo(() => {
     const p = new URLSearchParams(s.query);
     p.delete('group');
-    p.delete('soldOut');
     if (!p.has('sort')) p.set('sort', 'brand_asc');
     return p.toString();
   }, [s.query]);
@@ -162,27 +127,30 @@ export function Inventory() {
   const r = useData<InventoryResponse>(allowed ? `/admin/inventory?${apiQuery}` : null);
   const allBrands = useData<{ id: string; name: string }[]>(allowed ? '/admin/brands' : null);
   const cats = useData<{ id: string; path: string }[]>(allowed ? '/admin/categories' : null);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [exporting, setExporting] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const d = r.data;
   const filtered = FILTER_KEYS.some((k) => s.get(k));
 
-  const exportCsv = async () => {
+  /** The filters on the page apply, except the days: those are chosen in the dialog. */
+  const download = async (type: 'xlsx' | 'csv', from: string, to: string) => {
     setExporting(true);
     try {
       const p = new URLSearchParams(apiQuery);
-      p.delete('page');
-      p.delete('perPage');
-      const x = await fetch(`/api/v1/admin/inventory/export.csv?${p}`);
+      for (const k of ['page', 'perPage', 'from', 'to']) p.delete(k);
+      if (from) p.set('from', from);
+      if (to) p.set('to', to);
+      const x = await fetch(`/api/v1/admin/inventory/export.${type}?${p}`);
       if (x.status === 401) window.dispatchEvent(new Event('admin:signed-out'));
       if (!x.ok) throw new RequestError(x.status, ((await x.json().catch(() => ({}))) as { message?: string }).message ?? 'The export failed');
       const u = URL.createObjectURL(await x.blob());
       const a = document.createElement('a');
       a.href = u;
-      a.download = 'inventory.csv';
+      a.download = `${['inventory', from && `from-${from}`, to && `to-${to}`].filter(Boolean).join('-')}.${type}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(u), 10_000);
+      setExportOpen(false);
     } catch (e) {
       notify((e as Error).message);
     } finally {
@@ -206,13 +174,9 @@ export function Inventory() {
 
   if (!allowed) return <><Head title="Inventory" /><p className="panel">You do not have permission to view inventory.</p></>;
 
-  const toggleRow = (id: string) => setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
-
-  const colCount = 6 + (canCost ? 1 : 0);
-
   return <>
     <Head title="Inventory">
-      <button type="button" className="btn btn-outline btn-sm" disabled={exporting || !d?.total} onClick={() => void exportCsv()}><Download size={16} aria-hidden />Export CSV</button>
+      <button type="button" className="btn btn-outline btn-sm" disabled={!d} onClick={() => setExportOpen(true)}><Download size={16} aria-hidden />Export</button>
       {canPurchase && <Link href="/purchases" className="btn btn-outline btn-sm">Purchases</Link>}
       {canAdjust && <Link href="/adjustments/new" className="btn btn-sm">Adjust stock</Link>}
     </Head>
@@ -225,34 +189,10 @@ export function Inventory() {
       {canCost && d.summary.totalValue !== null && <div className="panel"><dt className="text-sm">Stock value (cost)</dt><dd className="mt-1 text-2xl font-semibold text-ink tabular-nums">{formatBDT(d.summary.totalValue)}</dd><dd className="mt-0.5 text-xs">Across active batches</dd></div>}
     </dl>}
 
-    {/* Brand-wise quick strip: click any brand to filter immediately */}
-    {d && d.brands.length > 0 && <div className="no-print mb-4 overflow-x-auto" tabIndex={0} role="region" aria-label="Filter by brand">
-      <div className="flex w-max items-center gap-2 py-1">
-        <button type="button" aria-pressed={!s.get('brandId')} onClick={() => s.set({ brandId: '' })}
-          className={`inline-flex min-h-9 items-center gap-2 rounded-full px-3.5 text-sm font-semibold whitespace-nowrap transition-colors ${!s.get('brandId') ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-tint'}`}>
-          All brands
-          <span className={`rounded-full px-2 text-xs tabular-nums ${!s.get('brandId') ? 'bg-brand-dark' : 'bg-tint'}`}>{d.summary.totalUnits.toLocaleString('en')}</span>
-        </button>
-        {d.brands.map((b) => {
-          const on = s.get('brandId') === b.id;
-          return <button key={b.id} type="button" aria-pressed={on} onClick={() => s.set({ brandId: on ? '' : b.id })}
-            className={`inline-flex min-h-9 items-center gap-2 rounded-full px-3.5 text-sm font-semibold whitespace-nowrap transition-colors ${on ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-tint'}`}>
-            {b.name}
-            <span className={`rounded-full px-2 text-xs tabular-nums ${on ? 'bg-brand-dark' : 'bg-tint'}`}>{b.totalUnits.toLocaleString('en')}</span>
-          </button>;
-        })}
-      </div>
-    </div>}
-
     <form role="search" className="filterbar no-print" onSubmit={(e) => { e.preventDefault(); s.set({ q: String(new FormData(e.currentTarget).get('q') ?? '').trim() }); }}>
       <Find id="inv-q" name="q" value={s.q} placeholder="Product, SKU, brand, batch, PU-... or supplier" />
-      <Pick id="inv-brand" label="Brand" on={!!s.get('brandId')}>
-        <select id="inv-brand" value={s.get('brandId')} onChange={(e) => s.set({ brandId: e.target.value })}>
-          <option value="">All brands</option>
-          {(allBrands.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          <option value="__none__">No brand</option>
-        </select>
-      </Pick>
+      <SearchPick label="Brand" all="All brands" value={s.get('brandId')} onChange={(brandId) => s.set({ brandId })} options={[...(allBrands.data ?? []).map((b) => ({ value: b.id, label: b.name })).sort((a, b) => a.label.localeCompare(b.label)), { value: '__none__', label: 'No brand' }]} />
+      <DateRangePick label="Stock date" from={s.get('from')} to={s.get('to')} onChange={(from, to) => s.set({ from, to })} />
       <Pick id="inv-cat" label="Category" on={!!s.get('categoryId')}>
         <select id="inv-cat" value={s.get('categoryId')} onChange={(e) => s.set({ categoryId: e.target.value })}>
           <option value="">All categories</option>
@@ -283,10 +223,6 @@ export function Inventory() {
           <input type="checkbox" className="check" checked={grouped} onChange={(e) => s.set({ group: e.target.checked ? '1' : '0' })} />
           Group by brand
         </label>
-        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-ink">
-          <input type="checkbox" className="check" checked={showSoldOut} onChange={(e) => s.set({ soldOut: e.target.checked ? '1' : '' })} />
-          Show sold-out batches
-        </label>
       </div>
     </form>
 
@@ -304,9 +240,9 @@ export function Inventory() {
                 <th scope="col">Product</th>
                 <th scope="col">Brand</th>
                 <th scope="col">On hand</th>
-                <th scope="col">Purchase batches</th>
-                <th scope="col">Next expiry</th>
-                {canCost && <th scope="col">Stock value</th>}
+                {canCost && <th scope="col">Average price</th>}
+                <th scope="col">Sale price</th>
+                {canCost && <th scope="col">Margin ratio</th>}
                 <th scope="col"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
@@ -314,7 +250,7 @@ export function Inventory() {
               {sections.map((sec) => (
                 <Fragment key={sec.key}>
                   {sec.name && <tr className="bg-soft/65">
-                    <td colSpan={colCount} className="py-2.5">
+                    <td colSpan={canCost ? 7 : 5} className="py-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="flex items-center gap-2 font-semibold text-ink">
                           <Layers size={15} aria-hidden className="text-brand" />
@@ -327,120 +263,46 @@ export function Inventory() {
                       </div>
                     </td>
                   </tr>}
-                  {sec.items.map((item) => {
-                    const visibleBatches = showSoldOut ? item.batches : item.batches.filter((b) => b.quantity > 0);
-                    const preview = visibleBatches.length ? visibleBatches.slice(0, 2) : item.batches.slice(0, 1);
-                    const isOpen = !!expanded[item.variantId];
-                    const hasMore = item.batches.length > preview.length || (!showSoldOut && item.batches.length > visibleBatches.length);
-                    const expTone = expiryTone(item.nextExpiry);
-                    return (
-                      <Fragment key={item.variantId}>
-                        <tr>
-                          <td className="min-w-56">
-                            <div className="flex items-center gap-3">
-                              <span className="relative size-11 shrink-0 overflow-hidden rounded-xl bg-page">
-                                {item.imageUrl && <Image src={item.imageUrl} alt="" fill sizes="44px" className="object-contain" />}
-                              </span>
-                              <div className="min-w-0">
-                                <A href={`/products/${item.productId}`}>{item.productName}</A>
-                                {(item.variantName || item.sku) && <span className="block text-xs">{[item.variantName, item.sku ? `SKU: ${item.sku}` : null].filter(Boolean).join(' · ')}</span>}
-                                {item.categoryName && <span className="block text-xs text-body">{item.categoryName}</span>}
-                              </div>
-                            </div>
-                          </td>
-                          <td className="whitespace-nowrap">
-                            {item.brand ? (
-                              <button type="button" className="font-medium text-ink hover:text-brand hover:underline" onClick={() => s.set({ brandId: item.brand!.id })}>
-                                {item.brand.name}
-                              </button>
-                            ) : <span className="text-body">No brand</span>}
-                          </td>
-                          <td className="whitespace-nowrap">
-                            <b className="text-lg text-ink tabular-nums">{item.onHand}</b>
-                            <span className="mt-1 block">{stockBadge(item.stockState)}</span>
-                          </td>
-                          <td className="min-w-72">
-                            {item.batches.length === 0 ? (
-                              <span className="text-sm text-body">No batches yet</span>
-                            ) : (
-                              <div className="grid gap-1.5">
-                                {preview.map((b) => <BatchPill key={b.id} b={b} canPurchase={canPurchase} showCost={canCost} />)}
-                                {hasMore && (
-                                  <button type="button" aria-expanded={isOpen} onClick={() => toggleRow(item.variantId)}
-                                    className="inline-flex w-fit items-center gap-1 text-xs font-semibold text-brand hover:underline">
-                                    {isOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
-                                    {isOpen ? 'Hide full batch history' : `View all ${item.batches.length} batches (${item.activeBatchCount} active)`}
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap">
-                            {item.nextExpiry ? (
-                              <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${expTone === 'bad' ? TONE.bad : expTone === 'warn' ? TONE.warn : 'bg-tint text-ink'}`}>
-                                {day(item.nextExpiry)}
-                              </span>
-                            ) : '—'}
-                          </td>
-                          {canCost && <td className="font-semibold whitespace-nowrap text-ink tabular-nums">{item.stockValue !== null ? formatBDT(item.stockValue) : '—'}</td>}
-                          <td className="whitespace-nowrap">
-                            <span className="acts">
-                              <Link href={`/stock/${item.variantId}`} className="act">Stock card</Link>
-                              {canAdjust && <Link href={`/adjustments/new?variantId=${item.variantId}`} className="act">Adjust</Link>}
-                            </span>
-                          </td>
-                        </tr>
-                        {isOpen && (
-                          <tr className="bg-tint/45">
-                            <td colSpan={colCount} className="px-4 py-3">
-                              <p className="mb-2 text-xs font-semibold tracking-wide text-body uppercase">
-                                All batches for {item.productName}{item.variantName ? ` (${item.variantName})` : ''}
-                              </p>
-                              <div className="overflow-x-auto rounded-xl border border-line bg-white">
-                                <table className="tbl text-sm">
-                                  <thead>
-                                    <tr>
-                                      <th scope="col">Batch code</th>
-                                      <th scope="col">Purchase</th>
-                                      <th scope="col">Supplier</th>
-                                      <th scope="col">Purchased qty</th>
-                                      <th scope="col">Remaining</th>
-                                      <th scope="col">Expiry</th>
-                                      <th scope="col">Received</th>
-                                      {canCost && <th scope="col">Unit cost</th>}
-                                      {canCost && <th scope="col">Value</th>}
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {item.batches.map((b) => (
-                                      <tr key={b.id} className={b.quantity <= 0 ? 'opacity-65' : undefined}>
-                                        <td className="font-semibold text-ink">{b.code}</td>
-                                        <td className="whitespace-nowrap">
-                                          {b.purchase ? (
-                                            <>
-                                              {canPurchase ? <A href={`/purchases/${b.purchase.id}`}>{b.purchase.purchaseNumber}</A> : <b className="text-ink">{b.purchase.purchaseNumber}</b>}
-                                              <span className="block text-xs">{[b.purchase.invoiceNo ? `Inv ${b.purchase.invoiceNo}` : null, day(b.purchase.purchasedAt)].filter(Boolean).join(' · ')}</span>
-                                            </>
-                                          ) : <Badge value={b.source === 'OPENING' ? 'Opening stock' : 'Other'} tone="muted" />}
-                                        </td>
-                                        <td>{b.supplier ? (can(P.LEDGER_VIEW) && b.source === 'PURCHASE' ? <A href={`/suppliers/${b.supplier.id}`}>{b.supplier.name}</A> : b.supplier.name) : '—'}</td>
-                                        <td className="tabular-nums">{b.purchasedQty ?? '—'}</td>
-                                        <td className="font-semibold text-ink tabular-nums">{b.quantity}</td>
-                                        <td className="whitespace-nowrap">{day(b.expiresAt)}</td>
-                                        <td className="whitespace-nowrap">{day(b.receivedAt)}</td>
-                                        {canCost && <td className="whitespace-nowrap tabular-nums">{b.unitCost !== null ? formatBDT(b.unitCost) : '—'}</td>}
-                                        {canCost && <td className="font-semibold whitespace-nowrap text-ink tabular-nums">{b.value !== null ? formatBDT(b.value) : '—'}</td>}
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
+                  {sec.items.map((item) => (
+                    <tr key={item.variantId}>
+                      <td className="min-w-56">
+                        <div className="flex items-center gap-3">
+                          <span className="relative size-11 shrink-0 overflow-hidden rounded-xl bg-page">
+                            {item.imageUrl && <Image src={item.imageUrl} alt="" fill sizes="44px" className="object-contain" />}
+                          </span>
+                          <div className="min-w-0">
+                            <A href={`/products/${item.productId}`}>{item.productName}</A>
+                            {(item.variantName || item.sku) && <span className="block text-xs">{[item.variantName, item.sku ? `SKU: ${item.sku}` : null].filter(Boolean).join(' · ')}</span>}
+                            {item.categoryName && <span className="block text-xs text-body">{item.categoryName}</span>}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap">
+                        {item.brand ? (
+                          <button type="button" className="font-medium text-ink hover:text-brand hover:underline" onClick={() => s.set({ brandId: item.brand!.id })}>
+                            {item.brand.name}
+                          </button>
+                        ) : <span className="text-body">No brand</span>}
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <b className="text-lg text-ink tabular-nums">{item.onHand}</b>
+                        <span className="mt-1 block">{stockBadge(item.stockState)}</span>
+                      </td>
+                      {canCost && <td className="font-semibold whitespace-nowrap text-ink tabular-nums">{item.averagePrice ? formatBDT(item.averagePrice) : '—'}</td>}
+                      <td className="whitespace-nowrap">
+                        <span className="flex items-center gap-2">
+                          <span className="tabular-nums"><b className="text-ink">{formatBDT(item.sellingPrice)}</b>{item.sellingPrice !== item.regularPrice && <s className="block text-xs">{formatBDT(item.regularPrice)}</s>}</span>
+                          {canPrice && <button type="button" className="act" aria-label={`Change the price of ${[item.productName, item.variantName].filter(Boolean).join(', ')}`} onClick={() => setPricing(item)}><Pencil size={14} aria-hidden /></button>}
+                        </span>
+                      </td>
+                      {canCost && <td className="whitespace-nowrap tabular-nums">{item.marginRatio !== null && item.averagePrice !== null ? <><b className={item.marginRatio.startsWith('-') ? 'text-brand-dark' : 'text-ok'}>{item.marginRatio}%</b><span className="block text-xs">{formatBDT(fromMinor(toMinor(item.sellingPrice) - toMinor(item.averagePrice)))} each</span></> : '—'}</td>}
+                      <td className="whitespace-nowrap">
+                        <span className="acts justify-end">
+                          <Link href={`/stock/${item.variantId}`} className="act">Stock Details</Link>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
                 </Fragment>
               ))}
             </tbody>
@@ -449,5 +311,10 @@ export function Inventory() {
       )}
       <Pager {...d} sizes />
     </>}</State>
+    <Dialog open={exportOpen} onClose={() => setExportOpen(false)} title="Export inventory" wide>{exportOpen && <div className="grid grid-cols-1 gap-4">
+      <p className="text-sm">Choose the days, or leave them empty for everything. The other filters on the page apply too. Excel also has a sheet of what each customer ordered and one of customer demand, as far as you may see them.</p>
+      <RangePanel from={s.get('from')} to={s.get('to')} onApply={(from, to) => void download('xlsx', from, to)} actions={(from, to, bad) => <><button type="button" className="btn btn-sm" disabled={bad || exporting} onClick={() => void download('xlsx', from, to)}>Download Excel</button><button type="button" className="btn btn-outline btn-sm" disabled={bad || exporting} onClick={() => void download('csv', from, to)}>Download CSV</button></>} />
+    </div>}</Dialog>
+    <Dialog open={!!pricing} onClose={() => setPricing(null)} title="Change price">{pricing && <PriceForm key={pricing.variantId} item={pricing} onDone={() => { setPricing(null); notify('Price updated'); void r.reload(); }} />}</Dialog>
   </>;
 }

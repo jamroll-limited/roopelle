@@ -1,5 +1,5 @@
 import type { CutoffOverrideMode, CutoffScope } from './cutoff';
-import type { AccountCategory, AccountType, CustomDeliveryStatus, DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, MoneyMethod, PartnerKind, PartnerSource, PurchaseActivityKind, PurchaseLineQaStatus, PurchaseStatus, RefundStatus, SHIPMENT_STATUSES } from './enums';
+import type { AccountCategory, AccountType, CustomDeliveryStatus, DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, MoneyMethod, PartnerKind, PartnerSource, PurchaseActivityKind, PurchaseLineQaStatus, PurchaseStage, PurchaseStatus, RefundStatus, SHIPMENT_STATUSES } from './enums';
 /** API response shapes shared by backend, storefront and admin. Money is always a 2-decimal string. */
 export interface Paginated<T> {
   items: T[];
@@ -232,6 +232,11 @@ export interface ReturnDTO {
 }
 /** What an order still allows to be received per line: the units the Customer refused that no Return or Missing goods row accounts for yet (a Delivered order: what the Customer holds, when Late returns is on). */
 export interface ReturnRoomDTO { orderId: string; status: string; allowed: boolean; reason: string | null; lines: { itemId: string; name: string; variant: string | null; sku: string | null; keptQuantity: number | null; room: number; waiting: boolean }[] }
+/** An order whose returned goods are not in stock yet: still on their way to the store (`lines[].room`), or received and waiting for the check (`open`). */
+export interface PendingReturnDTO {
+  orderId: string; orderNumber: string; status: string; customerName: string; phone: string; /** When it was returned or partly delivered. */ returnedAt: string;
+  /** Who has the goods: the Delivery man, or Pathao. */ carrier: { name: string; phone: string | null } | null; lines: ReturnRoomDTO['lines']; open: ReturnDTO[];
+}
 /** Unfit stock waiting on the Unfit list. `pending` is held by write-offs waiting for approval, `available` is what can still be written off or sent back. `unitCost` is null for people who may not see costs. */
 export interface UnfitItemDTO {
   id: string; productId: string; productName: string; variantId: string; variantName: string | null; sku: string | null; batchId: string; batchCode: string; expiresAt: string | null;
@@ -415,14 +420,17 @@ export interface TargetProgressDTO {
   candidates?: TargetCandidateDTO[];
 }
 
-/** One row of the Purchase list. `paid` can only be above zero once the Purchase is approved. */
+/**
+ * One row of the Purchase list. `units` and `total` leave out the damaged units once the quality check found them. `paid` and `balance` (left to pay) are 0 until it is
+ * in stock; then they count linked payments, and the Supplier's other payments and returns on the oldest debt first, like the payable report.
+ */
 export interface PurchaseRowDTO {
-  id: string; purchaseNumber: string; status: PurchaseStatus; supplier: { id: string; name: string; isSystem: boolean }; invoiceNo: string | null; purchasedAt: string;
-  total: string; paid: string; units: number; lineCount: number;
+  id: string; purchaseNumber: string; status: PurchaseStatus; stage: PurchaseStage; supplier: { id: string; name: string; isSystem: boolean }; invoiceNo: string | null; purchasedAt: string;
+  total: string; paid: string; balance: string; units: number; lineCount: number;
 }
-/** `counts` is how many Purchases match the other filters in each status, whatever status is chosen; `ALL` is their sum. */
-export interface PurchaseListDTO extends Paginated<PurchaseRowDTO> { counts: Record<PurchaseStatus | 'ALL', number> }
-/** `batchId` is null until the Purchase is approved. `damagedQuantity` and `qaNote` are from the latest check. `unitCost` and `lineTotal` need Product cost. */
+/** `counts` is how many Purchases match the other filters in each stage, whatever stage is chosen; `ALL` is their sum. */
+export interface PurchaseListDTO extends Paginated<PurchaseRowDTO> { counts: Record<PurchaseStage | 'ALL', number> }
+/** `quantity` is what was ordered; `quantity - damagedQuantity` is good. `batchId` is null until the Purchase is in stock, and stays null when every unit was damaged. `lineTotal` is for the good units. `unitCost` and `lineTotal` need Product cost. */
 export interface PurchaseLineDTO {
   id: string; variantId: string; sku: string | null; productId: string; productName: string; variantName: string | null; quantity: number; unitCost?: string; lineTotal?: string;
   batchId: string | null; batchCode: string; expiresAt: string | null; qaStatus: PurchaseLineQaStatus; damagedQuantity: number; qaNote: string | null;
@@ -431,14 +439,18 @@ export interface PurchaseLineDTO {
 export interface PurchaseActivityLineDTO { lineId: string; name: string; quantity: number; of: number; note: string | null; batchCode?: string; expiresAt?: string | null }
 export interface PurchaseActivityDTO {
   id: string; kind: PurchaseActivityKind; note: string | null; actorName: string | null; createdAt: string;
-  /** `recheck`: the check followed a replacement. `paid`: paid to the Supplier while approving. */
-  meta: { lines?: PurchaseActivityLineDTO[]; recheck?: boolean; paid?: string } | null;
+  /** `verifiedBy`: who did the check, when somebody else recorded it. `recheck`: the check followed a replacement (older Purchases). `paid`: paid to the Supplier while approving. `receivedBy`: who took the products in, when somebody else recorded it. */
+  meta: { lines?: PurchaseActivityLineDTO[]; recheck?: boolean; paid?: string; receivedBy?: string; verifiedBy?: string } | null;
 }
-/** A Purchase with its lines, payments and timeline, oldest step first. Purchases from before approval steps existed have an empty timeline. `balance` is 0 until approval: nothing is owed yet. */
-export interface PurchaseDetailDTO extends Omit<PurchaseRowDTO, 'units' | 'lineCount'> {
-  issueId: string | null; note: string | null; createdAt: string; createdByName: string | null; balance: string;
+/** An active employee who can be named as the receiver or checker of a Purchase. */
+export interface PurchaseReceiverDTO { id: string; name: string; roles: string[] }
+/** A Purchase with its lines, payments and timeline, oldest step first. Purchases from before approval steps existed have an empty timeline. `orderedTotal` counts every ordered unit, damaged or not. */
+export interface PurchaseDetailDTO extends Omit<PurchaseRowDTO, 'units' | 'lineCount' | 'supplier'> {
+  /** With the contact details its printed invoice shows. */
+  supplier: PurchaseRowDTO['supplier'] & { ownerName: string | null; phone: string | null; address: string | null };
+  note: string | null; createdAt: string; createdByName: string | null; orderedTotal: string;
   receivedAt: string | null; receivedByName: string | null; qaVerifiedAt: string | null; qaVerifiedByName: string | null;
-  holdReason: string | null; heldAt: string | null; heldByName: string | null; approvedAt: string | null; approvedByName: string | null;
+  approvedAt: string | null; approvedByName: string | null;
   cancelledAt: string | null; cancelledByName: string | null; cancelReason: string | null;
   payments: { id: string; amount: string; method: string; reference: string | null; paidAt: string }[];
   lines: PurchaseLineDTO[]; activities: PurchaseActivityDTO[];
@@ -504,3 +516,10 @@ export interface CutoffStatusDTO {
   reasonText: string;
 }
 export interface PublicCutoffDTO { enabled: boolean; locked: boolean; cutoffTime: string; reopenTime: string }
+
+/* ---------- Customer demand ---------- */
+interface WantedVariant { variantId: string; productId: string; productName: string; variantName: string | null; sku: string | null; /** What a Customer would pay today. */ sellingPrice: string; onHand: number }
+/** A Customer's offer for a product that was out of stock when they made it. */
+export interface PriceRequestDTO extends WantedVariant { id: string; customer: { id: string; name: string; phone: string | null }; offeredPrice: string; quantity: number; note: string | null; status: 'NEW' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED'; createdAt: string }
+/** The open offers for one variant, added up. */
+export interface WantedProductDTO extends WantedVariant { customers: number; quantity: number; bestOffer: string }

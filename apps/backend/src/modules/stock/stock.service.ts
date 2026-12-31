@@ -2,6 +2,8 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { fromMinor, toMinor } from '@roopelle/shared';
 import { Prisma, type StockMovementKind } from '../../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../../infra/prisma.service.js';
+import { marginOf } from '../accounts/post.js';
+import { currentPrice } from '../catalog/pricing.js';
 
 /** The built-in Supplier that carries go-live stock (created by migration and seed). */
 export const OPENING_SUPPLIER_ID = 'supplier_opening_stock';
@@ -25,6 +27,8 @@ export function spread(batches: [string, number][], skip: number, quantity: numb
   });
   return parts;
 }
+
+const dhakaDay = (at: string) => new Date(at).toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
 
 /**
  * The one place stock changes. Stock lives in Batches; every change is a Stock movement on a Batch, and the Batch
@@ -176,7 +180,7 @@ export class StockService {
 
   /** Every movement of a variant, oldest first, each with the balance after it; the last balance is the on-hand total. */
   async card(variantId: string, showCost: boolean) {
-    const variant = await this.db.productVariant.findUnique({ where: { id: variantId }, select: { id: true, sku: true, name: true, product: { select: { id: true, name: true, brand: { select: { id: true, name: true } } } }, inventory: { select: { quantity: true } }, stockBatches: { orderBy: [{ expiresAt: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }], select: { id: true, code: true, expiresAt: true, unitCost: showCost, quantity: true, receivedAt: true, supplier: { select: { id: true, name: true } }, purchaseLine: { select: { quantity: true, purchase: { select: { id: true, number: true, invoiceNo: true, purchasedAt: true } } } } } } } });
+    const variant = await this.db.productVariant.findUnique({ where: { id: variantId }, select: { id: true, sku: true, name: true, product: { select: { id: true, name: true, brand: { select: { id: true, name: true } } } }, inventory: { select: { quantity: true } }, stockBatches: { orderBy: [{ expiresAt: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }], select: { id: true, code: true, expiresAt: true, unitCost: showCost, quantity: true, receivedAt: true, supplier: { select: { id: true, name: true } }, purchaseLine: { select: { quantity: true, damagedQuantity: true, purchase: { select: { id: true, number: true, invoiceNo: true, purchasedAt: true } } } } } } } });
     if (!variant) throw new NotFoundException('Variant not found');
     const rows = await this.db.stockMovement.findMany({ where: { variantId }, orderBy: { seq: 'asc' }, include: { batch: { select: { code: true, expiresAt: true } }, actor: { select: { name: true } } } });
     const orders = await this.db.order.findMany({ where: { id: { in: rows.filter((r) => r.referenceType === 'order' && r.referenceId).map((r) => r.referenceId!) } }, select: { id: true, number: true } });
@@ -185,7 +189,7 @@ export class StockService {
     const movements = rows.map((r) => ({ id: r.id, at: r.createdAt, kind: r.kind, quantity: r.quantity, balance: (balance += r.quantity), batchId: r.batchId, batchCode: r.batch.code, expiresAt: r.batch.expiresAt, referenceType: r.referenceType, referenceId: r.referenceId, orderNumber: r.referenceType === 'order' && r.referenceId ? (numbers.get(r.referenceId) ?? null) : null, note: r.note, actorName: r.actor?.name ?? null }));
     const batches = variant.stockBatches.map(({ purchaseLine, ...b }) => ({
       ...b,
-      purchasedQty: purchaseLine?.quantity ?? null,
+      purchasedQty: purchaseLine ? purchaseLine.quantity - purchaseLine.damagedQuantity : null,
       purchase: purchaseLine ? { id: purchaseLine.purchase.id, number: purchaseLine.purchase.number, purchaseNumber: `PU-${purchaseLine.purchase.number}`, invoiceNo: purchaseLine.purchase.invoiceNo, purchasedAt: purchaseLine.purchase.purchasedAt } : null,
     }));
     return { variantId: variant.id, sku: variant.sku, variantName: variant.name, productId: variant.product.id, productName: variant.product.name, brand: variant.product.brand, onHand: variant.inventory?.quantity ?? 0, batches, movements };
@@ -201,6 +205,9 @@ export class StockService {
     categoryId?: string;
     stock?: 'all' | 'in' | 'low' | 'out';
     batch?: 'all' | 'active' | 'purchased' | 'expiring';
+    /** Bangladesh days, both included: variants with a Batch that came in then (the purchase date, or for other stock the day it was entered). */
+    from?: string;
+    to?: string;
     sort?: 'brand_asc' | 'brand_desc' | 'name_asc' | 'name_desc' | 'stock_desc' | 'stock_asc' | 'expiry_asc' | 'recent_purchase';
     page: number;
     perPage: number;
@@ -242,6 +249,9 @@ export class StockService {
         sku: true,
         name: true,
         regularPrice: true,
+        salePrice: true,
+        saleStartsAt: true,
+        saleEndsAt: true,
         image: { select: { url: true } },
         product: {
           select: {
@@ -267,7 +277,7 @@ export class StockService {
             supplier: { select: { id: true, name: true } },
             purchaseLine: {
               select: {
-                quantity: true,
+                quantity: true, damagedQuantity: true,
                 purchase: { select: { id: true, number: true, invoiceNo: true, purchasedAt: true } },
               },
             },
@@ -298,7 +308,7 @@ export class StockService {
           id: b.id,
           code: b.code,
           quantity: b.quantity,
-          purchasedQty: b.purchaseLine?.quantity ?? null,
+          purchasedQty: b.purchaseLine ? b.purchaseLine.quantity - b.purchaseLine.damagedQuantity : null,
           expiresAt: b.expiresAt ? b.expiresAt.toISOString().slice(0, 10) : null,
           receivedAt: b.receivedAt.toISOString(),
           unitCost: showCost ? b.unitCost.toFixed(2) : null,
@@ -315,6 +325,17 @@ export class StockService {
         return t > max ? t : max;
       }, 0);
 
+      // The plain average of what each Purchase that reached stock paid per unit, whatever its quantity; sold-out Batches count too.
+      // A Purchase split over Batches at one price counts once. Opening stock entered without a cost says nothing about the price.
+      const paid = new Map<string, number>();
+      for (const b of v.stockBatches) {
+        const cost = toMinor(b.unitCost.toFixed(2));
+        if (b.purchaseLine && (cost > 0 || b.supplierId !== OPENING_SUPPLIER_ID)) paid.set(`${b.purchaseLine.purchase.id}:${cost}`, cost);
+      }
+      const averagePrice = showCost && paid.size ? fromMinor(Math.round([...paid.values()].reduce((n, c) => n + c, 0) / paid.size)) : null;
+
+      const { price } = currentPrice(v);
+
       return {
         variantId: v.id,
         productId: v.product.id,
@@ -326,12 +347,20 @@ export class StockService {
         brand: v.product.brand,
         categoryName: v.product.categories[0]?.category.name ?? null,
         regularPrice: v.regularPrice.toFixed(2),
+        salePrice: v.salePrice?.toFixed(2) ?? null,
+        saleStartsAt: v.saleStartsAt,
+        saleEndsAt: v.saleEndsAt,
+        /** What a Customer pays now: the sale price while the sale runs, else the regular price. */
+        sellingPrice: fromMinor(price),
         onHand,
         lowStockThreshold: threshold,
         trackInventory,
         stockState,
         stockValueMinor: valueMinor,
         stockValue: showCost ? fromMinor(valueMinor) : null,
+        averagePrice,
+        /** Percent of the selling price left after the average price; below zero is a loss. */
+        marginRatio: averagePrice === null ? null : marginOf(price - toMinor(averagePrice), price),
         nextExpiry: nextExpiry ? nextExpiry.toISOString().slice(0, 10) : null,
         nextExpiryMs: nextExpiry ? nextExpiry.getTime() : Number.POSITIVE_INFINITY,
         latestPurchaseMs: latestPurchaseAt,
@@ -352,6 +381,7 @@ export class StockService {
       if (batchFilter === 'active' && item.activeBatchCount === 0) return false;
       if (batchFilter === 'purchased' && !item.hasPurchasedBatch) return false;
       if (batchFilter === 'expiring' && !item.hasExpiringActive) return false;
+      if ((q.from || q.to) && !item.batches.some((b) => { const on = b.purchase?.purchasedAt ?? dhakaDay(b.receivedAt); return (!q.from || on >= q.from) && (!q.to || on <= q.to); })) return false;
       return true;
     });
 
