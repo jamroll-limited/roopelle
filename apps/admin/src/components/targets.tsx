@@ -40,10 +40,44 @@ export function TargetBar() {
   const r = useData<TargetProgressDTO>(allowed ? '/admin/targets/progress' : null); const p = r.data;
   if (!allowed) return null;
   const f = p?.target?.total ?? p?.target?.splits[0];
-  return <State {...r}>{p && (f || p.canManage) && <section className="panel min-w-0">
-    <div className="mb-4 flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-base font-semibold text-ink">{p.canManage ? 'Monthly target' : 'Your target'}</h2><p className="text-sm">{monthName(p.month)}, {p.daysLeft} of {p.daysInMonth} days left</p></div>
-      {p.canManage && can(P.TARGET_MANAGE) && <Link href={`/targets?month=${p.month}`} className="btn btn-soft btn-sm">{f ? 'Details' : 'Set target'}</Link>}</div>
-    {f ? <Progress f={f} daysLeft={p.daysLeft} /> : <p>No target is set for {monthName(p.month)}.</p>}
+  if (!r.error && !p) return null;
+  if (!r.error && p && !f && !p.canManage) return null;
+  const hasOrders = !!(f && f.orderCount !== null && f.orderPercent !== null);
+  const left = f ? Number(f.left) > 0 : false;
+  return <State {...r}>{p && (f || p.canManage) && <section className="panel min-w-0 border-l-4 border-l-brand">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <h3 className="text-base font-semibold text-ink">{p.canManage ? 'Monthly target' : 'Your target'}</h3>
+        <span className="text-sm text-body">{monthName(p.month)} · {p.daysLeft} of {p.daysInMonth} {p.daysLeft === 1 ? 'day' : 'days'} left</span>
+      </div>
+      {p.canManage && can(P.TARGET_MANAGE) && <Link href={`/targets?month=${p.month}`} className="btn btn-soft btn-sm">{f ? 'Target details' : 'Set target'}</Link>}
+    </div>
+    {f ? <div className={`mt-4 grid gap-4 ${hasOrders ? 'lg:grid-cols-2 lg:gap-6' : ''}`}>
+      <div className="grid gap-1.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <span className="text-xs font-semibold tracking-wide text-body uppercase">Sales target</span>
+          <span className="text-base font-bold text-brand tabular-nums">{pct(f.percent)}</span>
+        </div>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-2xl leading-tight font-bold text-ink tabular-nums">{formatBDT(f.achieved)}</span>
+          <span className="text-sm text-body">of {formatBDT(f.salesValue)}</span>
+        </div>
+        <Bar label="Sales Target" percent={f.percent} />
+        <p className="text-xs text-body">{left ? `${formatBDT(f.left)} remaining${p.daysLeft ? ` · ${formatBDT(f.perDay)}/day pace needed` : ''}` : 'Sales target achieved.'}</p>
+      </div>
+      {hasOrders && <div className="grid gap-1.5 border-t border-line pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <span className="text-xs font-semibold tracking-wide text-body uppercase">Order target</span>
+          <span className="text-base font-bold text-brand tabular-nums">{pct(f.orderPercent!)}</span>
+        </div>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-2xl leading-tight font-bold text-ink tabular-nums">{orders(f.delivered)}</span>
+          <span className="text-sm text-body">of {f.orderCount}</span>
+        </div>
+        <Bar label="Order Target" percent={f.orderPercent!} />
+        <p className="text-xs text-body">{f.ordersLeft ? `${f.ordersLeft} orders remaining${p.daysLeft ? ` · ${f.ordersPerDay}/day pace needed` : ''}` : 'Order target achieved.'}</p>
+      </div>}
+    </div> : <p className="mt-2 text-sm text-body">No target is set for {monthName(p.month)} yet.</p>}
   </section>}</State>;
 }
 
