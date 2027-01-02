@@ -9,13 +9,13 @@ import { trackViewCart } from '@/lib/tracking';
 import { Dialog } from './dialog';
 import { useStore } from './store-provider';
 
-export function Quantity({ value, max, onChange, label, disabled, small }: { value: number; max: number; onChange: (n: number) => void; label: string; disabled?: boolean; small?: boolean }) {
-  const size = small ? 'size-7' : 'size-11';
+export function Quantity({ value, max, onChange, label, disabled, small, split }: { value: number; max: number; onChange: (n: number) => void; label: string; disabled?: boolean; small?: boolean; /** A line between each button and the number, as in the cart table. */ split?: boolean }) {
+  const size = split ? 'h-full w-11 md:w-[26px]' : small ? 'size-7' : 'size-11'; const icon = split ? { size: 11, strokeWidth: 1.75 } : { size: 15 };
   return (
-    <div className={`inline-flex items-center border border-line ${small ? 'h-7' : 'h-11'}`} role="group" aria-label={label}>
-      <button type="button" className={`grid place-items-center disabled:opacity-30 ${size}`} disabled={disabled || value <= 1} onClick={() => onChange(value - 1)} aria-label="Decrease quantity"><Minus size={15} aria-hidden /></button>
-      <span className="min-w-8 text-center tabular-nums" aria-live="polite">{value}</span>
-      <button type="button" className={`grid place-items-center disabled:opacity-30 ${size}`} disabled={disabled || value >= max} onClick={() => onChange(value + 1)} aria-label="Increase quantity"><Plus size={15} aria-hidden /></button>
+    <div className={`inline-flex items-center border ${split ? 'h-11 divide-x divide-rule border-rule md:h-[42px]' : small ? 'h-7 border-line' : 'h-11 border-line'}`} role="group" aria-label={label}>
+      <button type="button" className={`grid place-items-center ${split ? 'disabled:text-body/30' : 'disabled:opacity-30'} ${size}`} disabled={disabled || value <= 1} onClick={() => onChange(value - 1)} aria-label="Decrease quantity"><Minus {...icon} aria-hidden /></button>
+      <span className={`text-center tabular-nums ${split ? 'grid h-full min-w-11 place-items-center px-1 md:min-w-[31px]' : 'min-w-8'}`} aria-live="polite">{value}</span>
+      <button type="button" className={`grid place-items-center ${split ? 'disabled:text-body/30' : 'disabled:opacity-30'} ${size}`} disabled={disabled || value >= max} onClick={() => onChange(value + 1)} aria-label="Increase quantity"><Plus {...icon} aria-hidden /></button>
     </div>
   );
 }

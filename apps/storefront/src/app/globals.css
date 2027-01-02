@@ -1,7 +1,7 @@
 @import 'tailwindcss';
 @import '@roopelle/shared/document.css';
 @theme {
-  --color-brand: #bf1740; --color-brand-dark: #99102f; --color-soft: #f9e8ec; --color-ink: #0d0c1d; --color-body: #666576; --color-line: #d7d7d7; --color-mist: #f7f8f9; --color-star: #ffc107; --color-tile: #f7f7f7; --color-ok: #1d6b41;
+  --color-brand: #bf1740; --color-brand-dark: #99102f; --color-soft: #f9e8ec; --color-ink: #0d0c1d; --color-body: #666576; --color-line: #d7d7d7; --color-rule: #e5e5e5; --color-mist: #f7f8f9; --color-star: #ffc107; --color-tile: #f7f7f7; --color-ok: #1d6b41;
   --font-sans: var(--font-urbanist), Arial, sans-serif; --font-display: var(--font-heading), Georgia, serif; --font-accent: var(--font-belleza), Georgia, serif; --radius-card: 10px;
 }
 @layer base {
