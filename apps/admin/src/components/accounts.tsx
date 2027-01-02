@@ -1,6 +1,6 @@
 'use client';
 import { ACCOUNT_CATEGORIES, ACCOUNT_TYPE_LABELS, ACCOUNT_TYPES, MONEY_METHODS, PERMISSIONS as P, type AccountType } from '@roopelle/shared/enums';
-import type { AccountLineDTO, AccountOptionDTO, AccountsOverviewDTO, AccountTransferDTO, CashbookDTO, CashClosingDTO, FinancialAccountDTO, MoneyPage, Paginated, UnplacedDTO } from '@roopelle/shared';
+import type { AccountLineDTO, AccountOptionDTO, AccountTransferDTO, CashbookDTO, CashClosingDTO, FinancialAccountDTO, MoneyPage, Paginated, UnplacedDTO } from '@roopelle/shared';
 import { formatBDT, fromMinor, toMinor } from '@roopelle/shared/money';
 import { ArrowLeftRight, Download, Plus } from 'lucide-react';
 import Link from 'next/link';
@@ -63,31 +63,7 @@ export function ReasonDialog({ open, title, submit, children, onClose, onSubmit,
   return <Dialog open={open} onClose={onClose} title={title}><Form submit={submit} onSubmit={async (v) => { await onSubmit(v[name]); onClose(); }}>{children}<Field name={name} label="Why?" as="textarea" maxLength={500} /></Form></Dialog>;
 }
 
-/* ---------- Overview ---------- */
-
-export function AccountsOverview() {
-  const { can } = useAdmin(); const allowed = can(P.ACCOUNT_VIEW); const r = useData<AccountsOverviewDTO>(allowed ? '/admin/accounts/overview' : null); const d = r.data;
-  if (!allowed) return <Denied title="Accounts overview" what="see the accounts overview" />;
-  const items: Figure[] = d ? [
-    { label: 'In all wallets', value: formatBDT(d.walletTotal), href: '/accounts/wallets', hint: `${d.wallets.length} active ${d.wallets.length === 1 ? 'wallet' : 'wallets'}` },
-    ...(d.receivables ? [{ label: 'To receive', value: formatBDT(d.receivables.total), href: '/receivable-report', hint: <>Delivery partners {formatBDT(d.receivables.partners)}, Pathao {formatBDT(d.receivables.pathao)}{d.receivables.pathaoUnknown > 0 && <span className="block">{d.receivables.pathaoUnknown} Pathao {d.receivables.pathaoUnknown === 1 ? 'order has' : 'orders have'} no known payout yet and {d.receivables.pathaoUnknown === 1 ? 'is' : 'are'} not counted.</span>}</> }] : []),
-    ...(d.payables ? [{ label: 'To pay suppliers', value: formatBDT(d.payables.toPay), href: '/payable-report', hint: `${d.payables.suppliers} ${d.payables.suppliers === 1 ? 'supplier' : 'suppliers'}${d.payables.advance === '0.00' ? '' : `, ${formatBDT(d.payables.advance)} paid ahead`}` }] : []),
-    { label: 'Advances to verify', value: String(d.pendingAdvances.count), href: can(P.ADVANCE_VERIFY) ? '/advances' : undefined, hint: formatBDT(d.pendingAdvances.amount) },
-    { label: 'Refunds to pay', value: String(d.pendingRefunds.count), href: can(P.ORDER_REFUND) ? '/refunds?status=PENDING' : undefined, hint: formatBDT(d.pendingRefunds.amount) },
-    ...(d.expenses ? [{ label: 'Expenses this month', value: formatBDT(d.expenses.spent), href: '/expense-report', tone: d.expenses.overBudget.length ? 'bad' as const : undefined, hint: d.expenses.overBudget.length ? `Over budget: ${d.expenses.overBudget.join(', ')}` : d.expenses.budget ? `of ${formatBDT(d.expenses.budget)} budget` : undefined }] : []),
-    ...(d.unplaced ? [{ label: 'Not in any wallet', value: String(d.unplaced), href: '/accounts/unplaced', tone: 'bad' as const, hint: d.unplaced === 1 ? 'record of money that no wallet shows' : 'records of money that no wallet shows' }] : []),
-    ...(d.profit ? [{ label: 'Net profit this month', value: formatBDT(d.profit.netProfit), href: '/net-profit', tone: d.profit.netProfit.startsWith('-') ? 'bad' as const : undefined, hint: d.profit.margin === null ? 'Nothing sold yet this month' : `${d.profit.margin}% of ${formatBDT(d.profit.netSale)} net sale` }] : []),
-  ] : [];
-  return <><Head title="Accounts overview"><Link href="/accounts/cashbook" className="btn btn-outline btn-sm">Cashbook</Link></Head>
-    <State {...r}>{d && <>
-      {!d.wallets.length && <p role="status" className="panel mb-4">No wallet is set up yet, so money is recorded but not placed anywhere. {can(P.ACCOUNT_MANAGE) && <A href="/accounts/wallets">Add your cash, bank and bKash wallets</A>}</p>}
-      <Figures items={items} cols="sm:grid-cols-2 xl:grid-cols-4" />
-      <h2 className="sec-h">Wallets</h2>
-      <WalletCards wallets={d.wallets} />
-    </>}</State></>;
-}
-
-const WalletCards = ({ wallets }: { wallets: FinancialAccountDTO[] }) => <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{wallets.map((w) => <li key={w.id} className="panel"><A href={`/accounts/wallets/${w.id}`}>{w.name}</A><span className="block text-sm">{[ACCOUNT_TYPE_LABELS[w.type], w.provider, w.accountNumber].filter(Boolean).join(' · ')}</span><b className={`mt-2 block text-xl tabular-nums ${w.balance.startsWith('-') ? 'text-brand-dark' : 'text-ink'}`}>{formatBDT(w.balance)}</b></li>)}</ul>;
+/* ---------- Not in any wallet ---------- */
 
 /** Money on record that no wallet shows, because nobody chose one and its method had no default. */
 export function Unplaced() {
@@ -125,7 +101,7 @@ function WalletDialog({ cur, onClose, onSaved }: { cur: FinancialAccountDTO | 'n
   </Form></Dialog>;
 }
 
-function TransferDialog({ wallets, open, onClose, onSaved }: { wallets: FinancialAccountDTO[]; open: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
+export function TransferDialog({ wallets, open, onClose, onSaved }: { wallets: FinancialAccountDTO[]; open: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
   const { notify } = useAdmin(); const [from, setFrom] = useState(''); const [sum, setSum] = useState({ amount: '', fee: '' });
   const held = wallets.find((w) => w.id === from); const left = held ? minorOf(held.balance) - minorOf(sum.amount) - minorOf(sum.fee) : 0;
   const options = (skip?: string) => <><option value="" disabled>Choose a wallet</option>{wallets.filter((w) => w.isActive && w.id !== skip).map((w) => <option key={w.id} value={w.id}>{w.name} · {formatBDT(w.balance)}</option>)}</>;
@@ -209,7 +185,7 @@ export function WalletStatement({ id }: { id: string }) {
     <State {...r}>{d && <><p className="mb-4">{[ACCOUNT_TYPE_LABELS[d.wallet.type], d.wallet.provider, d.wallet.accountNumber].filter(Boolean).join(' · ')} · holds <b className="text-ink">{formatBDT(d.wallet.balance)}</b> now</p><BookTable book={d} showWallet={false} /></>}</State></>;
 }
 
-function CloseDayDialog({ wallets, open, onClose, onSaved }: { wallets: AccountOptionDTO[]; open: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
+export function CloseDayDialog({ wallets, open, onClose, onSaved }: { wallets: AccountOptionDTO[]; open: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
   const { notify } = useAdmin(); const [at, setAt] = useState({ accountId: '', day: todayIso() }); const [counted, setCounted] = useState('');
   const e = useData<{ expectedBalance: string; closedThrough: string | null }>(open && at.accountId && at.day ? `/admin/accounts/closings/expected?${new URLSearchParams(at)}` : null);
   const diff = e.data && counted.trim() ? minorOf(counted) - toMinor(e.data.expectedBalance) : 0;

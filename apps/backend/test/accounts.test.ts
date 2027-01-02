@@ -96,6 +96,16 @@ describe('Cashbook', () => {
     const all = (await admin.get('/admin/accounts/cashbook').query({ from: dayAt(-3), to: today }).expect(200)).body;
     const total = (await t.db.financialAccount.findMany()).length && (await admin.get('/admin/accounts/overview').expect(200)).body;
     expect(all.closing).toBe(total.walletTotal);
+    expect(total).toMatchObject({ closings: { month: expect.any(Number) }, receivables: { aging: expect.any(Array), credit: expect.any(String) }, payables: { top: expect.any(Array), totalPaid: expect.any(String) }, expenses: { byCategory: expect.any(Array) }, profit: { fees: expect.any(String), stockLoss: expect.any(String) } });
+  });
+  it('the month\'s cash flow agrees with the cashbook, for all wallets and for one', async () => {
+    const a = await wallet(); const today = dayAt(0); const from = `${today.slice(0, 8)}01`;
+    for (const accountId of [undefined, a.id]) {
+      const book = (await admin.get('/admin/accounts/cashbook').query({ from, to: today, accountId }).expect(200)).body; const f = (await admin.get('/admin/accounts/cash-flow').query({ accountId }).expect(200)).body;
+      expect(f).toMatchObject({ from, to: today, opening: book.opening, opened: book.opened, moneyIn: book.moneyIn, moneyOut: book.moneyOut, closing: book.closing });
+      expect(f.days).toHaveLength(Number(today.slice(8))); expect(f.days.at(-1).balance).toBe(book.closing);
+      const sum = (k: string) => f.days.reduce((n: number, d: Record<string, string>) => n + Number(d[k]), 0); expect(sum('moneyIn')).toBeCloseTo(Number(book.moneyIn)); expect(sum('moneyOut')).toBeCloseTo(Number(book.moneyOut));
+    }
   });
 });
 

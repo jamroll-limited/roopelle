@@ -2,10 +2,11 @@
 import { PERMISSIONS as P } from '@roopelle/shared/enums';
 import { formatBDT } from '@roopelle/shared/money';
 import type { TargetCandidateDTO, TargetFiguresDTO, TargetProgressDTO } from '@roopelle/shared';
-import Link from 'next/link';
+import { Target } from 'lucide-react';
 import { api } from '@/lib/client';
 import { monthName } from './expense-setup';
 import { Field, Form } from './form';
+import { GlowCard, GlowLink, GlowTile, GlowTitle } from './kit';
 import { useAdmin } from './shell';
 import { Denied } from './supplier-payments';
 import { Head, State, Table, useData, useListState } from './ui';
@@ -34,51 +35,28 @@ function Progress({ f, daysLeft }: { f: TargetFiguresDTO; daysLeft: number }) {
   </div>;
 }
 
-/** Dashboard panel: the month total for a Manager, the Employee's own split for everyone else. Shows nothing when there is no Target to show. */
-export function TargetBar() {
-  const { can } = useAdmin(); const allowed = can(P.TARGET_MANAGE) || can(P.DASHBOARD_VIEW);
-  const r = useData<TargetProgressDTO>(allowed ? '/admin/targets/progress' : null); const p = r.data;
-  if (!allowed) return null;
-  const f = p?.target?.total ?? p?.target?.splits[0];
-  if (!r.error && !p) return null;
-  if (!r.error && p && !f && !p.canManage) return null;
-  const hasOrders = !!(f && f.orderCount !== null && f.orderPercent !== null);
-  const left = f ? Number(f.left) > 0 : false;
-  return <State {...r}>{p && (f || p.canManage) && <section className="panel min-w-0 border-l-4 border-l-brand">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <h3 className="text-base font-semibold text-ink">{p.canManage ? 'Monthly target' : 'Your target'}</h3>
-        <span className="text-sm text-body">{monthName(p.month)} · {p.daysLeft} of {p.daysInMonth} {p.daysLeft === 1 ? 'day' : 'days'} left</span>
-      </div>
-      {p.canManage && can(P.TARGET_MANAGE) && <Link href={`/targets?month=${p.month}`} className="btn btn-soft btn-sm">{f ? 'Target details' : 'Set target'}</Link>}
-    </div>
-    {f ? <div className={`mt-4 grid gap-4 ${hasOrders ? 'lg:grid-cols-2 lg:gap-6' : ''}`}>
-      <div className="grid gap-1.5">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-          <span className="text-xs font-semibold tracking-wide text-body uppercase">Sales target</span>
-          <span className="text-base font-bold text-brand tabular-nums">{pct(f.percent)}</span>
-        </div>
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="text-2xl leading-tight font-bold text-ink tabular-nums">{formatBDT(f.achieved)}</span>
-          <span className="text-sm text-body">of {formatBDT(f.salesValue)}</span>
-        </div>
-        <Bar label="Sales Target" percent={f.percent} />
-        <p className="text-xs text-body">{left ? `${formatBDT(f.left)} remaining${p.daysLeft ? ` · ${formatBDT(f.perDay)}/day pace needed` : ''}` : 'Sales target achieved.'}</p>
-      </div>
-      {hasOrders && <div className="grid gap-1.5 border-t border-line pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-          <span className="text-xs font-semibold tracking-wide text-body uppercase">Order target</span>
-          <span className="text-base font-bold text-brand tabular-nums">{pct(f.orderPercent!)}</span>
-        </div>
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="text-2xl leading-tight font-bold text-ink tabular-nums">{orders(f.delivered)}</span>
-          <span className="text-sm text-body">of {f.orderCount}</span>
-        </div>
-        <Bar label="Order Target" percent={f.orderPercent!} />
-        <p className="text-xs text-body">{f.ordersLeft ? `${f.ordersLeft} orders remaining${p.daysLeft ? ` · ${f.ordersPerDay}/day pace needed` : ''}` : 'Order target achieved.'}</p>
-      </div>}
-    </div> : <p className="mt-2 text-sm text-body">No target is set for {monthName(p.month)} yet.</p>}
-  </section>}</State>;
+/** Progress for the Dashboard, asked for only by those who may see a Target. */
+export function useTarget() { const { can } = useAdmin(); return useData<TargetProgressDTO>(can(P.TARGET_MANAGE) || can(P.DASHBOARD_VIEW) ? '/admin/targets/progress' : null); }
+/** The month total for a Manager, the Employee's own split for everyone else. */
+const mineOf = (p: TargetProgressDTO) => p.target?.total ?? p.target?.splits[0];
+/** Whether the Dashboard has a Target card to show: a goal, or a Manager who could set one. */
+export const hasTarget = (p: TargetProgressDTO | null) => !!p && (p.canManage || !!mineOf(p));
+
+/** Half circle that fills up to 100%; the number in it does not stop there. */
+function Gauge({ percent, children }: { percent: number; children: React.ReactNode }) {
+  const R = 101.25; const at = Math.PI * (1 - Math.min(100, Math.max(0, percent)) / 100); const length = Math.PI * R;
+  return <div className="relative mx-auto mt-[22px] h-32 w-[230px]"><svg viewBox="0 0 230 128" aria-hidden className="absolute inset-0"><g fill="none" strokeWidth="17.5"><path d={`M${115 - R} 110a${R} ${R} 0 0 1 ${2 * R} 0`} stroke="white" strokeOpacity=".22" /><path d={`M${115 - R} 110a${R} ${R} 0 0 1 ${2 * R} 0`} stroke="white" strokeDasharray={`${(Math.min(100, percent) / 100) * length} ${length}`} /></g><circle cx={115 + R * Math.cos(at)} cy={110 - R * Math.sin(at)} r="10" fill="white" /></svg><div className="absolute inset-x-0 top-[42px] text-center">{children}</div></div>;
+}
+/** Dashboard card of the month's Target. */
+export function TargetCard({ p }: { p: TargetProgressDTO }) {
+  const { can } = useAdmin(); const f = mineOf(p); const all = f && f.orderCount !== null; const and = (n: number | null | undefined) => (all ? `and ${orders(n ?? 0)}` : undefined);
+  return <GlowCard className="flex flex-col">
+    <span aria-hidden className="pointer-events-none absolute -top-[72px] right-[-72px] -z-10 grid size-56 place-items-center rounded-full border-20 border-white/8"><span className="grid size-34 place-items-center rounded-full border-20 border-white/8"><span className="size-13 rounded-full bg-white/8" /></span></span>
+    <div className="flex flex-wrap items-center justify-between gap-2"><GlowTitle icon={Target}>{p.canManage ? 'Monthly target' : 'Your target'}</GlowTitle>{p.canManage && can(P.TARGET_MANAGE) && <GlowLink href={`/targets?month=${p.month}`}>{f ? 'Details' : 'Set target'}</GlowLink>}</div>
+    {f ? <><Gauge percent={f.percent}><p className="text-[32px] leading-9 font-semibold tabular-nums">{pct(f.percent)}</p><p className="mt-0.5 text-sm leading-5 text-white/90">of sales target</p><p className="mx-auto mt-1 flex h-6 w-fit items-center rounded-full bg-white px-2.5 text-xs font-medium text-brand-dark">{p.daysLeft ? `${p.daysLeft} ${p.daysLeft === 1 ? 'day' : 'days'} left` : 'Month over'}</p></Gauge>
+      <dl className="mt-auto grid grid-cols-2 gap-x-3 gap-y-2 pt-5"><GlowTile label="Delivered sales" value={formatBDT(f.achieved)} sub={`of ${formatBDT(f.salesValue)}`} /><GlowTile label="Delivered orders" value={String(f.delivered)} sub={all ? `of ${f.orderCount}` : 'no order target'} /><GlowTile label="Still to sell" value={formatBDT(f.left)} sub={and(f.ordersLeft)} /><GlowTile label="Needed per day" value={formatBDT(f.perDay)} sub={and(f.ordersPerDay)} /></dl></>
+      : <p className="my-auto py-10 text-center">No target is set for {monthName(p.month)} yet.</p>}
+  </GlowCard>;
 }
 
 /** The month's rows: every Employee who can take a split, plus any already holding one who no longer can. */

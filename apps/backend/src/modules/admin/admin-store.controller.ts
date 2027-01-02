@@ -55,8 +55,8 @@ export class AdminStoreController {
 
   /* ---------- dashboard ---------- */
   @RequirePermission(P.ORDER_VIEW) @Get('dashboard') async dashboard() {
-    const recent = await this.db.order.findMany({ orderBy: { placedAt: 'desc' }, take: 8, select: { id: true, number: true, status: true, paymentMethod: true, paymentStatus: true, grandTotal: true, placedAt: true } });
-    return { recentOrders: recent.map((o) => ({ ...o, orderNumber: orderNumber(o.number) })) };
+    const recent = await this.db.order.findMany({ orderBy: { placedAt: 'desc' }, take: 8, select: { id: true, number: true, status: true, paymentMethod: true, paymentStatus: true, grandTotal: true, placedAt: true, customDeliveryManName: true, addresses: { where: { type: 'SHIPPING' }, take: 1, select: { fullName: true } }, shipments: { orderBy: { createdAt: 'desc' }, take: 1, select: { carrier: true } } } });
+    return { recentOrders: recent.map(({ addresses, shipments, customDeliveryManName, ...o }) => ({ ...o, customerName: addresses[0]?.fullName ?? '', courier: shipments[0]?.carrier ?? customDeliveryManName, orderNumber: orderNumber(o.number) })) };
   }
 
   /* ---------- PayStation setup & sync ---------- */

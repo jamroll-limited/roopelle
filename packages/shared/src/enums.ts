@@ -67,6 +67,9 @@ export const DASHBOARD_ALERT_DEFAULTS = { pendingHours: 2, cashDays: 1, pathaoDa
 /** The seven Dashboard alerts, in the order they are shown. */
 export const DASHBOARD_ALERTS = ['pending', 'handovers', 'cash', 'pathao', 'lowStock', 'expiry', 'belowCost'] as const;
 export type DashboardAlertName = (typeof DASHBOARD_ALERTS)[number];
+/** The queues of the Dashboard's Action center, the most pressing first. */
+export const DASHBOARD_QUEUES = ['pending', 'pathaoSend', 'pathaoCheck', 'handovers', 'incomplete', 'qa', 'requests', 'belowCost', 'returns', 'expiry', 'adjustments', 'cash', 'pathao', 'advances', 'refunds', 'expenses', 'reviews'] as const;
+export type DashboardQueueName = (typeof DASHBOARD_QUEUES)[number];
 /** One bulk purchase save: how many invoices it may hold, and how many lines between them (they share one transaction). */
 export const BULK_PURCHASE_MAX = 20;
 export const BULK_PURCHASE_MAX_LINES = 200;

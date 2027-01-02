@@ -22,6 +22,7 @@ const accountId = z.string().max(64).optional().transform((v) => v || undefined)
 const bookQuery = z.object({ ...bookFilter, accountId, ...paging });
 const statementQuery = z.object({ ...bookFilter, ...paging });
 const pageQuery = z.object(paging);
+const flowQuery = z.object({ accountId });
 const closingQuery = z.object({ accountId, ...paging });
 const expectedQuery = z.object({ accountId: idSchema, day: dayText });
 type Reason = z.infer<typeof reasonSchema>;
@@ -32,6 +33,8 @@ export class AccountsController {
   constructor(private readonly accounts: AccountsService, private readonly summary: AccountsOverviewService, private readonly unplaced: UnplacedService, private readonly audit: AuditService) {}
 
   @RequirePermission(P.ACCOUNT_VIEW) @Get('overview') overview(@Req() req: AppRequest) { return this.summary.overview(req.user!.permissions); }
+  /** The month so far, day by day, of all wallets or one. */
+  @RequirePermission(P.ACCOUNT_VIEW) @Get('cash-flow') cashFlow(@ZQuery(flowQuery) q: z.infer<typeof flowQuery>) { return this.summary.cashFlow(q.accountId); }
 
   /** Names for the wallet pickers: anyone who records or views money, never with a balance. */
   @RequireAnyPermission(P.ACCOUNT_VIEW, P.ADVANCE_VERIFY, P.ORDER_REFUND, P.LEDGER_VIEW, P.LEDGER_RECEIVE, P.LEDGER_PAY, P.EXPENSE_CREATE, P.EXPENSE_MANAGE, P.PURCHASE_MANAGE, P.PURCHASE_APPROVE) @Get('options')

@@ -1,13 +1,16 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { DASHBOARD_ALERT_DEFAULTS, DASHBOARD_ALERTS, fromMinor, ORDER_STATUSES, PERMISSIONS as P, type BelowCostAlertDTO, type DashboardAlertName, type DashboardDayDTO, type DashboardFiguresDTO, type DashboardMonthDTO, type ExpiryAlertDTO, type PendingAlertDTO } from '@roopelle/shared';
+import { DASHBOARD_ALERT_DEFAULTS, DASHBOARD_ALERTS, DASHBOARD_QUEUES, fromMinor, ORDER_STATUSES, PERMISSIONS as P, type BelowCostAlertDTO, type DashboardAlertName, type DashboardDayDTO, type DashboardFiguresDTO, type DashboardMonthDTO, type DashboardQueueDTO, type DashboardQueueName, type ExpiryAlertDTO, type PendingAlertDTO } from '@roopelle/shared';
 import { Prisma, type OrderStatus } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
 import { RedisService } from '../../infra/redis.service.js';
 import { PartnerLedgerService } from '../delivery/partner-ledger.service.js';
 import { HandoversService } from '../delivery/handovers.service.js';
+import { IncompleteOrdersService } from '../drop/incomplete-orders.service.js';
 import { orderNumber } from '../orders/orders.service.js';
 import { PathaoPayoutService } from '../pathao/pathao-payout.service.js';
-import { dhakaDay, PurchasesService } from '../purchases/purchases.service.js';
+import { PathaoService } from '../pathao/pathao.service.js';
+import { dhakaDay, purchaseNumber, PurchasesService } from '../purchases/purchases.service.js';
+import { ReturnsService } from '../returns/returns.service.js';
 import { SOLD_ORDERS, soldBetween } from '../reports/sold.js';
 import { StockService } from '../stock/stock.service.js';
 import { dhakaStart, enteredWhere, UNPAID_ONLINE } from './order-filters.js';
@@ -17,6 +20,12 @@ type Thresholds = typeof DASHBOARD_ALERT_DEFAULTS;
 export const FIGURES_CACHE_SECONDS = 300;
 /** The Permission that opens each alert's list and puts its count on the figures. Product cost because the below-cost list shows the Batch cost. */
 export const ALERT_PERMISSION = { pending: P.ORDER_VIEW, handovers: P.HANDOVER_MANAGE, cash: P.LEDGER_VIEW, pathao: P.LEDGER_VIEW, lowStock: P.PRODUCT_VIEW, expiry: P.PRODUCT_VIEW, belowCost: P.PRODUCT_COST } as const satisfies Record<DashboardAlertName, string>;
+/** Any one of these Permissions puts the queue on the Dashboard; they are the ones that open the page behind it. */
+export const QUEUE_PERMISSION: Record<DashboardQueueName, readonly string[]> = {
+  pending: [P.ORDER_VIEW], pathaoSend: [P.HANDOVER_MANAGE], pathaoCheck: [P.HANDOVER_MANAGE], handovers: [P.HANDOVER_MANAGE], incomplete: [P.DROP_CALL, P.DROP_ASSIGN, P.ORDER_CREATE], qa: [P.PURCHASE_VIEW],
+  requests: [P.REQUEST_MANAGE], belowCost: [P.PRODUCT_COST], returns: [P.RETURN_CHECK], expiry: [P.PRODUCT_VIEW], adjustments: [P.ADJUSTMENT_APPROVE], cash: [P.LEDGER_VIEW], pathao: [P.LEDGER_VIEW],
+  advances: [P.ADVANCE_VERIFY], refunds: [P.ORDER_REFUND], expenses: [P.EXPENSE_MANAGE], reviews: [P.REQUEST_MANAGE],
+};
 /** The setting each alert's list depends on; Handovers and Low stock have none (the Inventory alert level is per variant). */
 const THRESHOLD: Partial<Record<DashboardAlertName, keyof Thresholds>> = { pending: 'pendingHours', cash: 'cashDays', pathao: 'pathaoDays', expiry: 'expiryDays', belowCost: 'belowCostDays' };
 /** Orders that are going out: Confirmed or later, so not Pending, Rejected or Cancelled. */
@@ -34,6 +43,7 @@ export class DashboardService {
   constructor(
     private readonly db: PrismaService, private readonly redis: RedisService, private readonly stock: StockService, private readonly ledger: PartnerLedgerService,
     private readonly payouts: PathaoPayoutService, private readonly handovers: HandoversService, private readonly purchases: PurchasesService,
+    private readonly shipping: PathaoService, private readonly leads: IncompleteOrdersService, private readonly returns: ReturnsService,
   ) {}
 
   async thresholds(): Promise<Thresholds> {
@@ -53,17 +63,59 @@ export class DashboardService {
   /** Only the parts `perms` may see. Cached per set of parts and Bangladesh day, so a Role never gets another Role's figures. */
   figures(perms: readonly string[], refresh = false): Promise<DashboardFiguresDTO> {
     const has = (p: string) => perms.includes(p); const day = dhakaDay(new Date());
-    const held = [P.ORDER_VIEW, P.REPORT_VIEW, P.PURCHASE_VIEW, ...new Set(Object.values(ALERT_PERMISSION))].filter(has);
+    const held = [P.ORDER_VIEW, P.REPORT_VIEW, P.PURCHASE_VIEW, ...Object.values(ALERT_PERMISSION), ...Object.values(QUEUE_PERMISSION).flat()].filter((p, i, all) => all.indexOf(p) === i).filter(has);
     return this.redis.cached(['dashboard'], `dashboard:${day}:${held.join(',')}`, FIGURES_CACHE_SECONDS, async () => {
-      const t = await this.thresholds(); const out: DashboardFiguresDTO = { day, updatedAt: new Date().toISOString(), cacheSeconds: FIGURES_CACHE_SECONDS, alerts: {}, thresholds: t };
+      const t = await this.thresholds(); const out: DashboardFiguresDTO = { day, updatedAt: new Date().toISOString(), cacheSeconds: FIGURES_CACHE_SECONDS, alerts: {}, queues: [], thresholds: t };
       const tomorrow = dhakaDay(new Date(Date.now() + 86_400_000));
-      if (has(P.ORDER_VIEW)) { out.orders = await this.orderFigures(day, tomorrow); out.days = await this.dayCards(day, tomorrow, has(P.REPORT_VIEW)); }
+      if (has(P.ORDER_VIEW)) { out.orders = await this.orderFigures(day, tomorrow); out.days = await this.dayCards(day, tomorrow, has(P.REPORT_VIEW)); out.pipeline = await this.pipeline(); }
       if (has(P.REPORT_VIEW)) { const monthFrom = `${day.slice(0, 8)}01`; const [today, month] = await Promise.all([soldBetween(this.db, day, day), soldBetween(this.db, monthFrom, day)]); out.sold = { today, month, monthFrom }; }
       const month = await this.month(day, { orders: has(P.ORDER_VIEW), amount: out.sold?.month, purchases: has(P.PURCHASE_VIEW) });
       if (month) out.month = month;
-      for (const name of DASHBOARD_ALERTS) if (has(ALERT_PERMISSION[name])) out.alerts[name] = (await this.items(name, t)).length;
+      const lists: Partial<Record<DashboardAlertName, unknown[]>> = {};
+      for (const name of DASHBOARD_ALERTS) if (has(ALERT_PERMISSION[name])) { lists[name] = await this.items(name, t); out.alerts[name] = lists[name].length; }
+      out.queues = await this.queues(DASHBOARD_QUEUES.filter((q) => QUEUE_PERMISSION[q].some(has)), lists);
       return out;
     }, refresh);
+  }
+
+  /** Every order by where it stands now; unpaid online orders apart from Pending, as in the Orders list's tabs. */
+  private async pipeline(): Promise<NonNullable<DashboardFiguresDTO['pipeline']>> {
+    const [by, awaiting] = await Promise.all([this.db.order.groupBy({ by: ['status'], where: { NOT: UNPAID_ONLINE }, _count: true }), this.db.order.count({ where: UNPAID_ONLINE })]);
+    return { AWAITING_PAYMENT: awaiting, ...Object.fromEntries(ORDER_STATUSES.map((s) => [s, by.find((b) => b.status === s)?._count ?? 0])) as Record<OrderStatus, number> };
+  }
+
+  /** The Action center. Each count is that of the page the queue opens; the alerts among them are the lists already read for `alerts`. */
+  private async queues(names: DashboardQueueName[], lists: Partial<Record<DashboardAlertName, unknown[]>>): Promise<DashboardQueueDTO[]> {
+    const shipping = names.includes('pathaoSend') ? await this.shipping.waiting() : null;
+    const since = (count: number, oldest: Date | null | undefined) => ({ count, ...(count && oldest ? { oldestAt: oldest.toISOString() } : {}) });
+    const read = async (key: DashboardQueueName): Promise<Omit<DashboardQueueDTO, 'key'>> => {
+      switch (key) {
+        case 'pending': { const rows = (lists.pending ?? []) as PendingAlertDTO[]; return { count: rows.length, ...(rows[0] ? { oldestAt: rows[0].placedAt } : {}) }; }
+        case 'belowCost': case 'expiry': case 'cash': case 'pathao': return { count: lists[key]?.length ?? 0 };
+        case 'pathaoSend': return { count: shipping!.send.count, amount: shipping!.send.toCollect };
+        case 'pathaoCheck': return { count: shipping!.check.count, ...(shipping!.check.status ? { ref: shipping!.check.status } : {}) };
+        case 'handovers': { const r = await this.db.handover.aggregate({ where: { status: 'OPEN' }, _count: true, _min: { createdAt: true } }); return since(r._count, r._min.createdAt); }
+        case 'incomplete': return this.leads.readyCount();
+        case 'qa': {
+          const where = { status: 'RECEIVED' as const };
+          const [count, first] = await Promise.all([this.db.purchase.count({ where }), this.db.purchase.findFirst({ where, orderBy: [{ receivedAt: 'asc' }, { number: 'asc' }], select: { number: true, receivedAt: true, supplier: { select: { name: true } } } })]);
+          return { ...since(count, first?.receivedAt), ...(first ? { ref: `${purchaseNumber(first.number)} from ${first.supplier.name}` } : {}) };
+        }
+        case 'requests': {
+          const q = { where: { status: 'NEW' as const }, _count: true as const, _min: { createdAt: true as const } };
+          const [a, b] = await Promise.all([this.db.contactRequest.aggregate(q), this.db.productRequest.aggregate(q)]);
+          const times = [a._min.createdAt, b._min.createdAt].flatMap((d) => (d ? [d.getTime()] : []));
+          return since(a._count + b._count, times.length ? new Date(Math.min(...times)) : null);
+        }
+        case 'returns': return { count: await this.returns.pendingCount() };
+        case 'adjustments': { const r = await this.db.adjustment.aggregate({ where: { status: 'PENDING' }, _count: true, _min: { createdAt: true } }); return since(r._count, r._min.createdAt); }
+        case 'advances': { const r = await this.db.advance.aggregate({ where: { status: 'PENDING' }, _count: true, _sum: { amount: true } }); return { count: r._count, amount: r._sum.amount?.toFixed(2) ?? '0.00' }; }
+        case 'refunds': { const r = await this.db.refund.aggregate({ where: { status: 'PENDING' }, _count: true, _sum: { amount: true } }); return { count: r._count, amount: r._sum.amount?.toFixed(2) ?? '0.00' }; }
+        case 'expenses': { const r = await this.db.expense.aggregate({ where: { status: 'PENDING_APPROVAL', deletedAt: null }, _count: true, _sum: { amount: true } }); return { count: r._count, amount: r._sum.amount?.toFixed(2) ?? '0.00' }; }
+        case 'reviews': return { count: await this.db.productReview.count({ where: { status: 'PENDING' } }) };
+      }
+    };
+    return Promise.all(names.map(async (key) => ({ key, ...(await read(key)) })));
   }
 
   /** Orders that entered the status today (the Orders list's `entered` filter) and tomorrow's Delivery date by status (its status and delivery date filters). */

@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { DASHBOARD_ALERTS, toMinor, type BelowCostAlertDTO, type DashboardAlertName, type DashboardFiguresDTO, type ExpiryAlertDTO, type HandoverRowDTO, type LowStockAlertDTO, type PathaoUnpaidDTO, type PendingAlertDTO, type ReceivablePartnerDTO, type ReturnDTO, type SummaryReportDTO } from '@roopelle/shared';
+import { DASHBOARD_ALERTS, DASHBOARD_QUEUES, toMinor, type BelowCostAlertDTO, type DashboardAlertName, type DashboardFiguresDTO, type ExpiryAlertDTO, type HandoverRowDTO, type LowStockAlertDTO, type PathaoUnpaidDTO, type PendingAlertDTO, type ReceivablePartnerDTO, type ReturnDTO, type SummaryReportDTO } from '@roopelle/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Order } from '../src/generated/prisma/client.js';
 import { config } from '../src/config.js';
@@ -527,6 +527,8 @@ describe('Permissions', () => {
     expect(f.month === undefined).toBe(expected.month.length === 0);
     expect(Object.keys(f.month ?? {}).filter((k) => k !== 'from' && k !== 'to').sort()).toEqual([...expected.month].sort());
     expect(Object.keys(f.alerts).sort()).toEqual([...expected.alerts].sort());
+    expect(f.pipeline !== undefined).toBe(expected.orders);
+    for (const name of ['pending', 'belowCost', 'expiry', 'cash', 'pathao'] as const) expect(f.queues.find((q) => q.key === name)?.count).toBe(f.alerts[name]); // the queue and the alert behind it are one list
     for (const name of DASHBOARD_ALERTS) await s.c.get(`/admin/dashboard/alerts/${ROUTE[name]}`).expect(expected.alerts.includes(name) ? 200 : 403);
   };
 
@@ -534,6 +536,10 @@ describe('Permissions', () => {
     const full = await fresh(); // the Admin's figures are cached first
     expect(full.orders).toBeDefined(); expect(full.sold).toBeDefined(); expect(full.days!.today.value).toBeDefined(); expect(Object.keys(full.month!).sort()).toEqual(['deliveredAmount', 'from', 'orders', 'purchases', 'to']);
     expect(Object.keys(full.alerts).sort()).toEqual([...DASHBOARD_ALERTS].sort());
+    expect(full.queues.map((q) => q.key)).toEqual([...DASHBOARD_QUEUES]);
+    const { counts } = (await admin.get('/admin/orders').expect(200)).body as { counts: Record<string, number> }; const { AWAITING_PAYMENT, ...stages } = full.pipeline!; expect({ awaiting: AWAITING_PAYMENT, ...stages, all: counts.all }).toEqual(counts);
+    const menu = (await admin.get('/admin/orders/menu-counts').expect(200)).body as { handovers: number; pathao: number; returns: number }; const waits = (k: string) => full.queues.find((q) => q.key === k)!.count;
+    expect([waits('handovers'), waits('pathaoSend') + waits('pathaoCheck'), waits('returns')]).toEqual([menu.handovers, menu.pathao, menu.returns]);
     await check(await staff(['ORDER_TEAM']), { orders: true, sold: false, alerts: ['pending', 'lowStock', 'expiry'], days: 'counts', month: ['orders'] });
     await check(await staff(['STORE']), { orders: true, sold: false, alerts: ['pending', 'handovers', 'lowStock', 'expiry', 'belowCost'], days: 'counts', month: ['orders', 'purchases'] });
     await check(await staff(['ACCOUNTS']), { orders: true, sold: true, alerts: ['pending', 'cash', 'pathao', 'lowStock', 'expiry', 'belowCost'], days: 'value', month: ['orders', 'deliveredAmount', 'purchases'] });

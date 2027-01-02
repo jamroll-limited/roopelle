@@ -15,6 +15,7 @@ import { pageQuery } from './admin-catalog.controller.js';
 import { enteredWhere, UNPAID_ONLINE } from '../dashboard/order-filters.js';
 import { CutoffService } from '../cutoff/cutoff.service.js';
 import { PathaoService } from '../pathao/pathao.service.js';
+import { SOLD, SOLD_ORDERS } from '../reports/sold.js';
 import { ReturnsService } from '../returns/returns.service.js';
 import { StockService } from '../stock/stock.service.js';
 
@@ -25,7 +26,8 @@ const orderQuery = pageQuery.extend({ status: z.enum(ORDER_STATUSES).optional().
 type OrderQuery = z.infer<typeof orderQuery>;
 const rangeQuery = z.object({ range: z.enum(['all', 'today', 'week', 'month']).default('all') });
 const topQuery = rangeQuery.extend({ by: z.enum(['category', 'brand', 'product']) });
-const salesQuery = z.object({ range: z.enum(['year', 'month']).default('year') });
+/** `placed`: orders by the day they were placed; `delivered`: Sold, by delivery day (reports/sold.ts). */
+const salesQuery = z.object({ range: z.enum(['year', 'month']).default('year'), basis: z.enum(['placed', 'delivered']).default('placed') });
 const bulkSchema = z.object({ ids: z.array(z.string().max(64)).min(1).max(100), status: z.enum(ORDER_STATUSES).optional(), reason: z.string().trim().min(1).max(120).optional(), note: z.string().trim().max(1000).optional(), carrier: z.string().trim().min(1).max(80).optional(), notifyCustomer: z.boolean().default(false) }).refine((b) => !!b.status !== !!b.carrier, 'Choose a status or a courier');
 export interface Success { total: number; delivered: number; rate: number; last: boolean[]; trend: 'up' | 'down' | 'same' }
 const CLOSED = ['DELIVERED', 'PARTIAL_DELIVERY', 'RETURNED', 'CANCELLED', 'REJECTED'];
@@ -51,18 +53,23 @@ export class AdminInsightsController {
   }
 
   /* ---------- dashboard ---------- */
-  @RequirePermission(P.REPORT_VIEW) @Get('dashboard/sales') async sales(@ZQuery(salesQuery) { range }: z.infer<typeof salesQuery>) {
+  @RequirePermission(P.REPORT_VIEW) @Get('dashboard/sales') async sales(@ZQuery(salesQuery) { range, basis }: z.infer<typeof salesQuery>) {
     const unit = range === 'year' ? Prisma.sql`'month'` : Prisma.sql`'day'`; const now = Prisma.sql`(now() AT TIME ZONE 'Asia/Dhaka')`;
     const start = range === 'year' ? Prisma.sql`date_trunc('year', ${now})` : Prisma.sql`date_trunc('day', ${now}) - interval '29 days'`;
     const end = range === 'year' ? Prisma.sql`date_trunc('year', ${now}) + interval '11 months'` : Prisma.sql`date_trunc('day', ${now})`;
     const back = range === 'year' ? Prisma.sql`interval '1 year'` : Prisma.sql`interval '30 days'`; const step = range === 'year' ? Prisma.sql`interval '1 month'` : Prisma.sql`interval '1 day'`;
+    // One row per order: `at` in Bangladesh time and what it counts for.
+    const rows = basis === 'placed' ? Prisma.sql`SELECT o."placedAt" AT TIME ZONE 'Asia/Dhaka' AS at, o."grandTotal" AS value FROM "Order" o WHERE ${COUNTED}`
+      : Prisma.sql`SELECT x.at AT TIME ZONE 'Asia/Dhaka' AS at, (${SOLD} / 100.0)::numeric(14,2) AS value FROM (${SOLD_ORDERS}) x WHERE x.status IN ('DELIVERED', 'PARTIAL_DELIVERY')`;
     const points = await this.db.$queryRaw<{ date: string; future: boolean; revenue: string; orders: number; previous: string }[]>(Prisma.sql`
-      WITH s AS (SELECT date_trunc(${unit}, o."placedAt" AT TIME ZONE 'Asia/Dhaka') AS d, sum(o."grandTotal") AS r, count(*)::int AS n FROM "Order" o WHERE ${COUNTED} GROUP BY 1)
+      WITH v AS (${rows}), s AS (SELECT date_trunc(${unit}, v.at) AS d, sum(v.value) AS r, count(*)::int AS n FROM v GROUP BY 1)
       SELECT to_char(g, 'YYYY-MM-DD') AS date, g > ${now} AS future, coalesce(a.r, 0)::text AS revenue, coalesce(a.n, 0) AS orders, coalesce(b.r, 0)::text AS previous
       FROM generate_series(${start}, ${end}, ${step}) g LEFT JOIN s a ON a.d = g LEFT JOIN s b ON b.d = g - ${back} ORDER BY g`);
     // The earlier period is cut at the same moment, so a part of this year is never compared with all of last year.
-    const [{ total: previousTotal }] = await this.db.$queryRaw<{ total: string }[]>(Prisma.sql`SELECT coalesce(sum(o."grandTotal"), 0)::text AS total FROM "Order" o WHERE ${COUNTED} AND o."placedAt" AT TIME ZONE 'Asia/Dhaka' >= ${start} - ${back} AND o."placedAt" AT TIME ZONE 'Asia/Dhaka' <= ${now} - ${back}`);
-    return { range, total: points.reduce((n, p) => n.plus(p.revenue), new Prisma.Decimal(0)).toFixed(2), previousTotal, points };
+    const year = Prisma.sql`interval '1 year'`;
+    const [{ total: previousTotal, year: lastYearTotal }] = await this.db.$queryRaw<{ total: string; year: string }[]>(Prisma.sql`WITH v AS (${rows})
+      SELECT coalesce(sum(v.value) FILTER (WHERE v.at >= ${start} - ${back} AND v.at <= ${now} - ${back}), 0)::text AS total, coalesce(sum(v.value) FILTER (WHERE v.at >= ${start} - ${year} AND v.at <= ${now} - ${year}), 0)::text AS year FROM v`);
+    return { range, basis, orders: points.reduce((n, p) => n + p.orders, 0), lastYearTotal, total: points.reduce((n, p) => n.plus(p.revenue), new Prisma.Decimal(0)).toFixed(2), previousTotal, points };
   }
   @RequirePermission(P.REPORT_VIEW) @Get('dashboard/top') top(@ZQuery(topQuery) { by, range }: z.infer<typeof topQuery>) {
     const where = Prisma.sql`WHERE ${COUNTED} AND ${this.since(range)}`;

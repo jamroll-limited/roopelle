@@ -1,5 +1,5 @@
 import { HttpException, Inject, Injectable, Logger, NotFoundException, BadRequestException, type OnModuleInit } from '@nestjs/common';
-import { normalizeBdPhone, type OrderStatus, type SessionUserDTO } from '@roopelle/shared';
+import { fromMinor, normalizeBdPhone, toMinor, type OrderStatus, type SessionUserDTO } from '@roopelle/shared';
 import { config } from '../../config.js';
 import { Prisma, type Consignment } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infra/prisma.service.js';
@@ -169,11 +169,16 @@ export class PathaoService implements OnModuleInit {
   }
 
   /** For the menu: Packed orders waiting to be sent to Pathao, and Consignments staff must check. */
-  async waitingCount() {
-    const packed = await this.db.order.findMany({ where: { status: 'PACKED' }, select: { id: true, addresses: { where: { type: 'SHIPPING' }, take: 1, select: { policeStation: { select: { id: true, zoneId: true, deliveryPartnerId: true } } } } } });
+  async waitingCount() { const w = await this.waiting(); return w.send.count + w.check.count; }
+
+  /** The same two queues apart, for the Dashboard: what there is to collect on the unsent orders, and the status the Consignments to check share, if they do. */
+  async waiting() {
+    const packed = await this.db.order.findMany({ where: { status: 'PACKED' }, select: { id: true, paymentStatus: true, grandTotal: true, outcomeTotal: true, advances: orderInclude.advances, addresses: { where: { type: 'SHIPPING' }, take: 1, select: { policeStation: { select: { id: true, zoneId: true, deliveryPartnerId: true } } } } } });
     const stations = [...new Map(packed.flatMap((o) => o.addresses[0]?.policeStation ?? []).map((s) => [s.id, s])).values()];
-    const pathao = await this.pathaoStations(stations); const ready = packed.filter((o) => pathao.has(o.addresses[0]?.policeStation?.id ?? '')).map((o) => o.id);
-    return ready.length + (await this.db.consignment.count({ where: { needsStaffCheck: true, orderId: { notIn: ready } } }));
+    const pathao = await this.pathaoStations(stations); const ready = packed.filter((o) => pathao.has(o.addresses[0]?.policeStation?.id ?? ''));
+    const check = await this.db.consignment.findMany({ where: { needsStaffCheck: true, orderId: { notIn: ready.map((o) => o.id) } }, select: { pathaoStatus: true } });
+    const status = check[0]?.pathaoStatus ?? null;
+    return { send: { count: ready.length, toCollect: fromMinor(ready.reduce((n, o) => n + toMinor(cashToCollect(o)), 0)) }, check: { count: check.length, status: check.every((c) => c.pathaoStatus === status) ? status : null } };
   }
 
   private consignmentView(c: Consignment) {

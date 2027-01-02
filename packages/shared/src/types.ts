@@ -1,5 +1,5 @@
 import type { CutoffOverrideMode, CutoffScope } from './cutoff';
-import type { AccountCategory, AccountType, CustomDeliveryStatus, DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, MoneyMethod, PartnerKind, PartnerSource, PurchaseActivityKind, PurchaseLineQaStatus, PurchaseStage, PurchaseStatus, RefundStatus, SHIPMENT_STATUSES } from './enums';
+import type { AccountCategory, AccountType, CustomDeliveryStatus, DASHBOARD_ALERT_DEFAULTS, DashboardAlertName, DashboardQueueName, MoneyMethod, OrderStatus, PartnerKind, PartnerSource, PurchaseActivityKind, PurchaseLineQaStatus, PurchaseStage, PurchaseStatus, RefundStatus, SHIPMENT_STATUSES } from './enums';
 /** API response shapes shared by backend, storefront and admin. Money is always a 2-decimal string. */
 export interface Paginated<T> {
   items: T[];
@@ -287,13 +287,25 @@ export interface CashClosingDTO {
 /** The Accounts landing page. A part is missing when the Role may not see it. `margin` is a percent with one decimal, null when nothing was sold. */
 export interface AccountsOverviewDTO {
   day: string; monthFrom: string; wallets: FinancialAccountDTO[]; walletTotal: string;
-  receivables?: { partners: string; pathao: string; pathaoOrders: number; /** Orders whose expected payout Pathao has not made known; not in the total. */ pathaoUnknown: number; total: string };
-  payables?: { toPay: string; advance: string; suppliers: number };
+  receivables?: { partners: string; pathao: string; pathaoOrders: number; /** Orders whose expected payout Pathao has not made known; not in the total. */ pathaoUnknown: number; total: string;
+    /** Cash partners paid ahead of their orders. */ credit: string; /** Unpaid by age, one figure per AGING_BUCKETS entry. */ aging: string[]; overduePartners: number; /** Payout rows that still need a person. */ payoutIssues: number;
+    lastReceipt: { id: string; amount: string; partner: string; at: string } | null };
+  payables?: { toPay: string; advance: string; suppliers: number; overdue: string; /** Age in days of the oldest unpaid invoice. */ oldestDays: number | null;
+    /** The Suppliers owed most, largest first. `billed` is all they invoiced, `settled` what payments and returns took off it. */ top: { id: string; name: string; invoices: number; billed: string; settled: string; balance: string }[];
+    lastPayment: { id: string; amount: string; supplier: string; at: string } | null; payments: number; totalPaid: string };
   pendingAdvances: { count: number; amount: string };
   pendingRefunds: { count: number; amount: string };
-  expenses?: { spent: string; /** Null when the month has no budget. */ budget: string | null; overBudget: string[] };
+  expenses?: { spent: string; /** Null when the month has no budget. */ budget: string | null; overBudget: string[]; count: number; byCategory: { category: string; total: string }[]; /** Active recurring templates. */ recurring: number; waiting: { count: number; amount: string } };
   /** Records since the wallets were opened that are in none of them. */ unplaced: number;
-  profit?: { netSale: string; netProfit: string; margin: string | null };
+  profit?: { netSale: string; netProfit: string; margin: string | null; cogs: string; grossProfit: string; /** Pathao, gateway and wallet transfer fees. */ fees: string; expenses: string; stockLoss: string };
+  /** Daily closings of this month still in force, and the last day ever closed. */ closings: { month: number; last: string | null };
+}
+/** Money through the wallets in the current month, day by day. `opened` is the opening balance of wallets that start inside it; `latest` is newest first. */
+export interface CashFlowDTO {
+  from: string; to: string; opening: string; opened: string; moneyIn: string; moneyOut: string; closing: string;
+  days: { day: string; moneyIn: string; moneyOut: string; balance: string }[];
+  categories: { category: AccountCategory; moneyIn: string; moneyOut: string }[];
+  latest: AccountLineDTO[];
 }
 
 /** An Advance as the order page and the Accounts list show it. */
@@ -374,8 +386,12 @@ export interface DashboardFiguresDTO {
   days?: { today: DashboardDayDTO; tomorrow: DashboardDayDTO };
   month?: DashboardMonthDTO;
   alerts: Partial<Record<DashboardAlertName, number>>;
+  /** Every queue the Role works on, empty ones too, in the order they are shown. */ queues: DashboardQueueDTO[];
+  /** All orders by where they stand now, as the tabs of the Orders list count them. */ pipeline?: Record<'AWAITING_PAYMENT' | OrderStatus, number>;
   thresholds: Record<keyof typeof DASHBOARD_ALERT_DEFAULTS, number>;
 }
+/** Work waiting in one place. `oldestAt` is when the longest waiting item came in, `amount` the cash in it, `ref` words that name it (a Purchase, or the Pathao status all of them share). */
+export interface DashboardQueueDTO { key: DashboardQueueName; count: number; oldestAt?: string; amount?: string; ref?: string }
 /** Orders going out on Bangladesh day `day` (Delivery date), Confirmed or later and not Rejected or Cancelled: distinct Customers, invoices (orders with an invoice number), units and total `value`. */
 export interface DashboardDayDTO { day: string; customers: number; invoices: number; units: number; value?: string }
 /**
